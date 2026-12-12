@@ -149,6 +149,8 @@ TEXTOS = {
         "val_ip": "Server IP address", "val_send": "Ask to be a validator", "val_leave": "Stop being a validator",
         "val_sent": "Request sent. It is decided with the next epochs.", "val_bad": "That server doesn't answer with a valid NINT key. Check the IP address.",
         "moved": "Running on another computer", "backup": "Backup and transfer…",
+        "waiting_node": "Waiting for your node",
+        "sub_waiting_node": "Bring it here from Details → Backup and transfer, with its backup or a code. Changed your mind? Close NINT, open it again and choose «Start a new node».",
         "sub_moved": "This node now runs on another computer, so this one no longer works for it. You can uninstall NINT here, or bring the node back with Details → Backup and transfer.",
         "lang": "ES",
     },
@@ -222,6 +224,8 @@ TEXTOS = {
         "val_ip": "Dirección IP del servidor", "val_send": "Pedir ser validador", "val_leave": "Dejar de ser validador",
         "val_sent": "Petición enviada. Se decide en las próximas épocas.", "val_bad": "Ese servidor no responde con una clave de NINT válida. Revisa la dirección IP.",
         "moved": "Funciona en otro equipo", "backup": "Copia y traspaso…",
+        "waiting_node": "Esperando tu nodo",
+        "sub_waiting_node": "Tráelo desde Detalles → Copia y traspaso, con su copia o con un código. ¿Prefieres empezar uno nuevo? Cierra NINT, ábrelo otra vez y elige «Empezar un nodo nuevo».",
         "sub_moved": "Este nodo funciona ahora en otro equipo, así que este ya no trabaja para él. Puedes desinstalar NINT aquí, o volver a traer el nodo con Detalles → Copia y traspaso.",
         "lang": "EN",
     },
@@ -237,7 +241,8 @@ MESES = {"en": "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(),
 NEGRO, PANEL, BORDE = "#050507", "#111116", "#26262e"
 ORO, ORO_SUAVE, BLANCO, GRIS = "#e9d7a6", "#8a7d5c", "#f2f0ea", "#8d8c93"
 ROJO, VERDE = "#e0796b", "#9fd3a5"
-FASES = ("working", "waiting", "paused", "paused_battery", "starting", "downloading", "error", "signer_only", "moved")
+FASES = ("working", "waiting", "paused", "paused_battery", "starting", "downloading", "error", "signer_only", "moved",
+         "waiting_node")
 GIRA = ("working", "downloading", "starting", "preparing")
 
 
@@ -580,6 +585,12 @@ def ventana(P):
                     pass
             P.poner_estado(clave=pub, alta=None, alta_pedida=None, nodo_pub=None, invitacion=None, fundador=None,
                            fundador_dia=None, saldo=None, error=None)
+            ya = getattr(P, "ciclo_ya", None)           # llegó la llave: que trabaje sin esperar 20 minutos
+            if ya:
+                try:
+                    ya()
+                except Exception:
+                    pass
             refrescar()
         nint_copia.dialogo(tk, padre, P.ajustes()["idioma"], P.CONF, P.URL,
                            {"etiqueta": etiqueta, "boton": boton, "F": F,
@@ -692,7 +703,7 @@ def ventana(P):
     # ---- refresco
     def dibujar_anillo(fase: str):
         cv = st["w"]["anillo"]; cv.delete("all")
-        color = {"paused": GRIS, "paused_battery": GRIS, "error": ROJO, "moved": GRIS}.get(fase, ORO)
+        color = {"paused": GRIS, "paused_battery": GRIS, "error": ROJO, "moved": GRIS, "waiting_node": GRIS}.get(fase, ORO)
         cx = cy = 66; rr = 48; t = 6
         a = st["angulo"] if fase in GIRA else 90.0
         cv.create_arc(cx - rr, cy - rr, cx + rr, cy + rr, start=a, extent=-316, style="arc", outline=color, width=t)
@@ -719,7 +730,7 @@ def ventana(P):
             h = a_local(e.get("hasta"))
             sub = sub.format(h=h.strftime("%H:%M") if h else "…")
         w["sub"].config(text=sub)
-        w["calma"].config(text="" if fase in ("paused", "error", "moved") else T("calm"))
+        w["calma"].config(text="" if fase in ("paused", "error", "moved", "waiting_node") else T("calm"))
         mods = st.setdefault("mods", [modelo_legible(n) for n in (P.modelos() or [])])
         w["modelo"].config(text=(T("testing") + ": " + "; ".join(
             f"{t}, {T('by')} {emp}" if emp else t for t, emp in mods)) if mods else "")
@@ -761,7 +772,9 @@ def ventana(P):
         w["lend_q"].pack_forget()   # sin pregunta (Sebastian, 12 dic): se informa en la ficha y se apaga en Ajustes
         # Invitación.
         inv = e.get("invitacion") or {}
-        if inv.get("estado") in ("hecho", "pendiente", "nadie"):
+        if fase == "waiting_node":                      # su nodo ya tiene invitador: aquí no se pregunta
+            w["inv_pedir"].pack_forget(); w["inv_mio"].pack_forget()
+        elif inv.get("estado") in ("hecho", "pendiente", "nadie"):
             w["inv_pedir"].pack_forget(); w["inv_mio"].pack(fill="x")
             dicho = inv.get("invitador")
             w["inv_dicho"].config(text=T("invited_by").format(c=dicho[:8]) if dicho else "")
@@ -799,6 +812,11 @@ def ventana(P):
     if mac:                                             # app sin icono en el Dock: traer la ventana al frente
         r.lift(); r.attributes("-topmost", True); r.after(600, lambda: r.attributes("-topmost", False))
         r.focus_force()
+    d_nodo = getattr(P, "DATOS", None)                  # «Ya tengo un nodo»: se abre directamente Copia y traspaso
+    if d_nodo is not None:
+        import nint_copia
+        if nint_copia.esperando(d_nodo):
+            r.after(700, lambda: abrir_copia(r))
     quitar = getattr(P, "quitar_abrir_votar", None)     # se abrió tras el aviso de una votación nueva
     if quitar and quitar():
         r.after(800, abrir_votaciones)

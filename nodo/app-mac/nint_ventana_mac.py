@@ -116,6 +116,12 @@ def pausado() -> bool:
     return PAUSA.exists()
 
 
+def ciclo_ya():
+    """Que el ciclo corra ahora (p. ej. al llegar la llave del nodo con Copia y traspaso)."""
+    if not PRUEBA:
+        subprocess.run(["launchctl", "kickstart", f"gui/{os.getuid()}/org.nint.nodo"], capture_output=True, timeout=10)
+
+
 def alternar_pausa():
     if PAUSA.exists():
         PAUSA.unlink(missing_ok=True)
@@ -211,7 +217,9 @@ def leer_estado() -> dict:
             pass
     cola = _cola(LOG, 30)
     en_bat, pct = _bateria()
-    if not CONF.exists() or not e.get("clave"):
+    if not (DATOS / "clave.pem").exists() and (DATOS / "esperando-nodo").exists():
+        fase = "waiting_node"                       # «Ya tengo un nodo»: espera su llave (Copia y traspaso)
+    elif not CONF.exists() or not e.get("clave"):
         fase = "preparing"
     elif en_bat and (SOLO_ENCHUFADO.exists() or (pct is not None and pct < BATERIA_MIN)):
         fase = "paused_battery"
@@ -262,7 +270,7 @@ def preguntar_red():
         try:
             e = leer_json(ESTADO, {})
             cambios = {}
-            if not e.get("clave") and CONF.exists():
+            if not e.get("clave") and CONF.exists() and (DATOS / "clave.pem").exists():   # nunca la crea la ventana
                 r = subprocess.run([PY, str(C / "nint_nodo.py"), "--config", str(CONF), "clave"], cwd=str(DATA),
                                    capture_output=True, text=True, timeout=60)
                 if r.returncode == 0 and len(r.stdout.strip()) == 64:

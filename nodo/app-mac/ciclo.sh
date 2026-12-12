@@ -50,6 +50,8 @@ for f in $(cat "$R/ficheros"); do [ -f "$C/$f" ] || cp "$R/nodo/$f" "$C/" 2>/dev
 
 # 1b. Nodo pasado a otro equipo (Copia y traspaso, nint_copia.py): este equipo ya no trabaja para él.
 if [ -f "$DATA/datos/trasladado.json" ]; then log "este nodo funciona ahora en otro equipo: este ciclo no trabaja"; exit 0; fi
+# «Ya tengo un nodo» (0.7.2): hasta que llegue su llave por copia o código, no se trabaja ni se crea otra.
+[ -f "$DATA/datos/clave.pem" ] || { log "esperando la llave del nodo (Detalles → Copia y traspaso)"; exit 0; }
 
 # 2. Motor: si no responde, se relanza; modelo de la red descargado si falta.
 # (Variante llama.cpp: no hay Ollama; nint_nodo.py arranca llama-server y baja el modelo él mismo.)

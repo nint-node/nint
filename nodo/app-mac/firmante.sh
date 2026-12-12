@@ -40,6 +40,7 @@ os.execv("/bin/bash", ["/bin/bash", sys.argv[2]])' "$DATA/firmante.cerrojo" "$R/
 fi
 
 cd "$DATA"                                          # nodo.json usa rutas relativas a esta carpeta
+[ -f "$DATA/datos/clave.pem" ] || exit 0            # sin llave todavía (esperando su nodo): no se crea aquí
 MIA="$("$PY" "$C/nint_nodo.py" --config "$DATA/nodo.json" clave 2>/dev/null)"
 [ ${#MIA} = 64 ] || exit 0
 RED="$(curl -fsS --proto =https --max-time 60 "$URL/archivos/red.json" 2>/dev/null)" || exit 0

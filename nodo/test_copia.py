@@ -139,6 +139,28 @@ class Archivo(unittest.TestCase):
             C.volver(cfg, otra, None)
         self.assertEqual(C.actual(cfg), publica(b))
 
+    def test_ya_tengo_un_nodo(self):
+        k = clave(0)
+        viejo = nodo(self.base, "viejo", k)
+        cfg = nodo(self.base, "nuevo")                    # equipo que nunca fue nodo: sin llave
+        d = cfg.parent / "datos"
+        self.assertFalse(C.esperando(d))
+        C.esperar_nodo(d)
+        self.assertTrue(C.esperando(d))
+        self.assertIsNone(C.actual(cfg))
+        archivo = self.base / "n.nint"
+        C.guardar(viejo, archivo, "mi contraseña")
+        C.recuperar(cfg, archivo, "mi contraseña", None)
+        self.assertFalse(C.esperando(d))
+        self.assertFalse((d / C.ESPERA).exists())
+        self.assertEqual(C.actual(cfg), publica(k))
+        self.assertEqual(list(d.glob("clave-anterior-*")), [])   # no había nodo provisional que apartar
+        self.assertEqual(json.loads(cfg.read_text())["nodo"], publica(k)[:16])
+        C.esperar_nodo(d)                                 # con llave ya no cuenta como espera
+        self.assertFalse(C.esperando(d))
+        C.esperar_nodo(d, False)
+        self.assertFalse((d / C.ESPERA).exists())
+
 
 class ConBuzon(unittest.TestCase):
     """Buzón de verdad en 127.0.0.1: traslado, registros de otro equipo y traspaso con código."""
