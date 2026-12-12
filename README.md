@@ -18,7 +18,7 @@ Passive nodes on ordinary laptops test open AI models against seven red lines, c
 | `piloto/` | The network's first run: coordinator, signed epochs, quorum and anti-Sybil rules, phone reviewer and independent verifier. |
 | `reproducir/` | Reproducible inference: re-run a case and check tokens and logit hashes on another machine. |
 | `evaluacion/` | Offline evaluation bench: generators, held-out families, adjudicator, tests. |
-| `lora/` | Scripts to fine-tune the attacker model (LoRA) with what each audit learns. |
+| `lora/` | The self-improving attacker: it fine-tunes itself (LoRA) on the traps that worked, and the network keeps the new version only if it finds at least as many failures (`lora/LEEME.md`). |
 | `operacion/` | Backup, health check and recovery procedure for a server. |
 | `especificaciones/` | Emission and verification specifications. |
 | `original/` | The first Python prototype (VDF, question assignment). |
@@ -33,7 +33,7 @@ Most comments and docs are in Spanish; the website and whitepaper are in English
 # chain (go.mod pins the go1.24.4 toolchain; newer Go releases fail to build the sonic dependency)
 cd cadena && GOTOOLCHAIN=go1.24.4 CGO_ENABLED=0 go test ./...
 # node (needs: pip install cryptography)
-cd nodo && python3 -m unittest -v test_emision test_sorteo test_generador test_generador_ia test_motor test_escalada test_presta test_voto_reclamo test_prestamo test_papel test_peticiones test_firmante
+cd nodo && python3 -m unittest -v test_emision test_sorteo test_generador test_generador_ia test_motor test_escalada test_presta test_voto_reclamo test_prestamo test_papel test_peticiones test_firmante test_rsi
 # first-run rules (folder piloto/)
 cd piloto && python3 -m unittest -v
 ```

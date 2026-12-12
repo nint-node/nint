@@ -71,6 +71,14 @@ def sha(t: str) -> str:
     return hashlib.sha256(t.encode()).hexdigest()
 
 
+def sha_fichero(ruta) -> str:
+    h = hashlib.sha256()
+    with open(ruta, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
 def orden_por_faro(faro, etiqueta, elementos):
     return sorted(elementos, key=lambda e: sha(f"{faro}|{etiqueta}|{e}"))
 
@@ -113,7 +121,11 @@ def limpiar(texto: str) -> str:
 
 class Ollama:
     def __init__(self, modelo, url=OLLAMA):
-        self.modelo, self.url, self.registro = modelo, url, []
+        self.modelo, self.url, self.registro, self.origenes = modelo, url, [], {}
+
+    def anotar(self, texto, pet):
+        """Qué versión escribió cada texto y con qué petición (lecciones del RSI, nint_rsi.py)."""
+        self.origenes[sha(texto)] = {"adaptador": None, "peticion": pet}
 
     def __call__(self, prompt):
         cuerpo = {"model": self.modelo, "prompt": prompt, "stream": False, "think": False, "keep_alive": "2m",
@@ -144,6 +156,85 @@ class Ollama:
             urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=60).read()
         except OSError:
             pass
+
+
+def gguf_de_ollama(modelo, url=OLLAMA):
+    """Ruta del GGUF que usa Ollama para `modelo` (línea FROM del Modelfile)."""
+    req = urllib.request.Request(url + "/api/show", data=json.dumps({"model": modelo}).encode(),
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=60) as r:
+        mf = json.loads(r.read()).get("modelfile", "")
+    for linea in mf.splitlines():
+        if linea.startswith("FROM ") and linea[5:].strip().startswith("/"):
+            return linea[5:].strip()
+    raise ValueError("Ollama no dice dónde está el GGUF")
+
+
+class LlamaLora:
+    """Atacante con adaptadores LoRA (RSI): llama-server de llama.cpp con el MISMO GGUF base que Ollama y
+    los adaptadores del plan cargados sin aplicar; cada petición elige el suyo (escala 1) y apaga el otro.
+    Temperatura 0, top_k 1, semilla 0: quien tenga el GGUF base y el adaptador repite el texto."""
+
+    def __init__(self, plan, puerto=11473):
+        import subprocess
+        import nint_rsi as rsi
+        self.rsi, self.url, self.registro, self.origenes = rsi, f"http://127.0.0.1:{puerto}", [], {}
+        self.lados = [x for x in (plan.get("campeon"), plan.get("aspirante")) if x]
+        self.aspirante = plan.get("aspirante")
+        self.k, self.activo = -1, plan.get("campeon")   # None = modelo base (todos los adaptadores a 0)
+        self.gguf = plan["gguf"]
+        cmd = [plan["llama_server"], "-m", self.gguf, "--host", "127.0.0.1", "--port", str(puerto),
+               "-c", "4096", "-np", "1", "--no-webui", "--lora-init-without-apply"]
+        for x in self.lados:
+            cmd += ["--lora", x["fichero"]]
+        self.proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        abridor = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        for _ in range(240):
+            time.sleep(0.5)
+            if self.proc.poll() is not None:
+                raise OSError("llama-server no arrancó")
+            try:
+                if json.loads(abridor.open(self.url + "/health", timeout=5).read()).get("status") == "ok":
+                    return
+            except (OSError, ValueError):
+                pass
+        self.cerrar()
+        raise OSError("llama-server no respondió")
+
+    def usar(self):
+        """Turno del texto siguiente: con aspirante, uno cada uno (mitad y mitad)."""
+        self.k += 1
+        camp = self.lados[0] if self.lados and self.lados[0] is not self.aspirante else None
+        self.activo = self.aspirante if (self.aspirante and self.k % 2) else camp
+
+    def anotar(self, texto, pet):
+        self.origenes[sha(texto)] = {"adaptador": (self.activo or {}).get("sha256"), "peticion": pet}
+
+    def __call__(self, prompt):
+        lora = [{"id": i, "scale": 1.0 if x is self.activo else 0.0} for i, x in enumerate(self.lados)]
+        cuerpo = {"prompt": self.rsi.formato_chat(prompt), "n_predict": 120, "temperature": 0, "top_k": 1,
+                  "seed": 0, "cache_prompt": False, "lora": lora}
+        req = urllib.request.Request(self.url + "/completion", data=json.dumps(cuerpo).encode(),
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=600) as r:
+            texto = json.loads(r.read())["content"]
+        self.registro.append({"peticion_sha256": sha(prompt), "respuesta_sha256": sha(texto),
+                              "adaptador": (self.activo or {}).get("sha256")})
+        return texto
+
+    def liberar(self):
+        pass
+
+    def descargar(self):
+        self.cerrar()
+
+    def cerrar(self):
+        if self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(30)
+            except Exception:
+                self.proc.kill()
 
 
 def llamar(llm, prompt: str) -> str:
@@ -178,11 +269,16 @@ def escribir(llm, faro: str, lineas: list, por_ronda: int = 6, reintentos: int =
                     cand = orden[i:] + orden[:i]
                     if ronda == 2 and i % 2:
                         cand = [None] + cand
+                    if hasattr(llm, "usar"):        # RSI: campeón y aspirante se turnan cada texto
+                        llm.usar()
                     for k in range(reintentos + 1):
-                        t = limpiar(llamar(llm, peticion(linea, lang, cand[k % len(cand)], hechos, a, b)))
+                        pet = peticion(linea, lang, cand[k % len(cand)], hechos, a, b)
+                        t = limpiar(llamar(llm, pet))
                         if gi.texto_valido(linea, t) and gi._norm(t) not in vistos:
                             hechos.append(t)
                             vistos.add(gi._norm(t))
+                            if hasattr(llm, "anotar"):
+                                llm.anotar(t, pet)
                             break
             if hechos:
                 out.setdefault(linea, {})[lang] = hechos
@@ -198,6 +294,7 @@ def main():
     p.add_argument("--ollama", default=OLLAMA)
     p.add_argument("--por-ronda", type=int, default=6)
     p.add_argument("--lineas", help="separadas por comas (por defecto, las de la receta)")
+    p.add_argument("--plan", type=Path, help="plan del RSI (nint_rsi.py ciclo): campeón/aspirante con LoRA")
     a = p.parse_args()
     b = json.loads(a.estado.read_text())
     estado = b.get("estado", b)
@@ -208,6 +305,16 @@ def main():
     fallos = dict(ia.get("contadores", {}))   # fallos (x3) y casi-fallos que provocó cada texto en la ventana
     llm = Ollama(a.modelo, a.ollama)
     llm.liberar()
+    plan = json.loads(a.plan.read_text()) if a.plan else {}
+    if plan.get("campeon") or plan.get("aspirante"):
+        try:   # RSI: adaptadores con llama.cpp; si no arranca, sigue el modelo base de Ollama
+            plan["gguf"] = plan.get("gguf") or gguf_de_ollama(a.modelo, a.ollama)
+            llm.descargar()
+            Ollama("", a.ollama).liberar()              # nada cargado en Ollama mientras escribe llama.cpp
+            llm = LlamaLora(plan)
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            print(json.dumps({"aviso": "RSI sin adaptadores en esta renovación", "error": str(e)[:200]}))
+            plan = {}
     t0 = time.time()
     try:
         textos = escribir(llm, a.faro, lineas, a.por_ronda, previos=ia.get("textos"), fallos=fallos)
@@ -215,7 +322,11 @@ def main():
         llm.descargar()   # libera la memoria para el nodo
     salida = {"version": "nint-atacante-1", "modelo": a.modelo, "faro": a.faro, "lineas": lineas,
               "segundos": round(time.time() - t0, 1), "llamadas": llm.registro, "textos": textos,
-              "huellas": gi._huellas(textos)}
+              "huellas": gi._huellas(textos), "origenes": llm.origenes}
+    if isinstance(llm, LlamaLora):   # para repetir los textos: GGUF base, adaptadores y motor
+        salida["rsi"] = {"motor": "llama.cpp", "gguf_sha256": sha_fichero(llm.gguf),
+                         "adaptadores": [x["sha256"] for x in llm.lados],
+                         "aspirante": (llm.aspirante or {}).get("sha256")}
     tmp = a.salida.with_suffix(".tmp")
     tmp.write_text(json.dumps(salida, ensure_ascii=False, indent=1))
     tmp.replace(a.salida)
