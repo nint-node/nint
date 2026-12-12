@@ -28,7 +28,8 @@ Ciclo (todo automático):
    configuración. Cualquiera con el modelo base (huella del GGUF), el adaptador y la petición repite el
    texto (temperatura 0, top_k 1, semilla 0). Todo queda en rsi.json y en atacante/textos-N.json.
 
-Uso (servidor):  python3 nint_rsi.py ciclo --base DIR [--epoca N] [--conf rsi.json]
+Se enciende con BASE/conf/rsi.json ({"llama_server": ruta}; opcional "gguf" y los umbrales); se apaga
+borrándolo. Uso (servidor):  python3 nint_rsi.py ciclo --base DIR [--epoca N] [--conf rsi.json]
                  python3 nint_rsi.py medir --base DIR
 """
 import argparse

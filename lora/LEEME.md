@@ -18,7 +18,8 @@ Reglas:
   descarta solo. Sin datos tras 3 renovaciones, también se descarta.
 - Huellas: cada adaptador por su sha256, con padre, sha256 de los datos y configuración (`rsi.json`);
   cada texto con su adaptador y su petición (`atacante/textos-N.json`). Temperatura 0, top_k 1, semilla 0.
-- Se enciende con `"rsi": {"llama_server": "/ruta/llama-server"}` en el red.json de quien prepara la época.
+- Se enciende con `conf/rsi.json` = `{"llama_server": "/ruta/llama-server"}` en quien prepara la época (no
+  toca red.json, que leen también los firmantes); se apaga borrándolo.
   Sin eso, o si algo falla, todo sigue como antes. No cambia la huella de versión de los nodos.
 
 `lora.yaml`, `preparar_datos.py` y `resumir.py` son del piloto del 9 dic (24 lecciones: empeoró; por eso

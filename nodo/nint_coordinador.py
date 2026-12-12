@@ -97,10 +97,10 @@ def textos_del_atacante(base: Path, red: dict, ultima_dir: Path, rec, n: int, tm
     sal = tmp / "textos-ia.json"
     modelo = (entra or est["receta"])["atacante"].split("@")[0]
     extra = []
-    if red.get("rsi"):   # atacante que se automejora (nint_rsi.py); si falla, sigue sin adaptadores
+    if (base / "conf" / "rsi.json").exists():   # atacante que se automejora (nint_rsi.py); si falla, sigue sin adaptadores
         try:
             import nint_rsi
-            pl = nint_rsi.ciclo(base, n, dict(red["rsi"], modelo=modelo))
+            pl = nint_rsi.ciclo(base, n, dict(json.loads((base / "conf" / "rsi.json").read_text()), modelo=modelo))
             if pl:
                 (tmp / "plan-rsi.json").write_text(json.dumps(pl))
                 extra = ["--plan", str(tmp / "plan-rsi.json")]
