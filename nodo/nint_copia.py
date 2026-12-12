@@ -313,7 +313,7 @@ TEXTOS = {
         "backup_h": "Copia del nodo",
         "backup_note": "Un archivo protegido con una contraseña que eliges tú. Puedes guardarlo en iCloud, "
                        "Google Drive o mandártelo por correo: sin la contraseña no sirve para nada. "
-                       "Si pierdes la contraseña, nadie puede recuperarla.",
+                       "Si pierdes la contraseña, nadie puede recuperarla. El archivo no se abre con doble clic: se usa desde aquí, con «Recuperar desde una copia».",
         "backup_save": "Guardar copia del nodo…", "backup_load": "Recuperar desde una copia…",
         "move_h": "Pasar a otro equipo",
         "move_note": "Instala NINT en el equipo nuevo y escribe allí el código que sale aquí. "
@@ -321,7 +321,7 @@ TEXTOS = {
         "move_send": "Mostrar código para el equipo nuevo", "move_recv": "Tengo un código",
         "pw": "Contraseña (mínimo 8 caracteres)", "pw2": "Repite la contraseña", "pw_open": "Contraseña de la copia",
         "ok": "Aceptar", "cancel": "Cancelar", "working": "Un momento…",
-        "saved": "Copia guardada. Guárdala junto con tu contraseña en un sitio seguro.",
+        "saved": "Copia guardada. Guárdala junto con tu contraseña en un sitio seguro. Es un archivo cifrado: no se abre con doble clic, se usa desde NINT con «Recuperar desde una copia».",
         "code_title": "Código para el equipo nuevo",
         "code_note": "Escríbelo en la app NINT del equipo nuevo (Detalles → Copia y traspaso → Tengo un código). "
                      "Caduca a las {h}. Cuando el equipo nuevo lo use, este equipo dejará de trabajar para este nodo.",
@@ -346,7 +346,7 @@ TEXTOS = {
         "backup_h": "Node backup",
         "backup_note": "A file protected with a password you choose. You can keep it in iCloud, Google Drive "
                        "or email it to yourself: without the password it is useless. "
-                       "If you lose the password, nobody can recover it.",
+                       "If you lose the password, nobody can recover it. The file doesn't open with a double click: you use it from here, with “Restore from a backup”.",
         "backup_save": "Save node backup…", "backup_load": "Restore from a backup…",
         "move_h": "Move to another computer",
         "move_note": "Install NINT on the new computer and type there the code shown here. "
@@ -354,7 +354,7 @@ TEXTOS = {
         "move_send": "Show code for the new computer", "move_recv": "I have a code",
         "pw": "Password (at least 8 characters)", "pw2": "Repeat the password", "pw_open": "Backup password",
         "ok": "OK", "cancel": "Cancel", "working": "One moment…",
-        "saved": "Backup saved. Keep it, and your password, somewhere safe.",
+        "saved": "Backup saved. Keep it, and your password, somewhere safe. It is an encrypted file: it doesn't open with a double click, you use it from NINT with “Restore from a backup”.",
         "code_title": "Code for the new computer",
         "code_note": "Type it in the NINT app on the new computer (Details → Backup and transfer → I have a code). "
                      "It expires at {h}. When the new computer uses it, this computer stops working for this node.",
