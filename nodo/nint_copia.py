@@ -54,6 +54,8 @@ N_CODIGO = 2 ** 14              # el código ya tiene 100 bits al azar
 MIN_CONTRASENA = 8
 ALFABETO = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"   # sin I, O, 0 ni 1 (se confunden al copiarlo)
 LARGO_CODIGO = 20
+TRASPASO_MAX = 3600             # el código caduca en 1 h (TRASPASO_SEG del buzón)
+VIGILAR_SEG = 5                 # mientras se ve el código, cada cuánto se pregunta si ya se usó
 MARCA, EQUIPO = "trasladado.json", "equipo.id"
 GUARDAR_ANTES = ("propios", "verificaciones", "estado.json", "enlace.json", "ciclos.jsonl", "pares.json")
 
@@ -366,6 +368,7 @@ TEXTOS = {
         "move_note": "Instala NINT en el equipo nuevo y escribe allí el código que sale aquí. "
                      "El código vale una sola vez y caduca en 1 hora.",
         "move_send": "Mostrar código para el equipo nuevo", "move_recv": "Tengo un código",
+        "moved_now": "Listo: tu nodo ya funciona en el otro equipo. Este equipo deja de trabajar para él ahora mismo.",
         "pw": "Contraseña (mínimo 8 caracteres)", "pw2": "Repite la contraseña", "pw_open": "Contraseña de la copia",
         "ok": "Aceptar", "cancel": "Cancelar", "working": "Un momento…",
         "saved": "Copia guardada. Guárdala junto con tu contraseña en un sitio seguro. Es un archivo cifrado: no se abre con doble clic, se usa desde NINT con «Recuperar desde una copia».",
@@ -405,6 +408,7 @@ TEXTOS = {
         "move_note": "Install NINT on the new computer and type there the code shown here. "
                      "The code works once and expires in 1 hour.",
         "move_send": "Show code for the new computer", "move_recv": "I have a code",
+        "moved_now": "Done: your node now runs on the other computer. This one stops working for it right now.",
         "pw": "Password (at least 8 characters)", "pw2": "Repeat the password", "pw_open": "Backup password",
         "ok": "OK", "cancel": "Cancel", "working": "One moment…",
         "saved": "Backup saved. Keep it, and your password, somewhere safe. It is an encrypted file: it doesn't open with a double click, you use it from NINT with “Restore from a backup”.",
@@ -574,8 +578,37 @@ def dialogo(tk, padre, idioma: str, config: Path, url: str, ui: dict, al_cambiar
                 tzinfo=dt.timezone.utc).astimezone().strftime("%H:%M")
         except ValueError:
             pass
-        etiqueta(q, T("code_note").format(h=h), 9, GRIS, wraplength=480, justify="left").pack(anchor="w", pady=(10, 0))
+        nota = etiqueta(q, T("code_note").format(h=h), 9, GRIS, wraplength=480, justify="left")
+        nota.pack(anchor="w", pady=(10, 0))
         boton(q, T("ok"), q.destroy, primario=True).pack(anchor="w", pady=(12, 0))
+        fin = time.time() + TRASPASO_MAX
+
+        def vigilar():
+            """Mientras se ve el código, pregunta a la red cada pocos segundos si el otro equipo ya lo usó: así
+            este equipo deja de trabajar al momento, sin esperar a su siguiente vuelta (hasta 20 minutos)."""
+            if time.time() > fin:
+                return
+
+            def correr():
+                try:
+                    hecho = comprobar(config, url)
+                except Exception:
+                    hecho = False
+                try:
+                    v.after(0, lambda: listo() if hecho else v.after(VIGILAR_SEG * 1000, vigilar))
+                except Exception:                          # la ventana ya se cerró
+                    pass
+            threading.Thread(target=correr, daemon=True).start()
+
+        def listo():
+            try:
+                cod.config(fg=GRIS); nota.config(text=T("moved_now"), fg=BLANCO)
+            except Exception:
+                pass
+            decir(T("moved_now"))
+            if log:
+                log("copia del nodo: el otro equipo ya usó el código; este deja de trabajar")
+        v.after(VIGILAR_SEG * 1000, vigilar)
 
     def recibir_codigo():
         r = pedir_texto("code_ask", ["code_ask"], oculto=False)
