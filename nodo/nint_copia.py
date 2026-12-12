@@ -22,6 +22,8 @@ Uso (pruebas; las apps usan las funciones):
   nint_copia.py --config nodo.json --url https://nint.ch enviar          imprime el código
   nint_copia.py --config nodo.json --url https://nint.ch recibir         (código por la entrada estándar)
   nint_copia.py --config nodo.json --url https://nint.ch anunciar | comprobar
+  nint_copia.py --config nodo.json anteriores        nodos apartados en este equipo
+  nint_copia.py --config nodo.json --url https://nint.ch volver --archivo datos/clave-anterior-….pem
 """
 import argparse
 import base64
@@ -218,7 +220,10 @@ def instalar(config: Path, pem: bytes) -> str:
     d = carpeta(config)
     pub = publica(serialization.load_pem_private_key(pem, None))
     actual = d / "clave.pem"
-    sello = time.strftime("%Y%m%d-%H%M%S")
+    sello, n = time.strftime("%Y%m%d-%H%M%S"), 1
+    while (d / f"clave-anterior-{sello}.pem").exists() or (d / f"antes-de-recuperar-{sello}").exists():
+        n += 1                                    # dos cambios en el mismo segundo: no pisar nada
+        sello = time.strftime("%Y%m%d-%H%M%S") + f"-{n}"
     if actual.exists():
         vieja = publica(serialization.load_pem_private_key(actual.read_bytes(), None))
         if vieja != pub:
@@ -263,6 +268,48 @@ def recuperar(config: Path, archivo: Path, contrasena: str, url: str | None) -> 
     except (OSError, ValueError) as exc:
         raise ErrorCopia("archivo", str(exc))
     return _instalar_y_anunciar(config, url, descifrar(copia, contrasena))
+
+
+# ---------------------------------------------------------------- volver a un nodo apartado
+
+def actual(config: Path) -> str | None:
+    try:
+        return publica(serialization.load_pem_private_key((carpeta(config) / "clave.pem").read_bytes(), None))
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def anteriores(config: Path) -> list:
+    """Nodos que estuvieron en este equipo y se apartaron al recuperar otro (clave-anterior-*.pem), del más
+    reciente al más antiguo, sin repetir y sin el actual: [{"archivo", "clave", "fecha"}]."""
+    d, ya, out = carpeta(config), {actual(config)}, []
+    for f in sorted(d.glob("clave-anterior-*.pem"), key=lambda x: x.stat().st_mtime, reverse=True):
+        try:
+            pub = publica(serialization.load_pem_private_key(f.read_bytes(), None))
+        except (OSError, ValueError, TypeError):
+            continue
+        if pub in ya:
+            continue
+        ya.add(pub)
+        out.append({"archivo": str(f), "clave": pub,
+                    "fecha": dt.datetime.fromtimestamp(f.stat().st_mtime, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
+    return out
+
+
+def volver(config: Path, archivo: Path, url: str | None) -> dict:
+    """Vuelve a ser el nodo de esa llave apartada. El nodo actual se aparta igual (no se borra), así que se
+    puede ir y volver las veces que haga falta. La red pasa a aceptar el trabajo de ese nodo desde aquí."""
+    archivo = Path(archivo)
+    if archivo.parent != carpeta(config) or not archivo.name.startswith("clave-anterior-"):
+        raise ErrorCopia("archivo", "no es una llave apartada de este equipo")
+    try:
+        pem = archivo.read_bytes()
+        serialization.load_pem_private_key(pem, None)
+    except (OSError, ValueError, TypeError) as exc:
+        raise ErrorCopia("archivo", str(exc))
+    res = _instalar_y_anunciar(config, url, pem)
+    archivo.unlink(missing_ok=True)       # ahora es clave.pem; la que había quedó como otra clave-anterior
+    return res
 
 
 # ---------------------------------------------------------------- traspaso con código
@@ -326,8 +373,14 @@ TEXTOS = {
         "code_note": "Escríbelo en la app NINT del equipo nuevo (Detalles → Copia y traspaso → Tengo un código). "
                      "Caduca a las {h}. Cuando el equipo nuevo lo use, este equipo dejará de trabajar para este nodo.",
         "code_ask": "Código que salió en el otro equipo",
-        "confirm": "Este equipo pasará a ser el nodo {c}. La llave que tiene ahora se aparta (no se borra) "
-                   "y el otro equipo dejará de trabajar para ese nodo. ¿Seguir?",
+        "confirm": "Este equipo pasará a ser el nodo {c}.\n\nEl nodo que tiene ahora ({a}) se aparta: no se borra, pero deja "
+                   "de trabajar aquí hasta que vuelvas a él con «Volver al nodo anterior». Te recomendamos guardar antes su copia.\n\n"
+                   "El otro equipo dejará de trabajar para el nodo {c}.",
+        "go_on": "Seguir", "save_first": "Guardar antes su copia",
+        "prev_h": "Nodos apartados en este equipo",
+        "prev_note": "Al recuperar otro nodo aquí, el que había se apartó sin borrarse. Puedes volver a él cuando quieras.",
+        "prev_btn": "Volver al nodo {c}",
+        "back_confirm": "Este equipo volverá a ser el nodo {c}. El nodo de ahora ({a}) se aparta y podrás volver a él igual.",
         "done": "Listo: este equipo ya es el nodo {c}. Sigue con su saldo, sus invitados y su número de fundador.",
         "done_later": "Listo: este equipo ya es el nodo {c}. Avisará a la red en cuanto tenga conexión.",
         "e_corta": "La contraseña tiene que tener al menos 8 caracteres.",
@@ -359,8 +412,14 @@ TEXTOS = {
         "code_note": "Type it in the NINT app on the new computer (Details → Backup and transfer → I have a code). "
                      "It expires at {h}. When the new computer uses it, this computer stops working for this node.",
         "code_ask": "Code shown on the other computer",
-        "confirm": "This computer will become node {c}. Its current key is set aside (not deleted) "
-                   "and the other computer will stop working for that node. Continue?",
+        "confirm": "This computer will become node {c}.\n\nIts current node ({a}) is set aside: it is not deleted, but it "
+                   "stops working here until you go back to it with “Back to the previous node”. We recommend saving its backup first.\n\n"
+                   "The other computer will stop working for node {c}.",
+        "go_on": "Continue", "save_first": "Save its backup first",
+        "prev_h": "Nodes set aside on this computer",
+        "prev_note": "When another node was restored here, the one before was set aside, not deleted. You can go back to it whenever you like.",
+        "prev_btn": "Back to node {c}",
+        "back_confirm": "This computer will be node {c} again. The current node ({a}) is set aside and you can go back to it the same way.",
         "done": "Done: this computer is now node {c}, with its balance, invitations and founder number.",
         "done_later": "Done: this computer is now node {c}. It will tell the network as soon as it is online.",
         "e_corta": "The password needs at least 8 characters.",
@@ -443,6 +502,7 @@ def dialogo(tk, padre, idioma: str, config: Path, url: str, ui: dict, al_cambiar
         pub = res.get("clave", "")
         tarde = isinstance(res.get("anuncio"), dict) and res["anuncio"].get("error")
         decir(T("done_later" if tarde else "done").format(c=pub[:8]), VERDE)
+        pintar_anteriores()
         if al_cambiar:
             al_cambiar(pub)
 
@@ -463,8 +523,31 @@ def dialogo(tk, padre, idioma: str, config: Path, url: str, ui: dict, al_cambiar
         if f:
             en_hilo(lambda: guardar(config, Path(f), r[0]), lambda _p: decir(T("saved"), VERDE))
 
-    def confirmar(pub_nuevo=None) -> bool:
-        return messagebox.askokcancel("NINT", T("confirm").format(c=(pub_nuevo or "")[:8] or "…"), parent=v, icon="warning")
+    def confirmar(pub_nuevo=None, texto="confirm") -> bool:
+        """Seguir / Guardar antes su copia / Cancelar. Si este equipo no tiene nodo todavía, basta con Aceptar."""
+        a = actual(config)
+        if pub_nuevo and a == pub_nuevo:
+            return True                                   # ya es ese nodo: no se aparta nada
+        if not a:
+            return messagebox.askokcancel("NINT", T("confirm").split("\n")[0], parent=v)
+        q = tk.Toplevel(v, bg=NEGRO, padx=18, pady=14); q.title("NINT"); q.resizable(False, False)
+        q.transient(v); q.grab_set()
+        res = {"v": False}
+        etiqueta(q, T(texto).format(c=(pub_nuevo or "")[:8] or "…", a=a[:8]), 10, BLANCO, wraplength=460,
+                 justify="left").pack(anchor="w")
+        fb = tk.Frame(q, bg=NEGRO); fb.pack(anchor="w", pady=(14, 0))
+
+        def seguir():
+            res["v"] = True; q.destroy()
+
+        def copia_antes():
+            q.destroy(); guardar_copia()
+        boton(fb, T("go_on"), seguir, primario=True).pack(side="left")
+        boton(fb, T("save_first"), copia_antes).pack(side="left", padx=(8, 0))
+        boton(fb, T("cancel"), q.destroy).pack(side="left", padx=(8, 0))
+        q.bind("<Escape>", lambda *_: q.destroy())
+        q.wait_window()
+        return res["v"]
 
     def recuperar_copia():
         f = filedialog.askopenfilename(parent=v, filetypes=[(T("file_kind"), "*.nint"), ("*", "*")])
@@ -513,6 +596,28 @@ def dialogo(tk, padre, idioma: str, config: Path, url: str, ui: dict, al_cambiar
         fb = tk.Frame(v, bg=NEGRO); fb.pack(anchor="w", pady=(8, 0))
         for i, (k, orden, prim) in enumerate(botones):
             boton(fb, T(k), orden, primario=prim).pack(side="left", padx=(0 if i == 0 else 8, 0))
+    # Nodos apartados (solo si hay): volver a ellos con un botón.
+    caja = tk.Frame(v, bg=NEGRO); caja.pack(anchor="w", fill="x")
+
+    def volver_a(x):
+        if confirmar(x["clave"], "back_confirm"):
+            en_hilo(lambda: volver(config, Path(x["archivo"]), url), terminado)
+
+    def pintar_anteriores():
+        for hijo in caja.winfo_children():
+            hijo.destroy()
+        try:
+            lista = anteriores(config)[:3]
+        except Exception:
+            lista = []
+        if not lista:
+            return
+        etiqueta(caja, T("prev_h"), 11, ORO, "bold").pack(anchor="w", pady=(16, 0))
+        etiqueta(caja, T("prev_note"), 9, GRIS, wraplength=540, justify="left").pack(anchor="w", pady=(4, 0))
+        fb = tk.Frame(caja, bg=NEGRO); fb.pack(anchor="w", pady=(8, 0))
+        for i, x in enumerate(lista):
+            boton(fb, T("prev_btn").format(c=x["clave"][:8]), lambda x=x: volver_a(x)).pack(side="left", padx=(0 if i == 0 else 8, 0))
+    pintar_anteriores()
     aviso.pack(anchor="w", pady=(14, 0))
     return v
 
@@ -523,7 +628,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", type=Path, required=True)
     ap.add_argument("--url", default=None)
-    ap.add_argument("orden", choices=("guardar", "recuperar", "enviar", "recibir", "anunciar", "comprobar"))
+    ap.add_argument("orden", choices=("guardar", "recuperar", "enviar", "recibir", "anunciar", "comprobar", "anteriores", "volver"))
     ap.add_argument("--archivo", type=Path)
     a = ap.parse_args()
     leer = lambda: sys.stdin.readline().rstrip("\r\n")   # noqa: E731  (nunca en la línea de órdenes)
@@ -536,6 +641,10 @@ def main():
             out = enviar(a.config, a.url)
         elif a.orden == "recibir":
             out = recibir(a.config, a.url, leer())
+        elif a.orden == "anteriores":
+            out = anteriores(a.config)
+        elif a.orden == "volver":
+            out = volver(a.config, a.archivo, a.url)
         elif a.orden == "anunciar":
             out = anunciar(a.config, a.url)
         else:
