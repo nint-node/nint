@@ -1,0 +1,91 @@
+"""Que las ventanas de NINT quepan en cualquier pantalla (portátiles pequeños, Windows con letra al 150 %…).
+
+Dos piezas, las usan la ventana de Windows (app-store/nint_store.py) y la de Mac/Linux (nint_ventana.py):
+  desplazable(tk, ventana, fondo) -> marco donde va el contenido; si no cabe aparece una barra a la derecha
+                                     y se baja con la rueda del ratón o el panel táctil. Si cabe, no se ve nada nuevo.
+  encajar(ventana, marco, ...)    -> tamaño = lo que pide el contenido, pero nunca más que la parte libre de la
+                                     pantalla (sin barra de tareas ni Dock); la ventana se puede agrandar y achicar.
+Las medidas de Tk y las de la pantalla van en las mismas unidades, también con la escala de Windows, así que
+no hace falta calcular la escala a mano.
+"""
+import os
+import sys
+
+
+def desplazable(tk, ventana, fondo: str, padx: int = 0, pady: int = 0):
+    """Lienzo con barra vertical (solo si hace falta) que ocupa toda la ventana; devuelve el marco de dentro."""
+    lienzo = tk.Canvas(ventana, bg=fondo, highlightthickness=0, bd=0, yscrollincrement=20)
+    barra = tk.Scrollbar(ventana, orient="vertical", command=lienzo.yview)
+    dentro = tk.Frame(lienzo, bg=fondo, padx=padx, pady=pady)
+    item = lienzo.create_window((0, 0), window=dentro, anchor="nw")
+    lienzo.configure(yscrollcommand=barra.set)
+    lienzo.pack(side="left", fill="both", expand=True)
+
+    def ajustar(_e=None):
+        lienzo.itemconfigure(item, width=max(lienzo.winfo_width(), dentro.winfo_reqwidth()))
+        lienzo.configure(scrollregion=(0, 0, dentro.winfo_reqwidth(), dentro.winfo_reqheight()))
+        cabe = dentro.winfo_reqheight() <= lienzo.winfo_height() + 1
+        if cabe and barra.winfo_ismapped():
+            barra.pack_forget(); lienzo.yview_moveto(0)
+        elif not cabe and not barra.winfo_ismapped():
+            barra.pack(side="right", fill="y", before=lienzo)
+
+    def rueda(e):
+        if not barra.winfo_ismapped():
+            return
+        if getattr(e, "num", None) in (4, 5):                 # Linux
+            paso = -1 if e.num == 4 else 1
+        elif sys.platform == "darwin":                        # Mac: deltas pequeños y suaves
+            paso = -e.delta
+        else:                                                 # Windows: múltiplos de 120
+            paso = -3 * (int(e.delta / 120) or (1 if e.delta > 0 else -1))
+        lienzo.yview_scroll(paso, "units")
+
+    dentro.bind("<Configure>", ajustar)
+    lienzo.bind("<Configure>", ajustar)
+    # La ventana está en la lista de eventos de todo lo que tiene dentro: la rueda funciona
+    # encima de cualquier texto o botón de esta ventana y no mueve las otras.
+    top = ventana.winfo_toplevel()
+    for ev in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+        top.bind(ev, rueda, add="+")
+    return dentro
+
+
+def zona_libre(ventana):
+    """(x, y, ancho, alto) de la pantalla sin barra de tareas / Dock / barra de menús."""
+    sw, sh = ventana.winfo_screenwidth(), ventana.winfo_screenheight()
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+            rc = wintypes.RECT()
+            if ctypes.windll.user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(rc), 0):   # SPI_GETWORKAREA
+                # Las medidas de Windows van en píxeles reales; las de Tk pueden ir escaladas: se pasa a las de Tk.
+                fx = sw / max(1, ctypes.windll.user32.GetSystemMetrics(0))
+                fy = sh / max(1, ctypes.windll.user32.GetSystemMetrics(1))
+                return (int(rc.left * fx), int(rc.top * fy),
+                        int((rc.right - rc.left) * fx), int((rc.bottom - rc.top) * fy))
+        except Exception:
+            pass
+        return 0, 0, sw, sh - 48
+    if sys.platform == "darwin":
+        return 0, 25, sw, sh - 25 - 80                        # barra de menús arriba, Dock abajo (si está)
+    return 0, 0, sw, sh - 48
+
+
+def encajar(ventana, marco, ancho: int, alto: int, ancho_min: int = 0, alto_min: int = 0, centrar: bool = True):
+    """Da a la ventana el tamaño que pide su contenido (al menos ancho x alto) sin pasar de la pantalla libre."""
+    ventana.update_idletasks()
+    x0, y0, zw, zh = zona_libre(ventana)
+    marco_ventana = 40                                        # barra de título y bordes que pone el sistema
+    pide_w = marco.winfo_reqwidth() + 2
+    pide_h = marco.winfo_reqheight() + 2
+    w = min(max(pide_w, ancho), zw - 16)
+    h = min(max(pide_h, alto), zh - marco_ventana)
+    geo = f"{w}x{h}"
+    if centrar:
+        geo += f"+{x0 + max(0, (zw - w) // 2)}+{y0 + max(0, (zh - marco_ventana - h) // 2)}"
+    ventana.geometry(geo)
+    ventana.minsize(min(ancho_min or w, w), min(alto_min or 320, h))
+    ventana.resizable(True, True)
+    return w, h

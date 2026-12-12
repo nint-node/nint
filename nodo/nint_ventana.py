@@ -289,7 +289,7 @@ def ventana(P):
     r = tk.Tk()
     r.title("NINT")
     r.configure(bg=NEGRO)
-    r.geometry("720x800"); r.minsize(680, 760)
+    r.geometry("720x800")
     try:
         if P.ICONO:
             r.iconphoto(True, tk.PhotoImage(file=str(P.ICONO)))
@@ -299,6 +299,8 @@ def ventana(P):
     esc = 1.25 if mac else 1.0                          # en Mac los puntos de Tk salen más pequeños
     F = lambda tam, peso="normal": (fam, round(tam * esc), peso)     # noqa: E731
     st = {"angulo": 90.0, "copiado": 0.0, "aviso": "", "aviso_hasta": 0.0, "cuerpo": None}
+    import nint_pantalla                                # que la ventana quepa en pantallas pequeñas (0.7.2)
+    hoja = nint_pantalla.desplazable(tk, r, NEGRO)      # si no cabe, sale una barra para bajar
 
     def T(k: str) -> str:
         t = TEXTOS[P.ajustes()["idioma"]].get(k, TEXTOS["en"].get(k, k))
@@ -323,7 +325,7 @@ def ventana(P):
     def construir():
         if st["cuerpo"] is not None:
             st["cuerpo"].destroy()
-        cuerpo = tk.Frame(r, bg=NEGRO, padx=22, pady=18); cuerpo.pack(fill="both", expand=True)
+        cuerpo = tk.Frame(hoja, bg=NEGRO, padx=22, pady=18); cuerpo.pack(fill="both", expand=True)
         st["cuerpo"] = cuerpo
         w = st["w"] = {}
 
@@ -486,7 +488,8 @@ def ventana(P):
             extra(v, ui)
 
     def abrir_detalles():
-        v = tk.Toplevel(r, bg=NEGRO, padx=20, pady=16); v.title("NINT · " + T("details")); v.resizable(False, False)
+        top = tk.Toplevel(r, bg=NEGRO); top.title("NINT · " + T("details"))
+        v = nint_pantalla.desplazable(tk, top, NEGRO, padx=20, pady=16)
         e = P.leer_estado()
         for k, val in ((T("key"), e.get("clave") or "…"), (T("network"), T(e.get("alta") or "unknown")),
                        (T("version"), P.VERSION)):
@@ -496,7 +499,7 @@ def ventana(P):
         f = tk.Frame(v, bg=NEGRO); f.pack(anchor="w", pady=(12, 0))
         boton(f, T("log"), P.abrir_registro).pack(side="left")
         boton(f, T("diag"), copiar_diagnostico).pack(side="left", padx=(8, 0))
-        boton(f, T("backup"), lambda: abrir_copia(v), primario=True).pack(side="left", padx=(8, 0))
+        boton(f, T("backup"), lambda: abrir_copia(top), primario=True).pack(side="left", padx=(8, 0))
         # Mi nodo en la web (saldo, invitados): como en la app de Windows. La clave va tras «#»: el navegador
         # no la manda al servidor con la página, solo la usa la propia página.
         clave_web = e.get("clave") or ""
@@ -530,9 +533,9 @@ def ventana(P):
                 if not hueco.winfo_exists():
                     return
                 if "retiro" in admite and isinstance(propio, int) and propio > 0 and not (isinstance(da, dict) and da.get("falta_unint")):
-                    boton(hueco, T("wd_btn"), lambda: retirar(v, nint_txt(propio, idi))).pack(anchor="w", pady=(6, 0))
+                    boton(hueco, T("wd_btn"), lambda: retirar(top, nint_txt(propio, idi))).pack(anchor="w", pady=(6, 0))
                 if "validador" in admite:
-                    boton(hueco, T("val_btn"), lambda: abrir_validador(v)).pack(anchor="w", pady=(6, 0))
+                    boton(hueco, T("val_btn"), lambda: abrir_validador(top)).pack(anchor="w", pady=(6, 0))
 
             def mirar_peticiones():   # solo se enseña lo que la red de este nodo acepta hoy
                 try:
@@ -563,6 +566,7 @@ def ventana(P):
                     r.after(0, lambda: msg.config(text=T("net_err"), fg=ROJO))
             en_hilo(trabajo)
         boton(rc, T("claim_copy"), copiar_reclamo, primario=True).pack(side="left")
+        nint_pantalla.encajar(top, v, 0, 0, centrar=False)
 
     def abrir_copia(padre):
         """Copia y traspaso del nodo (nint_copia.py): mismo nodo en otro equipo, sin Keplr."""
@@ -629,8 +633,10 @@ def ventana(P):
         boton(fb, T("val_leave"), lambda: peticion(v, ("dejar-validador",), "val_sent", aviso)).pack(side="left", padx=(8, 0))
 
     def abrir_votaciones():
-        v = tk.Toplevel(r, bg=NEGRO, padx=20, pady=16); v.title("NINT · " + T("votes_title")); v.resizable(False, False)
+        top = tk.Toplevel(r, bg=NEGRO); top.title("NINT · " + T("votes_title"))
+        v = nint_pantalla.desplazable(tk, top, NEGRO, padx=20, pady=16)
         cuerpo_v = tk.Frame(v, bg=NEGRO); cuerpo_v.pack(fill="both")
+        nint_pantalla.encajar(top, v, 420, 0, centrar=False)
         etiqueta(cuerpo_v, T("loading"), 10, GRIS).pack(anchor="w")
 
         def cargar():
@@ -680,6 +686,7 @@ def ventana(P):
                 boton(cuerpo_v, T("votes_undelegate"), lambda: enviar("delegar", "--a", "")).pack(anchor="w")
             elif len(inv) == 64:
                 boton(cuerpo_v, T("votes_delegate"), lambda: enviar("delegar", "--a", inv)).pack(anchor="w", pady=(8, 0))
+            nint_pantalla.encajar(top, v, 420, 0, centrar=False)
         en_hilo(cargar)
 
     # ---- refresco
@@ -786,9 +793,9 @@ def ventana(P):
         r.after(50 if st.get("fase") in GIRA else 500, latido)
 
     construir()
-    r.update_idletasks()                                # que quepa todo (en Mac las letras salen más grandes)
-    alto = max(r.winfo_reqheight(), 760)
-    r.geometry(f"{max(r.winfo_reqwidth(), 720)}x{alto}"); r.minsize(680, alto)
+    # Tamaño según la pantalla: lo que pide el contenido (en Mac las letras salen más grandes), nunca más
+    # alto que la parte libre de la pantalla; si no cabe, el contenido se baja con la barra o el panel táctil.
+    nint_pantalla.encajar(r, hoja, 720, 760, ancho_min=680, alto_min=420)
     if mac:                                             # app sin icono en el Dock: traer la ventana al frente
         r.lift(); r.attributes("-topmost", True); r.after(600, lambda: r.attributes("-topmost", False))
         r.focus_force()

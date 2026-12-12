@@ -1295,7 +1295,7 @@ def ventana():
     r = tk.Tk()
     r.title("NINT")
     r.configure(bg=NEGRO)
-    r.geometry("720x780"); r.minsize(680, 740)
+    r.geometry("720x780")
     try:
         r.iconphoto(True, tk.PhotoImage(file=str(ICONO)))
     except Exception:
@@ -1303,6 +1303,8 @@ def ventana():
     fam = "Segoe UI" if os.name == "nt" else "Noto Sans"
     F = lambda tam, peso="normal": (fam, tam, peso)     # noqa: E731
     st = {"angulo": 90.0, "copiado": 0.0, "aviso": "", "aviso_hasta": 0.0, "cuerpo": None}
+    import nint_pantalla                                # que la ventana quepa en pantallas pequeñas (0.1.13)
+    hoja = nint_pantalla.desplazable(tk, r, NEGRO)      # si no cabe, sale una barra para bajar
 
     def T(k: str) -> str:
         return TEXTOS[ajustes()["idioma"]].get(k, TEXTOS["en"].get(k, k))
@@ -1323,7 +1325,7 @@ def ventana():
     def construir():
         if st["cuerpo"] is not None:
             st["cuerpo"].destroy()
-        cuerpo = tk.Frame(r, bg=NEGRO, padx=22, pady=18); cuerpo.pack(fill="both", expand=True)
+        cuerpo = tk.Frame(hoja, bg=NEGRO, padx=22, pady=18); cuerpo.pack(fill="both", expand=True)
         st["cuerpo"] = cuerpo
         w = st["w"] = {}
 
@@ -1504,7 +1506,8 @@ def ventana():
                            al_cambiar=al_cambiar, log=log)
 
     def abrir_detalles():
-        v = tk.Toplevel(r, bg=NEGRO, padx=20, pady=16); v.title("NINT · " + T("details")); v.resizable(False, False)
+        top = tk.Toplevel(r, bg=NEGRO); top.title("NINT · " + T("details"))
+        v = nint_pantalla.desplazable(tk, top, NEGRO, padx=20, pady=16)
         e = leer_estado()
         for k, val in ((T("key"), e.get("clave", "…")), (T("network"), T(e.get("alta") or "unknown")),
                        (T("version"), VERSION)):
@@ -1519,7 +1522,7 @@ def ventana():
                 os.startfile(str(LOG))                  # noqa: solo Windows
         boton(f, T("log"), abrir_registro).pack(side="left")
         boton(f, T("diag"), copiar_diagnostico).pack(side="left", padx=(8, 0))
-        boton(f, T("backup"), lambda: abrir_copia(v), primario=True).pack(side="left", padx=(8, 0))
+        boton(f, T("backup"), lambda: abrir_copia(top), primario=True).pack(side="left", padx=(8, 0))
         # La cuenta del nodo se ve en la web (la app de la Store no enseña cifras de NINT). La clave va
         # tras «#»: el navegador no la manda al servidor con la página, solo la usa la propia página.
         clave_web = e.get("clave") or ""
@@ -1552,10 +1555,13 @@ def ventana():
                     r.after(0, lambda: msg.config(text=T("net_err"), fg=ROJO))
             threading.Thread(target=trabajo, daemon=True).start()
         boton(rc, T("claim_copy"), copiar_reclamo, primario=True).pack(side="left")
+        nint_pantalla.encajar(top, v, 0, 0, centrar=False)
 
     def abrir_votaciones():
-        v = tk.Toplevel(r, bg=NEGRO, padx=20, pady=16); v.title("NINT · " + T("votes_title")); v.resizable(False, False)
+        top = tk.Toplevel(r, bg=NEGRO); top.title("NINT · " + T("votes_title"))
+        v = nint_pantalla.desplazable(tk, top, NEGRO, padx=20, pady=16)
         cuerpo_v = tk.Frame(v, bg=NEGRO); cuerpo_v.pack(fill="both")
+        nint_pantalla.encajar(top, v, 420, 0, centrar=False)
         etiqueta(cuerpo_v, T("loading"), 10, GRIS).pack(anchor="w")
 
         def cargar():
@@ -1604,6 +1610,8 @@ def ventana():
                 boton(cuerpo_v, T("votes_undelegate"), lambda: enviar("delegar", "--a", "")).pack(anchor="w")
             elif len(inv) == 64:
                 boton(cuerpo_v, T("votes_delegate"), lambda: enviar("delegar", "--a", inv)).pack(anchor="w", pady=(8, 0))
+            if top.winfo_exists():
+                nint_pantalla.encajar(top, v, 420, 0, centrar=False)
         threading.Thread(target=cargar, daemon=True).start()
 
     # ---- refresco
@@ -1706,9 +1714,9 @@ def ventana():
         r.after(50 if st.get("fase") in ("working", "downloading", "starting", "preparing") else 500, latido)
 
     construir()
-    r.update_idletasks()                                # que quepa todo (p. ej. la pregunta de prestar memoria)
-    alto = max(r.winfo_reqheight(), 780)
-    r.geometry(f"720x{alto}"); r.minsize(680, min(alto, 740))
+    # Tamaño según la pantalla: lo que pide el contenido (mín. 720x780), nunca más alto que la parte libre
+    # de la pantalla; si no cabe, el contenido se baja con la barra o la rueda.
+    nint_pantalla.encajar(r, hoja, 720, 780, ancho_min=680, alto_min=420)
     if leer_estado().get("abrir_votar"):                 # se abrió desde la notificación de una votación nueva
         poner_estado(abrir_votar=False)
         r.after(800, abrir_votaciones)
