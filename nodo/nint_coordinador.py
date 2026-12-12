@@ -110,7 +110,9 @@ def textos_del_atacante(base: Path, red: dict, ultima_dir: Path, rec, n: int, tm
         r = subprocess.run([PY, str(HERE / "nint_atacante.py"), "--estado", str(f), "--faro", b.get("faro", ""),
                             "--salida", str(sal), "--modelo", modelo, *extra,
                             # con textos previos hay 2 rondas: la mitad por ronda, para caber en el límite
-                            "--por-ronda", str(int(red.get("atacante_por_ronda", 3 if hay else 6)))],
+                            "--por-ronda", str(int(red.get("atacante_por_ronda", 3 if hay else 6))),
+                            # entrega lo escrito antes del límite en vez de perderlo todo
+                            "--max-s", str(max(60, int(red.get("atacante_max_s", 2400)) - 240))],
                            capture_output=True, text=True,
                            timeout=int(red.get("atacante_max_s", 2400)))
     except subprocess.TimeoutExpired:
