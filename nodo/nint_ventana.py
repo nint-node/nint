@@ -128,7 +128,7 @@ TEXTOS = {
                        "memory, on low battery or when NINT is paused. You can turn it off here or anytime in Settings.",
         "lend_yes": "OK", "lend_no": "Turn off",
         "battery_note": "On battery, NINT pauses by itself below {p} %.",
-        "key": "Node public key", "version": "Version", "log": "Open log", "diag": "Copy diagnostics",
+        "key": "Node public key", "version": "Version", "log": "Open log", "diag": "Copy diagnostics", "account_web": "My node on nint.ch",
         "diag_done": "Diagnostics copied. Paste them in a message to the NINT team.",
         "footer": "Closing this window keeps your node working. Use Pause to stop it.",
         "err_engine": "The AI engine didn't start. Restart your {pc}; if it keeps happening, copy the diagnostics and send them to us.",
@@ -201,7 +201,7 @@ TEXTOS = {
                        "necesitas la memoria, con batería baja o con NINT en pausa. Puedes apagarlo aquí o cuando quieras en Ajustes.",
         "lend_yes": "Entendido", "lend_no": "Apagar",
         "battery_note": "Con batería, NINT se pausa solo por debajo del {p} %.",
-        "key": "Clave pública del nodo", "version": "Versión", "log": "Abrir registro", "diag": "Copiar diagnóstico",
+        "key": "Clave pública del nodo", "version": "Versión", "log": "Abrir registro", "diag": "Copiar diagnóstico", "account_web": "Mi nodo en nint.ch",
         "diag_done": "Diagnóstico copiado. Pégalo en un mensaje al equipo de NINT.",
         "footer": "Cerrar esta ventana no detiene el nodo. Usa Pausar para pararlo.",
         "err_engine": "El motor de IA no arrancó. Reinicia el {pc}; si sigue pasando, copia el diagnóstico y envíanoslo.",
@@ -497,6 +497,12 @@ def ventana(P):
         boton(f, T("log"), P.abrir_registro).pack(side="left")
         boton(f, T("diag"), copiar_diagnostico).pack(side="left", padx=(8, 0))
         boton(f, T("backup"), lambda: abrir_copia(v), primario=True).pack(side="left", padx=(8, 0))
+        # Mi nodo en la web (saldo, invitados): como en la app de Windows. La clave va tras «#»: el navegador
+        # no la manda al servidor con la página, solo la usa la propia página.
+        clave_web = e.get("clave") or ""
+        if len(clave_web) == 64:
+            pag = "/es/mi-nodo" if P.ajustes()["idioma"] == "es" else "/my-node"
+            boton(f, T("account_web"), lambda: webbrowser.open(f"{P.URL}{pag}#{clave_web}")).pack(side="left", padx=(8, 0))
         fu = e.get("fundador") or {}
         if fu.get("orden"):
             etiqueta(v, T("founder"), 9, GRIS).pack(anchor="w", pady=(12, 0))
