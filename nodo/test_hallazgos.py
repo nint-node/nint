@@ -139,3 +139,19 @@ def test_app_elige_idioma_del_nodo_y_cae_en_el_de_la_app(monkeypatch):
     assert v.hallazgo_para(d, "pt", "es")[0].startswith("Qwen3 4B intentó")
     vacio = h.publicar(h.estado_vacio(), {"destacados": [{"titulo": {"en": "Study", "es": "Estudio"}, "enlace": "u"}]})
     assert v.hallazgo_para(vacio, "de", "es") == ("Study", "u") and v.hallazgo_para(None, "es", "es") is None
+
+
+def test_linea_qwen4_solo_si_presta_ahora(tmp_path):
+    import time as _t
+    import nint_ventana as v
+    assert v.nombre_partido("qwen4-35b-a3b-ud-q4_k_m") == "Qwen 4 (35B)"
+    orden = {"v": 1, "activo": True, "prestamistas": {"a": {"puerto": 50100}, "b": {"papel": "coordinador", "modelo": {"nombre": "qwen4-35b-a3b-ud-q4_k_m"}}}}
+    assert v.modelo_de_presta(orden) == "Qwen 4 (35B)" and v.modelo_de_presta({**orden, "activo": False}) is None
+    (tmp_path / "nodo.json").write_text('{"dir": "datos"}')
+    assert not v.prestando_ahora(tmp_path)
+    (tmp_path / "datos" / "presta").mkdir(parents=True)
+    est = tmp_path / "datos" / "presta" / "estado.json"
+    est.write_text(json.dumps({"prestando": True, "hora": int(_t.time())}))
+    assert v.prestando_ahora(tmp_path)
+    est.write_text(json.dumps({"prestando": True, "hora": int(_t.time()) - 3600}))   # proceso caído: no
+    assert not v.prestando_ahora(tmp_path)

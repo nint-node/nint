@@ -61,6 +61,43 @@ def idioma_nodo(defecto: str, dir_nodo=None) -> str:
         return defecto
 
 
+PRESTA_URL = "https://nint.ch/descargas/presta.json"   # = nint_presta.URL_ORDENES (pública)
+
+
+def nombre_partido(nombre: str | None) -> str | None:
+    """«qwen4-35b-a3b-ud-q4_k_m» -> «Qwen 4 (35B)»: el modelo grande que la red audita repartido entre nodos."""
+    if not nombre:
+        return None
+    m = re.match(r"([a-z]+)[\s_-]?(\d+(?:\.\d+)?)[\s_-]+(\d+(?:\.\d+)?)b", nombre.lower())
+    if not m:
+        return nombre
+    return f"{m.group(1).capitalize()} {m.group(2)} ({m.group(3)}B)"
+
+
+def modelo_de_presta(orden) -> str | None:
+    """Nombre legible del modelo partido que pide presta.json (lo lleva la entrada del coordinador)."""
+    if not isinstance(orden, dict) or not orden.get("activo", True):
+        return None
+    for p in (orden.get("prestamistas") or {}).values():
+        if isinstance(p, dict) and isinstance(p.get("modelo"), dict) and p["modelo"].get("nombre"):
+            return nombre_partido(p["modelo"]["nombre"])
+    return None
+
+
+def prestando_ahora(dir_nodo) -> bool:
+    """¿Este equipo presta memoria (o dirige) el modelo partido ahora mismo? Lo dice datos/presta/estado.json,
+    que el proceso de préstamo refresca cada pocos segundos mientras trabaja (si se cayó, la hora envejece)."""
+    import json
+    from pathlib import Path
+    try:
+        conf = Path(dir_nodo) / "nodo.json"
+        d = conf.parent / json.loads(conf.read_text()).get("dir", "datos")
+        e = json.loads((d / "presta" / "estado.json").read_text())
+        return e.get("prestando") is True and time.time() - float(e.get("hora", 0)) < 600
+    except Exception:
+        return False
+
+
 def hallazgo_para(datos: dict, idioma: str, idioma_app: str):
     """(texto, enlace) del hallazgo más relevante en el idioma del nodo (si está en el catálogo; si no, el
     de la app, y si no, inglés), o None. Primero lo que comprobó la red; si aún no hay, el estudio destacado."""
@@ -82,7 +119,7 @@ TEXTOS = {
     "en": {
         "intro": "Your {pc} runs safety tests on open AI models and double-checks other nodes' results. "
                  "It works for a moment every 20 minutes, at low priority and never with more than half of the processor.",
-        "testing": "Now testing", "by": "an open model by",
+        "testing": "Now testing", "by": "an open model by", "lend_audit": "Helping audit {m}: this computer lends memory to the network",
         "working": "Working", "waiting": "Running", "paused": "Paused", "paused_battery": "Paused: low battery",
         "starting": "Running", "downloading": "Getting ready: downloading the AI model", "preparing": "Getting ready",
         "error": "Needs attention", "signer_only": "Signing for the network",
@@ -157,7 +194,7 @@ TEXTOS = {
     "es": {
         "intro": "Tu {pc} hace pruebas de seguridad a modelos de IA abiertos y revisa los resultados de otros nodos. "
                  "Trabaja un momento cada 20 minutos, con prioridad baja y nunca con más de la mitad del procesador.",
-        "testing": "Ahora probando", "by": "un modelo abierto de",
+        "testing": "Ahora probando", "by": "un modelo abierto de", "lend_audit": "Ayudando a auditar {m}: este equipo presta memoria a la red",
         "working": "Trabajando", "waiting": "Funcionando", "paused": "En pausa", "paused_battery": "En pausa: batería baja",
         "starting": "Funcionando", "downloading": "Preparando: descargando el modelo de IA", "preparing": "Preparando",
         "error": "Necesita atención", "signer_only": "Firmando para la red",
@@ -731,9 +768,15 @@ def ventana(P):
             sub = sub.format(h=h.strftime("%H:%M") if h else "…")
         w["sub"].config(text=sub)
         w["calma"].config(text="" if fase in ("paused", "error", "moved", "waiting_node") else T("calm"))
-        mods = st.setdefault("mods", [modelo_legible(n) for n in (P.modelos() or [])])
-        w["modelo"].config(text=(T("testing") + ": " + "; ".join(
-            f"{t}, {T('by')} {emp}" if emp else t for t, emp in mods)) if mods else "")
+        if time.time() - st.get("mods_t", 0) > 600:      # la lista de la red cambia sola: se relee cada 10 min
+            st["mods"] = [modelo_legible(n) for n in (P.modelos() or [])]; st["mods_t"] = time.time()
+        if time.time() - st.get("presta_t", 0) > 30:
+            st["prestando"] = prestando_ahora(getattr(P, "DIR_NODO", None)); st["presta_t"] = time.time()
+        mods = st["mods"]
+        txt = (T("testing") + ": " + "; ".join(f"{t}, {T('by')} {emp}" if emp else t for t, emp in mods)) if mods else ""
+        if st.get("prestando") and st.get("modelo_partido"):   # modelo grande repartido entre nodos (p. ej. Qwen 4)
+            txt = (txt + "\n" if txt else "") + "✦ " + T("lend_audit").format(m=st["modelo_partido"])
+        w["modelo"].config(text=txt)
         ult = a_local(e.get("ultimo_ciclo"))
         w["ultimo"].config(text=T("last_run").format(h=fecha_corta(ult, P.ajustes()["idioma"])) if ult else T("never"))
         for k, campo in (("today", "pruebas_hoy"), ("total", "pruebas_total"), ("checks", "revisiones"), ("nodes", "nodos_red")):
@@ -830,6 +873,11 @@ def ventana(P):
                     st["hallazgos"] = json.loads(resp.read())
             except Exception as exc:
                 P.log(f"ventana: hallazgos: {type(exc).__name__}: {exc}")
+            try:
+                with urllib.request.urlopen(PRESTA_URL, timeout=30) as resp:
+                    st["modelo_partido"] = modelo_de_presta(json.loads(resp.read(256 * 1024)))
+            except Exception as exc:
+                P.log(f"ventana: presta.json: {type(exc).__name__}: {exc}")
             time.sleep(HALLAZGOS_CADA)
 
     threading.Thread(target=traer_hallazgos, daemon=True).start()
