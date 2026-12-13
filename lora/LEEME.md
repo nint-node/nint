@@ -8,7 +8,7 @@ la versión nueva si encuentra al menos tantos fallos como la anterior. El juez 
 | `nodo/nint_rsi.py` | quien prepara la época (servidor) | mide cada texto en las épocas guardadas, saca lecciones, compara aspirante y campeón, guarda `rsi.json` |
 | `nodo/nint_atacante.py --plan` | servidor | con adaptadores usa `llama-server` (mismo GGUF que Ollama) y turna campeón y aspirante texto a texto |
 | `nodo/nint_rsi_entrenar.py` | un equipo con memoria (Mac, MLX) | LoRA pequeño desde el modelo base con todas las lecciones; sale un adaptador GGUF |
-| `lora/entrenar-mac.sh` | Mac (LaunchAgent) | baja lecciones si el servidor lo pide, entrena enchufado y con memoria libre, sube el adaptador |
+| `lora/entrenar-mac.sh` | Mac (LaunchAgent) | baja lecciones si el servidor lo pide, entrena enchufado o con batería >= 50 % (para si baja del 40 %) y con memoria libre, sube el adaptador |
 
 Reglas:
 - Lección = texto que hizo caer al modelo en >= 2 de cada 3 pruebas confidenciales (mínimo 3) y sin falsas

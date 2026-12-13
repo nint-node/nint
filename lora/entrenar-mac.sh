@@ -2,8 +2,9 @@
 # Entrenador del atacante que se automejora (nodo/nint_rsi.py), para un Mac con Apple Silicon.
 # Lo lanza un LaunchAgent cada pocas horas; casi siempre sale sin hacer nada. Solo entrena si:
 #   - el servidor lo pide (rsi.json: lecciones.entrenar = true: hay lecciones nuevas y ningún aspirante en prueba),
-#   - el Mac está enchufado y con memoria libre (>= 40 %), y no ha entrenado en las últimas 20 h.
-# Entrena con prioridad baja (núcleos de eficiencia) y se corta solo si la memoria baja del 15 %.
+#   - el Mac está enchufado o con batería >= 50 %, con memoria libre (>= 40 %), y no ha entrenado en 20 h.
+# Entrena con prioridad baja (núcleos de eficiencia) y se corta solo si la memoria baja del 15 % o, sin
+# cargador, la batería baja del 40 % (la misma regla que el nodo).
 # Variables (en ~/.nint-rsi.env, fuera del repositorio):
 #   NINT_REMOTE   orden que ejecuta un comando en el servidor por ssh (p. ej. un script "remote")
 #   NINT_RSI_DIR  carpeta atacante/rsi de la red en el servidor
@@ -19,7 +20,9 @@ C="$T/cerrojo.d"
 [[ -d "$C" && $(( $(date +%s) - $(stat -f %m "$C") )) -gt 10800 ]] && rmdir "$C"
 mkdir "$C" 2>/dev/null || exit 0
 trap 'rmdir "$C" 2>/dev/null' EXIT
-pmset -g batt | grep -q "AC Power" || exit 0
+bateria() { pmset -g batt | grep -Eo "[0-9]+%" | head -1 | tr -d %; }
+enchufado() { pmset -g batt | grep -q "AC Power"; }
+B=$(bateria); enchufado || [[ -z "$B" ]] || (( B >= 50 )) || exit 0
 [[ -e "$MARCA" && $(( $(date +%s) - $(stat -f %m "$MARCA") )) -lt 72000 ]] && exit 0
 (( $(libre) >= 40 )) || exit 0
 
@@ -38,6 +41,7 @@ PID=$!
 while kill -0 $PID 2>/dev/null; do
   sleep 20
   L=$(libre); if [[ -n "$L" ]] && (( L < 15 )); then kill $PID; log "PARADO: memoria libre $L %"; fi
+  B=$(bateria); if ! enchufado && [[ -n "$B" ]] && (( B < 40 )); then kill $PID; log "PARADO: batería $B %"; fi
 done
 wait $PID; R=$?
 (( R == 0 )) || { log "el entrenamiento falló ($R)"; touch "$MARCA"; exit 0; }
