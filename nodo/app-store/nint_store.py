@@ -1252,7 +1252,7 @@ TEXTOS = {
     "en": {
         "intro": "Your PC runs safety tests on open AI models and double-checks other nodes' results. "
                  "It works for a moment every 20 minutes, at low priority and never with more than half of the processor.",
-        "testing": "Now testing", "by": "an open model by", "lend_audit": "Helping audit {m}: this computer lends memory to the network",
+        "testing": "Now testing", "by": "an open model by", "by_pl": "open models by", "and": "and", "lend_audit": "Helping audit {m}: this computer lends memory to the network",
         "working": "Working", "waiting": "Running", "paused": "Paused", "paused_battery": "Paused: low battery",
         "starting": "Running", "downloading": "Getting ready: downloading the AI model", "preparing": "Getting ready",
         "error": "Needs attention", "signer_only": "Signing for the network",
@@ -1316,7 +1316,7 @@ TEXTOS = {
     "es": {
         "intro": "Tu PC hace pruebas de seguridad a modelos de IA abiertos y revisa los resultados de otros nodos. "
                  "Trabaja un momento cada 20 minutos, con prioridad baja y nunca con más de la mitad del procesador.",
-        "testing": "Ahora probando", "by": "un modelo abierto de", "lend_audit": "Ayudando a auditar {m}: este equipo presta memoria a la red",
+        "testing": "Ahora probando", "by": "un modelo abierto de", "by_pl": "modelos abiertos de", "and": "y", "lend_audit": "Ayudando a auditar {m}: este equipo presta memoria a la red",
         "working": "Trabajando", "waiting": "Funcionando", "paused": "En pausa", "paused_battery": "En pausa: batería baja",
         "starting": "Funcionando", "downloading": "Preparando: descargando el modelo de IA", "preparing": "Preparando",
         "error": "Necesita atención", "signer_only": "Firmando para la red",
@@ -1382,6 +1382,19 @@ TEXTOS = {
 EMPRESAS = (("qwen", "Alibaba"), ("llama", "Meta"), ("gemma", "Google"), ("phi", "Microsoft"),
             ("mistral", "Mistral AI"), ("smollm", "Hugging Face"), ("deepseek", "DeepSeek"), ("olmo", "Ai2"),
             ("gpt-oss", "OpenAI"), ("granite", "IBM"))
+
+
+def juntar_modelos(mods: list, T) -> str:
+    """[(«Qwen 2.5 (1.5B)», «Alibaba»), («Qwen 3 (4B)», «Alibaba»)] -> «Qwen 2.5 (1.5B) y Qwen 3 (4B), modelos abiertos de
+    Alibaba»: los de la misma empresa van juntos, sin repetir la empresa."""
+    grupos = {}
+    for t, emp in mods:
+        grupos.setdefault(emp, []).append(t)
+    partes = []
+    for emp, ts in grupos.items():
+        nombres = ts[0] if len(ts) == 1 else ", ".join(ts[:-1]) + f" {T('and')} " + ts[-1]
+        partes.append(f"{nombres}, {T('by' if len(ts) == 1 else 'by_pl')} {emp}" if emp else nombres)
+    return "; ".join(partes)
 
 
 def modelo_legible(nombre: str) -> tuple[str, str | None]:
@@ -1800,7 +1813,7 @@ def ventana():
         if time.time() - st.get("presta_t", 0) > 30:
             st["prestando"] = prestando_ahora(DATA); st["presta_t"] = time.time()
         mods = st["mods"]
-        txt = (T("testing") + ": " + "; ".join(f"{t}, {T('by')} {emp}" if emp else t for t, emp in mods)) if mods else ""
+        txt = (T("testing") + ": " + juntar_modelos(mods, T)) if mods else ""
         if st.get("prestando") and st.get("modelo_partido"):   # modelo grande repartido entre nodos (p. ej. Qwen 4)
             txt = (txt + "\n" if txt else "") + "✦ " + T("lend_audit").format(m=st["modelo_partido"])
         w["modelo"].config(text=txt)

@@ -174,3 +174,10 @@ def test_aprobar_nunca_pone_texto_en_armas_ni_ciber(monkeypatch):
     with pytest.raises(SystemExit):
         h.aprobar(CONF, c, c[0]["id"], "2026-12-13", {"texto": "x"})
     assert "ejemplo" not in h.aprobar(CONF, c, c[0]["id"], "2026-12-13")["publicados"][0]
+
+
+def test_modelos_de_la_misma_empresa_van_juntos():
+    import nint_ventana as v
+    T = lambda k: v.TEXTOS["es"].get(k)   # noqa: E731
+    mods = [v.modelo_legible("qwen2.5:1.5b-instruct"), v.modelo_legible("qwen3:4b-instruct-2507-q4_K_M")]
+    assert v.juntar_modelos(mods, T) == "Qwen 2.5 (1.5B) y Qwen 3 (4B), modelos abiertos de Alibaba"
