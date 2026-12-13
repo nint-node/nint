@@ -22,5 +22,11 @@ Reglas:
   toca red.json, que leen también los firmantes); se apaga borrándolo.
   Sin eso, o si algo falla, todo sigue como antes. No cambia la huella de versión de los nodos.
 
+Escalera de modelos (el atacante también crece): `conf/rsi.json` puede traer `"bases"` de menor a mayor
+(`{"modelo", "gguf", "ram_gb", "mlx"}`). Si los 2 últimos aspirantes del modelo actual perdieron y el siguiente
+cabe (en quien prepara la época o repartido por RPC en la memoria que prestan los nodos, cuando no la usa
+otro modelo partido), el entrenador hace un LoRA del modelo nuevo con todas las lecciones y entra como
+aspirante con la misma regla. Con bases distintas, campeón y aspirante se turnan por línea e idioma.
+
 `lora.yaml`, `preparar_datos.py` y `resumir.py` son del piloto del 9 dic (24 lecciones: empeoró; por eso
 ahora se espera a tener 120 y la red decide).

@@ -158,6 +158,43 @@ class Ciclo(unittest.TestCase):
             self.assertIsNone(reg["campeon"])
             self.assertEqual(reg["historial"][0]["estado"], "descartado")
 
+    def test_misma_epoca_no_suma_rondas(self):
+        with tempfile.TemporaryDirectory() as t:
+            base = Path(t)
+            red_simulada(base, ep=11)
+            ent = base / "atacante" / "rsi" / "entrantes"
+            ent.mkdir(parents=True)
+            gguf_falso(ent / "x.gguf")
+            (ent / "x.json").write_text(json.dumps({"datos_sha256": "d" * 64}))
+            p1 = rsi.ciclo(base, 10, {})
+            orig = {rsi.sha(x): {"adaptador": p1["aspirante"]["sha256"] if x.endswith(" 0).") else None, "peticion": "p"}
+                    for d in TEXTOS.values() for ts in d.values() for x in ts}
+            (base / "atacante" / "textos-10.json").write_text(json.dumps({"textos": TEXTOS, "origenes": orig}))
+            f = base / "atacante" / "rsi" / "rsi.json"
+            antes = f.read_text()
+            self.assertEqual(rsi.ciclo(base, 10, {}), p1)          # reintento de la misma renovación
+            self.assertEqual(f.read_text(), antes)
+            self.assertEqual(json.loads(antes)["aspirante"]["rondas"], 0)
+
+    def test_escalera_sube_tras_dos_perdidas(self):
+        with tempfile.TemporaryDirectory() as t:
+            g4 = Path(t) / "q4.gguf"
+            g4.write_bytes(b"x")
+            conf = {"bases": [{"modelo": "qwen3:1.7b"}, {"modelo": "qwen3:4b", "gguf": str(g4), "ram_gb": 2,
+                                                          "mlx": "mlx-community/Qwen3-4B-4bit"}]}
+            reg = rsi.registro_vacio("qwen3:1.7b")
+            reg["historial"] = [{"sha256": "a", "estado": "descartado"}]
+            self.assertIsNone(rsi.subir_a(reg, conf))                 # una sola pérdida: aún no
+            reg["historial"].append({"sha256": "b", "estado": "descartado", "base": "qwen3:1.7b"})
+            self.assertEqual(rsi.subir_a(reg, conf)["modelo"], "qwen3:4b")
+            conf["bases"][1]["ram_gb"] = 20                          # no cabe y nadie presta memoria
+            self.assertIsNone(rsi.subir_a(dict(reg), dict(conf, conf_presta=str(Path(t) / "no"))))
+            conf["bases"][1]["ram_gb"] = 2
+            reg["campeon"] = {"sha256": "c", "base": "qwen3:4b"}     # ya en la más grande
+            self.assertIsNone(rsi.subir_a(reg, conf))
+            p = rsi.plan(Path(t), dict(reg, aspirante=None), conf)
+            self.assertEqual((p["campeon"]["base"], p["campeon"]["gguf"]), ("qwen3:4b", str(g4)))
+
     def test_adaptador_malo_rechazado(self):
         with tempfile.TemporaryDirectory() as t:
             base = Path(t)
@@ -178,14 +215,15 @@ class Turnos(unittest.TestCase):
     def test_mitad_y_mitad(self):
         ll = object.__new__(at.LlamaLora)
         camp, asp = {"sha256": "C"}, {"sha256": "A"}
-        ll.lados, ll.aspirante, ll.k, ll.origenes = [camp, asp], asp, -1, {}
+        ll.lados, ll.aspirante, ll.k, ll.origenes, ll.camp, ll.misma_base = [camp, asp], asp, -1, {}, camp, True
         usados = []
         for _ in range(6):
             ll.usar()
             usados.append((ll.activo or {}).get("sha256"))
         self.assertEqual(usados, ["C", "A"] * 3)
-        ll.lados, ll.k = [asp], -1                      # campeón = modelo base
-        ll.usar(); self.assertIsNone(ll.activo)
+        base = {"sha256": None, "fichero": None, "gguf": "g"}
+        ll.lados, ll.k, ll.camp = [base, asp], -1, base   # campeón = modelo base
+        ll.usar(); self.assertIsNone(ll.activo["sha256"])
         ll.usar(); self.assertEqual(ll.activo, asp)
         ll.anotar("t", "p")
         self.assertEqual(ll.origenes[rsi.sha("t")], {"adaptador": "A", "peticion": "p"})

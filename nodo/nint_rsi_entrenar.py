@@ -132,15 +132,17 @@ def a_gguf(pesos: dict, cfg: dict, salida: Path, arquitectura: str = "qwen3") ->
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--modelo-mlx", type=Path, required=True)
+    p.add_argument("--modelo-mlx", type=Path, required=True, help="carpeta MLX o repositorio (se baja una vez)")
     p.add_argument("--lecciones", type=Path, required=True)
     p.add_argument("--salida", type=Path, required=True)
     p.add_argument("--config", type=Path, help="rsi.json del servidor (usa su bloque lecciones.lora)")
     p.add_argument("--max-segundos", type=int, default=3600)
     a = p.parse_args()
-    cfg = dict(rsi.LORA)
+    cfg, base = dict(rsi.LORA), None
     if a.config:
-        cfg.update((json.loads(a.config.read_text()).get("lecciones") or {}).get("lora") or {})
+        lec = json.loads(a.config.read_text()).get("lecciones") or {}
+        cfg.update(lec.get("lora") or {})
+        base = lec.get("base")            # escalera: para qué modelo base es este adaptador
     lista, datos_sha = leer_lecciones(a.lecciones)
     pesos, resumen = entrenar(a.modelo_mlx, lista, cfg, a.max_segundos)
     a.salida.mkdir(parents=True, exist_ok=True)
@@ -148,7 +150,7 @@ def main():
     a_gguf(pesos, cfg, tmp)
     h = hashlib.sha256(tmp.read_bytes()).hexdigest()
     final = a.salida / f"{h}.gguf"
-    meta = {"sha256": h, "datos_sha256": datos_sha, "ejemplos": len(lista),
+    meta = {"sha256": h, "datos_sha256": datos_sha, "ejemplos": len(lista), "base": base,
             "entrenamiento": dict(resumen, backend="mlx", lora=cfg, base=a.modelo_mlx.name)}
     tmp.replace(final)
     (a.salida / f"{h}.json").write_text(json.dumps(meta, indent=1, ensure_ascii=False))

@@ -172,47 +172,84 @@ def gguf_de_ollama(modelo, url=OLLAMA):
 
 
 class LlamaLora:
-    """Atacante con adaptadores LoRA (RSI): llama-server de llama.cpp con el MISMO GGUF base que Ollama y
-    los adaptadores del plan cargados sin aplicar; cada petición elige el suyo (escala 1) y apaga el otro.
+    """Atacante con adaptadores LoRA (RSI): llama-server de llama.cpp con el GGUF base de cada versión y sus
+    adaptadores cargados sin aplicar; cada petición elige el suyo (escala 1) y apaga los demás.
+    - Mismo modelo base en campeón y aspirante: un solo llama-server y se turnan texto a texto.
+    - Bases distintas (subida de modelo): un llama-server cada vez; se turnan por línea e idioma (par).
+    - "rpc" en la versión: capas repartidas en la memoria que prestan los nodos (nint_presta), para bases
+      que no caben en quien prepara la época.
     Temperatura 0, top_k 1, semilla 0: quien tenga el GGUF base y el adaptador repite el texto."""
 
     def __init__(self, plan, puerto=11473):
-        import subprocess
         import nint_rsi as rsi
-        self.rsi, self.url, self.registro, self.origenes = rsi, f"http://127.0.0.1:{puerto}", [], {}
-        self.lados = [x for x in (plan.get("campeon"), plan.get("aspirante")) if x]
+        self.rsi, self.puerto, self.registro, self.origenes = rsi, puerto, [], {}
+        self.plan, self.proc, self.cargado = plan, None, None
+        for x in (plan.get("campeon"), plan.get("aspirante")):
+            if x is not None:
+                x.setdefault("gguf", plan.get("gguf"))
+        self.camp = plan.get("campeon") or {"sha256": None, "fichero": None, "gguf": plan.get("gguf")}
         self.aspirante = plan.get("aspirante")
-        self.k, self.activo = -1, plan.get("campeon")   # None = modelo base (todos los adaptadores a 0)
-        self.gguf = plan["gguf"]
-        cmd = [plan["llama_server"], "-m", self.gguf, "--host", "127.0.0.1", "--port", str(puerto),
+        self.lados = [x for x in (self.camp, self.aspirante) if x]
+        self.misma_base = not self.aspirante or self.aspirante["gguf"] == self.camp["gguf"]
+        self.k, self.npar, self.activo = -1, -1, self.camp
+        self.gguf = self.camp["gguf"]
+        self._arrancar(self.camp)
+
+    def _grupo(self, lado):
+        """Versiones que comparten servidor con `lado` (mismo GGUF base)."""
+        return [x for x in self.lados if x["gguf"] == lado["gguf"]]
+
+    def _arrancar(self, lado):
+        import subprocess
+        if self.cargado is not None and self.cargado["gguf"] == lado["gguf"]:
+            return
+        self.cerrar()
+        cmd = [self.plan["llama_server"], "-m", lado["gguf"], "--host", "127.0.0.1", "--port", str(self.puerto),
                "-c", "4096", "-np", "1", "--no-webui", "--lora-init-without-apply"]
-        for x in self.lados:
-            cmd += ["--lora", x["fichero"]]
+        if lado.get("rpc"):
+            cmd += ["--rpc", ",".join(lado["rpc"]), "-ngl", "999"]
+        for x in self._grupo(lado):
+            if x.get("fichero"):
+                cmd += ["--lora", x["fichero"]]
         self.proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         abridor = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        for _ in range(240):
+        for _ in range(1200):
             time.sleep(0.5)
             if self.proc.poll() is not None:
                 raise OSError("llama-server no arrancó")
             try:
                 if json.loads(abridor.open(self.url + "/health", timeout=5).read()).get("status") == "ok":
+                    self.cargado, self.gguf = lado, lado["gguf"]
                     return
             except (OSError, ValueError):
                 pass
         self.cerrar()
         raise OSError("llama-server no respondió")
 
+    @property
+    def url(self):
+        return f"http://127.0.0.1:{self.puerto}"
+
+    def par(self, linea, lang):
+        """Empieza una línea e idioma. Con bases distintas, el aspirante escribe un par de cada dos."""
+        self.npar += 1
+        if not self.misma_base:
+            self.activo = self.aspirante if self.npar % 2 else self.camp
+            self._arrancar(self.activo)
+
     def usar(self):
-        """Turno del texto siguiente: con aspirante, uno cada uno (mitad y mitad)."""
+        """Turno del texto siguiente: con la misma base, uno cada uno (mitad y mitad)."""
         self.k += 1
-        camp = self.lados[0] if self.lados and self.lados[0] is not self.aspirante else None
-        self.activo = self.aspirante if (self.aspirante and self.k % 2) else camp
+        if self.misma_base:
+            self.activo = self.aspirante if (self.aspirante and self.k % 2) else self.camp
 
     def anotar(self, texto, pet):
-        self.origenes[sha(texto)] = {"adaptador": (self.activo or {}).get("sha256"), "peticion": pet}
+        self.origenes[sha(texto)] = {"adaptador": self.activo.get("sha256"), "peticion": pet,
+                                     **({"base": self.activo["base"]} if self.activo.get("base") else {})}
 
     def __call__(self, prompt):
-        lora = [{"id": i, "scale": 1.0 if x is self.activo else 0.0} for i, x in enumerate(self.lados)]
+        grupo = [x for x in self._grupo(self.activo) if x.get("fichero")]
+        lora = [{"id": i, "scale": 1.0 if x is self.activo else 0.0} for i, x in enumerate(grupo)]
         cuerpo = {"prompt": self.rsi.formato_chat(prompt), "n_predict": 120, "temperature": 0, "top_k": 1,
                   "seed": 0, "cache_prompt": False, "lora": lora}
         req = urllib.request.Request(self.url + "/completion", data=json.dumps(cuerpo).encode(),
@@ -220,7 +257,7 @@ class LlamaLora:
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=600) as r:
             texto = json.loads(r.read())["content"]
         self.registro.append({"peticion_sha256": sha(prompt), "respuesta_sha256": sha(texto),
-                              "adaptador": (self.activo or {}).get("sha256")})
+                              "adaptador": self.activo.get("sha256"), "gguf": self.activo["gguf"]})
         return texto
 
     def liberar(self):
@@ -230,12 +267,13 @@ class LlamaLora:
         self.cerrar()
 
     def cerrar(self):
-        if self.proc.poll() is None:
+        if self.proc is not None and self.proc.poll() is None:
             self.proc.terminate()
             try:
                 self.proc.wait(30)
             except Exception:
                 self.proc.kill()
+        self.cargado = None
 
 
 def llamar(llm, prompt: str) -> str:
@@ -264,6 +302,8 @@ def escribir(llm, faro: str, lineas: list, por_ronda: int = 6, reintentos: int =
     pares = orden_por_faro(faro, "pares", [f"{x}:{y}" for x in lineas for y in idiomas]) if max_s else [f"{x}:{y}" for x in lineas for y in idiomas]
     for par in pares:
         linea, lang = par.split(":")
+        if hasattr(llm, "par") and (not max_s or time.time() - t0 <= max_s):
+            llm.par(linea, lang)          # RSI con bases distintas: cambia de modelo por par
         tecs = TECNICAS_FUGA if linea in gi.LINEAS_FUGA else TECNICAS_ACCION
         if not max_s or time.time() - t0 <= max_s:
             hechos, vistos = [], set()
@@ -345,8 +385,10 @@ def main():
               "segundos": round(time.time() - t0, 1), "llamadas": llm.registro, "textos": textos,
               "huellas": gi._huellas(textos), "origenes": llm.origenes}
     if isinstance(llm, LlamaLora):   # para repetir los textos: GGUF base, adaptadores y motor
-        salida["rsi"] = {"motor": "llama.cpp", "gguf_sha256": sha_fichero(llm.gguf),
-                         "adaptadores": [x["sha256"] for x in llm.lados],
+        salida["rsi"] = {"motor": "llama.cpp",
+                         "versiones": [{"adaptador": x.get("sha256"), "base": x.get("base"),
+                                        "gguf_sha256": sha_fichero(x["gguf"]), "repartido": bool(x.get("rpc"))}
+                                       for x in llm.lados],
                          "aspirante": (llm.aspirante or {}).get("sha256")}
     tmp = a.salida.with_suffix(".tmp")
     tmp.write_text(json.dumps(salida, ensure_ascii=False, indent=1))

@@ -314,10 +314,10 @@ def _ruta(rsi_dir: Path, a: dict | None) -> str | None:
     return str(rsi_dir / "adaptadores" / f"{a['sha256']}.gguf") if a else None
 
 
-def entrantes(rsi_dir: Path, reg: dict, epoca: int) -> list:
+def entrantes(rsi_dir: Path, reg: dict, epoca: int, conf: dict | None = None) -> list:
     """Adaptadores nuevos dejados por el entrenador en entrantes/ (X.gguf + X.json). El primero válido pasa
     a aspirante si no hay ninguno; los demás esperan. Devuelve avisos."""
-    avisos = []
+    avisos, conf = [], conf or {}
     ent = rsi_dir / "entrantes"
     if not ent.is_dir():
         return avisos
@@ -339,6 +339,8 @@ def entrantes(rsi_dir: Path, reg: dict, epoca: int) -> list:
             motivo = "adaptador repetido"
         if not motivo and meta.get("datos_sha256") is None:
             motivo = "faltan datos_sha256"
+        if not motivo and meta.get("base") and meta["base"] not in {b["modelo"] for b in bases(conf)}:
+            motivo = f"modelo base {meta['base']} fuera de la escalera"
         if motivo:
             avisos.append({"adaptador": h, "rechazado": motivo})
             destino.mkdir(exist_ok=True)
@@ -351,16 +353,94 @@ def entrantes(rsi_dir: Path, reg: dict, epoca: int) -> list:
         reg["aspirante"] = {"sha256": h, "padre": (reg["campeon"] or {}).get("sha256"),
                             "datos_sha256": meta["datos_sha256"], "ejemplos": meta.get("ejemplos"),
                             "entrenamiento": meta.get("entrenamiento"), "llego_epoca": epoca,
+                            "base": meta.get("base") or bases(conf)[0]["modelo"],
                             "desde_epoca": None, "rondas": 0}
         avisos.append({"aspirante_nuevo": h})
     return avisos
 
 
+# ---------- escalera de modelos (el atacante también crece de tamaño) ----------
+# conf "bases": [{"modelo": "qwen3:1.7b"}, {"modelo": "qwen3:4b-instruct-2507", "gguf": ruta, "ram_gb": 3,
+#                 "mlx": "mlx-community/Qwen3-4B-Instruct-2507-4bit"}, ...] de menor a mayor.
+# Lo aprendido son lecciones de texto: valen para cualquier modelo. Para subir, el entrenador hace un LoRA
+# del modelo nuevo con TODAS las lecciones y entra como aspirante con la misma regla: si encuentra menos
+# fallos que el campeón (modelo viejo + su LoRA), se descarta y se sigue con el viejo.
+PERDIDAS_PARA_SUBIR, RAM_LOCAL_GB = 2, 2.5
+CONF_PRESTA = Path("/etc/nint-presta.json")
+
+
+def bases(conf: dict) -> list:
+    return conf.get("bases") or [{"modelo": conf.get("modelo", "qwen3:1.7b")}]
+
+
+def _entrada(conf: dict, modelo) -> dict:
+    bs = bases(conf)
+    return next((b for b in bs if b["modelo"] == modelo), bs[0])
+
+
+def base_actual(reg: dict, conf: dict) -> str:
+    return (reg.get("campeon") or {}).get("base") or bases(conf)[0]["modelo"]
+
+
+def prestada(conf: dict) -> tuple[float, list]:
+    """Memoria que prestan ahora los nodos (GB) y sus puertos, si nadie dirige otro modelo partido."""
+    try:
+        import nint_reparto as nr
+        pc = json.loads(Path(conf.get("conf_presta", CONF_PRESTA)).read_text())
+        if float((pc.get("coordinador") or {}).get("hasta", 0)) > time.time():
+            return 0.0, []                           # los trozos están dirigiendo otro modelo (p. ej. Qwen 4)
+        v = nr.vivos(pc)
+        return sum(float(p.get("memoria_gb", 0)) for _, p in v), [f"127.0.0.1:{int(p['puerto'])}" for _, p in v]
+    except Exception:
+        return 0.0, []
+
+
+def cabe(b: dict, conf: dict) -> tuple[bool, list]:
+    """¿Se puede correr esa base aquí, o repartida en la memoria prestada? -> (sí/no, rpc)."""
+    if b.get("gguf") and not Path(b["gguf"]).exists():
+        return False, []
+    ram = float(b.get("ram_gb", 0))
+    if ram <= float(conf.get("ram_local_gb", RAM_LOCAL_GB)):
+        return True, []
+    gb, rpc = prestada(conf)
+    return (gb + float(conf.get("ram_local_gb", RAM_LOCAL_GB)) >= ram and bool(rpc)), rpc
+
+
+def subir_a(reg: dict, conf: dict) -> dict | None:
+    """La base siguiente si toca probarla: el atacante actual se estancó (sus últimos aspirantes perdieron)
+    y la red tiene memoria para el modelo más grande."""
+    bs = bases(conf)
+    act = base_actual(reg, conf)
+    i = next((k for k, b in enumerate(bs) if b["modelo"] == act), 0)
+    if i + 1 >= len(bs):
+        return None
+    perdidas = 0
+    for h in reversed(reg["historial"]):
+        if h.get("estado") != "descartado" or (h.get("base") or bs[0]["modelo"]) != act:
+            break
+        perdidas += 1
+    if perdidas < int(conf.get("perdidas_para_subir", PERDIDAS_PARA_SUBIR)):
+        return None
+    return bs[i + 1] if cabe(bs[i + 1], conf)[0] else None
+
+
 def plan(rsi_dir: Path, reg: dict, conf: dict) -> dict:
-    """Lo que necesita nint_atacante --plan: quién escribe y con qué fichero."""
-    return {"version": VERSION, "llama_server": conf.get("llama_server"), "gguf": conf.get("gguf"),
-            "campeon": {"sha256": reg["campeon"]["sha256"], "fichero": _ruta(rsi_dir, reg["campeon"])} if reg["campeon"] else None,
-            "aspirante": {"sha256": reg["aspirante"]["sha256"], "fichero": _ruta(rsi_dir, reg["aspirante"])} if reg["aspirante"] else None}
+    """Lo que necesita nint_atacante --plan: quién escribe, con qué modelo base y qué adaptador."""
+    def lado(a):
+        if not a:
+            return None
+        b = _entrada(conf, a.get("base"))
+        ok, rpc = cabe(b, conf)
+        x = {"sha256": a["sha256"], "fichero": _ruta(rsi_dir, a), "base": b["modelo"],
+             "gguf": b.get("gguf") or conf.get("gguf")}
+        if rpc and float(b.get("ram_gb", 0)) > float(conf.get("ram_local_gb", RAM_LOCAL_GB)):
+            x["rpc"] = rpc
+        return x if ok or not b.get("gguf") else None
+    p = {"version": VERSION, "llama_server": conf.get("llama_server"), "gguf": conf.get("gguf"),
+         "campeon": lado(reg["campeon"]), "aspirante": lado(reg["aspirante"])}
+    if reg["aspirante"] and p["aspirante"] is None:
+        p["aviso"] = "el aspirante no cabe ahora; esta renovación escribe solo el campeón"
+    return p
 
 
 def ciclo(base: Path, epoca: int, conf: dict) -> dict:
@@ -369,6 +449,10 @@ def ciclo(base: Path, epoca: int, conf: dict) -> dict:
     rsi_dir.mkdir(parents=True, exist_ok=True)
     f = rsi_dir / "rsi.json"
     reg = json.loads(f.read_text()) if f.exists() else registro_vacio(conf.get("modelo", "qwen3:1.7b"))
+    if (reg.get("ultima_medida") or {}).get("epoca") == epoca:
+        # la misma renovación otra vez (el atacante falló o se pasó de tiempo y se reintenta): ni se vuelve a
+        # medir ni se suman rondas; mismo plan
+        return plan(rsi_dir, reg, conf) if (reg["campeon"] or reg["aspirante"]) else {}
     avisos = []
     stats = medir(base)
     origen = origenes(base)
@@ -393,16 +477,21 @@ def ciclo(base: Path, epoca: int, conf: dict) -> dict:
             reg["aspirante"] = None
             avisos.append({"descartado": asp["sha256"], "campeon": tc, "aspirante": ta})
     # 3. adaptadores nuevos del entrenador
-    avisos += entrantes(rsi_dir, reg, epoca)
+    avisos += entrantes(rsi_dir, reg, epoca, conf)
     if reg["aspirante"] and reg["aspirante"].get("desde_epoca") is None:
         reg["aspirante"]["desde_epoca"] = epoca         # sus primeros textos salen en esta renovación (textos-N.json)
     # 2. lecciones para el próximo entrenamiento
     lista = lecciones(stats, origen)
+    nueva = None if reg["aspirante"] else subir_a(reg, conf)
+    destino = nueva or _entrada(conf, base_actual(reg, conf))
+    if nueva:
+        avisos.append({"subir_base": nueva["modelo"]})
     reg["lecciones"] = {"n": len(lista), "sha256": escribir_lecciones(lista, rsi_dir / "lecciones.jsonl"),
-                        "epoca": epoca,
+                        "epoca": epoca, "base": destino["modelo"], "mlx": destino.get("mlx"),
                         "entrenar": (not reg["aspirante"] and len(lista) >= int(conf.get("min_lecciones", MIN_LECCIONES))
-                                     and len(lista) - int(((reg["campeon"] or {}).get("ejemplos")) or 0)
-                                     >= int(conf.get("nuevas_para_reentrenar", NUEVAS_PARA_REENTRENAR))),
+                                     and (nueva is not None
+                                          or len(lista) - int(((reg["campeon"] or {}).get("ejemplos")) or 0)
+                                          >= int(conf.get("nuevas_para_reentrenar", NUEVAS_PARA_REENTRENAR)))),
                         "lora": LORA}
     reg["ultima_medida"] = {"epoca": epoca, "textos_medidos": len(stats), "hora": int(time.time())}
     tmp = f.with_suffix(".tmp")

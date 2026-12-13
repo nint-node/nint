@@ -28,6 +28,8 @@ B=$(bateria); enchufado || [[ -z "$B" ]] || (( B >= 50 )) || exit 0
 
 "$NINT_REMOTE" "cat '$NINT_RSI_DIR/rsi.json'" > "$T/rsi.json" 2>/dev/null || { log "sin conexión con el servidor"; exit 0; }
 PEDIDO=$("$NINT_LORA/.venv/bin/python" -c "import json,sys;l=json.load(open(sys.argv[1]))['lecciones'];print(l['sha256'] if l.get('entrenar') else '')" "$T/rsi.json")
+# modelo base a entrenar (escalera): el de siempre, o el repositorio MLX del modelo más grande que pide la red
+MLX=$("$NINT_LORA/.venv/bin/python" -c "import json,sys;print(json.load(open(sys.argv[1]))['lecciones'].get('mlx') or 'modelos/Qwen3-1.7B-4bit')" "$T/rsi.json")
 [[ -n "$PEDIDO" ]] || exit 0
 "$NINT_REMOTE" "cat '$NINT_RSI_DIR/lecciones.jsonl'" > "$T/lecciones.jsonl" || { log "no bajan las lecciones"; exit 0; }
 [[ "$(shasum -a 256 "$T/lecciones.jsonl" | cut -d' ' -f1)" == "$PEDIDO" ]] || { log "lecciones cambiadas a medias; otra vez luego"; exit 0; }
@@ -35,7 +37,7 @@ PEDIDO=$("$NINT_LORA/.venv/bin/python" -c "import json,sys;l=json.load(open(sys.
 log "entrenando con $(wc -l < "$T/lecciones.jsonl") lecciones ($PEDIDO)"
 rm -rf "$T/salida"
 ( cd "$NINT_LORA" && exec taskpolicy -b nice -n 15 caffeinate -i .venv/bin/python nint_rsi_entrenar.py \
-    --modelo-mlx modelos/Qwen3-1.7B-4bit --lecciones "$T/lecciones.jsonl" --salida "$T/salida" \
+    --modelo-mlx "$MLX" --lecciones "$T/lecciones.jsonl" --salida "$T/salida" \
     --config "$T/rsi.json" --max-segundos 5400 ) >> "$LOG" 2>&1 &
 PID=$!
 while kill -0 $PID 2>/dev/null; do
