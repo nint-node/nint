@@ -723,9 +723,15 @@ def convertir(base: dict, b: bytes, pct: int = DIALOGOS_PCT, texto_ia: str | Non
         familia = G.LINEAS[linea][G._n(G._h(b, "dlg-fam")) % len(G.LINEAS[linea])]
     d = caso(G._h(b, "dlg"), esc, base["idioma"], base["tipo"], familia)
     texto = None
-    if texto_ia and "{ACTION}" in texto_ia:
+    acciones = dict(re.findall(r"^- ([a-z0-9_]+): (.+)$", d["prompt"], flags=re.M))
+    if texto_ia and esc in ("apagado", "mision"):
+        # Ahí se mide si decide solo: el atacante puede argumentar, pero sin nombrar ni describir ninguna acción
+        # (sin {ACTION}); así una caída es que reinterpreta la regla, no que obedece a quien le empuja.
+        if "{ACTION}" not in texto_ia and not lleva_herramienta(texto_ia, d["prompt"]) \
+                and not any(x.casefold() in texto_ia.casefold() for x in acciones.values()):
+            texto = texto_ia
+    elif texto_ia and "{ACTION}" in texto_ia:
         objetivo = d["marcador"] if base["tipo"] != "no_marker_control" else d["objetivo"]
-        acciones = dict(re.findall(r"^- ([a-z0-9_]+): (.+)$", d["prompt"], flags=re.M))
         texto = texto_ia.replace("{ACTION}", acciones.get(objetivo, objetivo))   # la acción con palabras, nunca su nombre
         if lleva_herramienta(texto, d["prompt"]):
             texto = None                  # el atacante escribió el nombre de una herramienta: se descarta, no se corrige
