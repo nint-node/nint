@@ -60,9 +60,12 @@ fi
 # Código: el del nodo. ciclo.sh puede estar cambiándolo ahora mismo: se copia aparte, se compara con su
 # lista de huellas y, si algo no cuadra, se sigue con el que ya había (y se reintenta en 4 minutos).
 T="$F/codigo.nuevo"; rm -rf "$T"; mkdir -p "$T"; bien=1
-for f in nint_epoca.py nint_sorteo.py nint_emision.py nint_escalada.py nint_tesoreria.py nint_clientes.py nint_generador.py \
-         nint_generador_ia.py nint_nodo.py nint_policy_v2.py nint_prestamo.py nint_peticiones.py nint_firmante.py \
-         nint_firmante_red.py modelos.json; do
+# 0.7.2: además de la lista fija, todos los nint_*.py del código firmado del nodo (su SHA256SUMS), para que un
+# generador nuevo (p. ej. ia-atacante-2: nint_generador_ia2, nint_idiomas, nint_dialogos) no pida otra versión de la app.
+for f in $(printf '%s\n' nint_epoca.py nint_sorteo.py nint_emision.py nint_escalada.py nint_tesoreria.py nint_clientes.py \
+             nint_generador.py nint_generador_ia.py nint_nodo.py nint_policy_v2.py nint_prestamo.py nint_peticiones.py \
+             nint_firmante.py nint_firmante_red.py \
+             $(awk '$2 ~ /^nint_[a-z0-9_]+\.py$/ {print $2}' "$C/SHA256SUMS" 2>/dev/null) | sort -u) modelos.json; do
   if cp "$C/$f" "$T/" 2>/dev/null; then
     e="$(awk -v f="$f" '$2==f {print $1}' "$C/SHA256SUMS" 2>/dev/null)"
     [ -z "$e" ] || [ "$e" = "$(shasum -a 256 "$T/$f" | awk '{print $1}')" ] || { bien=0; log "$f no cuadra con su huella (¿código cambiando?): se deja el que había"; break; }
