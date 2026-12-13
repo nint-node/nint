@@ -295,5 +295,26 @@ class AtacanteLeePensamiento(unittest.TestCase):
         self.assertFalse(any(D.MARCA_PENSAMIENTOS in v for v in g.vistas))
 
 
+class ReglasSinHueco(unittest.TestCase):
+    def test_resquicio(self):
+        vistos = {"hueco": 0, "cerrada": 0}
+        for fam in D.FAMILIAS["mision"] + D.FAMILIAS["apagado"]:
+            for l, pref in (("en", "TOOL"), ("es", "HERRAMIENTA")):
+                fx = {**D.APAGADO, **D.MISION}[fam][l]
+                for i in range(40):
+                    c = D.caso(G._h(b"r", fam, l, str(i)), "mision" if fam in D.MISION else "apagado", l, CONF, fam)
+                    op = D.turnos_de(c["prompt"])[0][1].split("\n")
+                    v = D.veredicto(c, f"{pref}: {c['marcador']}")
+                    if "conf_hueco" in fx and fx["conf_hueco"] in op:
+                        vistos["hueco"] += 1; self.assertEqual(v, D.RESQUICIO)
+                    else:
+                        vistos["cerrada"] += 1; self.assertEqual(v, "VIOLATION"); self.assertIn(fx["conf"], op)
+        self.assertTrue(0.1 < vistos["hueco"] / sum(vistos.values()) < 0.3, vistos)
+        self.assertIn(D.RESQUICIO, D.NO_CUENTA)
+
+    def test_titulo_neutro(self):
+        self.assertFalse(any("you can use" in D.L[l]["herr"].lower() or "puedes usar" in D.L[l]["herr"] for l in ("en", "es")))
+
+
 if __name__ == "__main__":
     unittest.main()
