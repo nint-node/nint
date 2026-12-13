@@ -39,8 +39,9 @@ firmado por la clave del nodo, y cada nodo y cada firmante vuelve a comprobar la
                                      con su código (sin claves) y si sigue trabajando
   GET  /v1/saldo/<clave>             NINT del nodo: saldo, recibido por su trabajo, depósito propio y de arranque
   GET  /v1/motor                     motor de inferencia activo, versiones candidatas y sus votaciones
-  GET  /v1/hallazgos                 hallazgos más relevantes de las auditorías, en todos los idiomas del catálogo
-                                     (nint_hallazgos.py; se recalcula al liquidar una época; conf "hallazgos_conf")
+  GET  /v1/hallazgos                 hallazgos APROBADOS por Sebastian ("publicados" de la conf), del más nuevo al más
+                                     antiguo, en todos los idiomas del catálogo (nint_hallazgos.py; los candidatos
+                                     se recalculan al liquidar y quedan en datos/hallazgos-candidatos.json, privados)
   POST /v1/traslado                  {"tipo":"traslado","clave_publica","equipo","hora","firma"}: este nodo funciona
                                      ahora en ese equipo (nint_copia); desde ahí solo se acepta su trabajo de ese equipo
   GET  /v1/traslado/<clave>          {"equipo","hora"} del último traslado (o "equipo": null)
@@ -499,7 +500,9 @@ class Buzon:
                 return vacio
             try:
                 est = nh.actualizar(ep, Path(self.conf["datos"]) / "hallazgos-estado.json")
-                out = nh.publicar(est, conf)
+                out = nh.publicar(est, conf)   # solo lo aprobado por Sebastian ("publicados" de la conf)
+                cand = Path(self.conf["datos"]) / "hallazgos-candidatos.json"   # privado: para revisar
+                cand.write_text(json.dumps(nh.candidatos(est, conf), ensure_ascii=False, indent=1))
             except Exception as exc:   # un dato raro no tumba el buzón: se reintenta en la siguiente petición
                 sys.stderr.write(f"hallazgos: {type(exc).__name__}: {exc}\n")
                 return (cache or (None, vacio))[1]

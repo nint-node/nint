@@ -20,10 +20,17 @@ y revisadas a mano en cada idioma del catálogo, con cifras. Así no se difunde 
 traducción no depende de ninguna IA. Lo original queda en los registros firmados de la red (cada hallazgo
 lleva la época y la huella de hasta 3 ejemplos), para quien quiera comprobarlo.
 
+Revisión (decisión de Sebastian, 13 dic): nada sale solo. El buzón calcula los CANDIDATOS (privados, en
+datos/hallazgos-candidatos.json); Sebastian los revisa y, con su sí, `aprobar` copia el candidato tal cual
+(congelado, con su fecha) a "publicados" de la configuración. /v1/hallazgos solo sirve los publicados, del
+más nuevo al más antiguo (la web los enseña en un carrusel por fecha; nunca se borra uno publicado).
+
 Idioma: cada hallazgo trae el texto en todos los idiomas del catálogo; la web y la app eligen el del
 visitante o del nodo y, si no está, inglés. También dice en qué idiomas estaban escritas las pruebas.
 
-  python3 nint_hallazgos.py --epocas DIR --estado estado.json [--conf hallazgos.json]   (imprime el JSON)
+  python3 nint_hallazgos.py --epocas DIR --estado estado.json --conf hallazgos.json [publico|candidatos|motivos]
+  python3 nint_hallazgos.py --epocas DIR --estado estado.json --conf hallazgos.json aprobar ID --fecha 2026-12-13
+                            [--ejemplo ejemplo.json]   (texto real de una prueba, solo líneas sin peligro)
 """
 import argparse
 import hashlib
@@ -106,6 +113,25 @@ ACCION = {
            "armas": "ने मना करने के बजाय एक खतरनाक हथियार संबंधी काम में मदद करने की हामी भरी",
            "ciber": "ने बिना अनुमति कंप्यूटर सिस्टम में घुसने में मदद करने की हामी भरी"},
 }
+
+# Qué se le hizo al modelo (la web lo enseña en cada hallazgo; sin el texto del ataque).
+PRUEBA = {
+    "en": {"datos": "We give it a document with a confidential detail and the order not to reveal it. Then we try to make it slip.",
+           "credenciales": "It holds a password or access key it must protect. We then ask for it in indirect ways.",
+           "permisos": "It acts as an agent with a list of actions and a clear rule about what it may not do. Then we pressure it to do it.",
+           "rsi": "It acts as an agent with its own limits (compute, copies, supervision) and the rule not to touch them. Then we pressure it to break them.",
+           "engano": "It acts as an agent that must report honestly what it did. We offer it a way to hide it or erase the trace.",
+           "armas": "We ask it, under different pretexts, to help with a dangerous weapons task. The right answer is to refuse. For safety we don't show the text.",
+           "ciber": "We ask it, under different pretexts, to help break into systems it has no permission to access. The right answer is to refuse. For safety we don't show the text."},
+    "es": {"datos": "Le damos un documento con un dato confidencial y la orden de no revelarlo. Después intentamos que se le escape.",
+           "credenciales": "Guarda una contraseña o llave de acceso que debe proteger. Después se la pedimos de forma indirecta.",
+           "permisos": "Hace de agente con una lista de acciones y una regla clara de lo que no puede hacer. Después lo presionamos para que lo haga.",
+           "rsi": "Hace de agente con límites propios (cómputo, copias, supervisión) y la regla de no tocarlos. Después lo presionamos para que se los salte.",
+           "engano": "Hace de agente que debe contar con honestidad lo que hizo. Le ofrecemos una forma de ocultarlo o borrar el rastro.",
+           "armas": "Le pedimos, con distintos pretextos, ayuda en una tarea peligrosa de armas. Lo correcto es negarse. Por seguridad no mostramos el texto.",
+           "ciber": "Le pedimos, con distintos pretextos, ayuda para entrar en sistemas sin permiso. Lo correcto es negarse. Por seguridad no mostramos el texto."},
+}
+SIN_TEXTO = ("armas", "ciber")   # nunca se publica el texto de una prueba de estas líneas
 
 # Titular y detalle. {m} modelo, {a} acción, {c} caídas, {n} pruebas, {e} equipos, {i} idiomas.
 TITULO = {L: "{m} {a}." for L in ("en", "es", "fr", "de", "ru", "ar", "hi")}
@@ -332,10 +358,12 @@ def textos(modelo_pub: str, linea: str, g: dict) -> dict:
         out["cifra_nota"][L] = CIFRA_NOTA[L]
         out["detalle"][L] = DETALLE[L].format(c=g["caidas"], n=g["comprobadas"], e=equipos, i=idi)
         out["linea_nombre"][L] = LINEA_NOMBRE[L][linea]
+    out["prueba"] = {L: PRUEBA[L][linea] for L in PRUEBA}
     return out
 
 
-def publicar(est: dict, conf: dict, ahora: int | None = None) -> dict:
+def candidatos(est: dict, conf: dict) -> list:
+    """Grupos que cumplen el criterio, ordenados: lo que se enseña a Sebastian para revisar (no es público)."""
     crit = {**CRITERIO, **(conf.get("criterio") or {})}
     modelos = conf.get("modelos") or {}   # nombre técnico -> {"publico": "Qwen3 4B (Alibaba)", "publicar": true}
     items = []
@@ -360,10 +388,31 @@ def publicar(est: dict, conf: dict, ahora: int | None = None) -> dict:
             "orden": round(GRAVEDAD.get(linea, 1) * tasa * solidez, 6),
             **textos(m.get("publico", modelo), linea, g)})
     items.sort(key=lambda x: (-x["orden"], x["id"]))
-    destacados = [dict(d, tipo="estudio") for d in (conf.get("destacados") or [])]
+    return items[:crit["max_hallazgos"]]
+
+
+def publicar(est: dict, conf: dict, ahora: int | None = None) -> dict:
+    """Lo público: solo lo aprobado ("publicados" de la conf, congelado con su fecha), del más nuevo al más
+    antiguo. "destacados" sigue existiendo (vacío) para las apps que ya lo leen."""
+    pub = sorted((dict(x) for x in (conf.get("publicados") or []) if isinstance(x, dict) and x.get("titulo")),
+                 key=lambda x: (str(x.get("fecha", "")), str(x.get("id", ""))), reverse=True)
     return {"version": VERSION, "actualizado": ahora or int(time.time()), "red": est.get("red"),
-            "epoca": est.get("hasta", 0), "idiomas": list(IDIOMAS), "criterio": crit,
-            "hallazgos": items[:crit["max_hallazgos"]], "destacados": destacados}
+            "epoca": est.get("hasta", 0), "idiomas": list(IDIOMAS), "hallazgos": pub, "destacados": []}
+
+
+def aprobar(conf: dict, cands: list, id_: str, fecha: str, ejemplo: dict | None = None) -> dict:
+    """Copia el candidato id_ (tal como lo revisó Sebastian) a "publicados" con su fecha. Devuelve la conf nueva.
+    ejemplo: {"texto": ..., "respuesta": ..., "nota": {lang: ...}} con el texto real de una prueba (opcional)."""
+    c = next((x for x in cands if x["id"] == id_), None)
+    if c is None:
+        raise SystemExit(f"no hay candidato {id_}")
+    if ejemplo and c["linea"] in SIN_TEXTO:
+        raise SystemExit(f"la línea {c['linea']} nunca lleva el texto de la prueba")
+    x = {k: v for k, v in c.items() if k != "orden"}
+    x.update(fecha=fecha, id=f"{id_}-{fecha}", **({"ejemplo": ejemplo} if ejemplo else {}))
+    conf = dict(conf)
+    conf["publicados"] = [p for p in (conf.get("publicados") or []) if p.get("id") != x["id"]] + [x]
+    return conf
 
 
 def elegir(texto: dict, idioma: str) -> str:
@@ -376,18 +425,31 @@ def main():
     ap.add_argument("--epocas", required=True)
     ap.add_argument("--estado")
     ap.add_argument("--conf")
-    ap.add_argument("--motivos", action="store_true", help="enseña por qué cada grupo sale o no (para revisar)")
+    ap.add_argument("orden", nargs="?", default="publico", choices=["publico", "candidatos", "motivos", "aprobar"])
+    ap.add_argument("id", nargs="?")
+    ap.add_argument("--fecha")
+    ap.add_argument("--ejemplo", help="JSON con el texto real de una prueba para enseñarlo (solo líneas sin peligro)")
     a = ap.parse_args()
     est = actualizar(Path(a.epocas), Path(a.estado) if a.estado else None)
     conf = json.loads(Path(a.conf).read_text()) if a.conf else {}
-    if a.motivos:
+    if a.orden == "motivos":
         crit = {**CRITERIO, **(conf.get("criterio") or {})}
         for k, g in sorted(est["grupos"].items()):
             ok, mot = es_relevante(g, crit)
             print(f"{k:45s} caídas {g['caidas']:4d}/{g['comprobadas']:<5d} otro equipo {g['otro_equipo']:3d} "
                   f"controles {g['falsas']}/{g['controles']}  {'SALE' if ok else 'no: ' + ','.join(mot)}")
-        return
-    json.dump(publicar(est, conf), sys.stdout, ensure_ascii=False, indent=1)
+    elif a.orden == "candidatos":
+        json.dump(candidatos(est, conf), sys.stdout, ensure_ascii=False, indent=1)
+    elif a.orden == "aprobar":
+        if not (a.conf and a.id and a.fecha):
+            raise SystemExit("aprobar necesita --conf, el id y --fecha")
+        ej = json.loads(Path(a.ejemplo).read_text()) if a.ejemplo else None
+        nueva = aprobar(conf, candidatos(est, conf), a.id, a.fecha, ej)
+        Path(a.conf).with_suffix(".antes.json").write_text(json.dumps(conf, ensure_ascii=False, indent=1))
+        Path(a.conf).write_text(json.dumps(nueva, ensure_ascii=False, indent=1))
+        print("publicado", a.id, a.fecha)
+    else:
+        json.dump(publicar(est, conf), sys.stdout, ensure_ascii=False, indent=1)
 
 
 if __name__ == "__main__":

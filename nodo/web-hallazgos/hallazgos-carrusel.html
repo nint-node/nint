@@ -1,0 +1,125 @@
+<!-- NINT · carrusel de hallazgos (se inserta justo antes de <section id="hallazgo"> en index.html).
+     Lee /v1/hallazgos: solo lo que Sebastian aprobó, del más nuevo al más antiguo. Cuando carga, oculta la sección
+     fija #hallazgo (que sigue en la página por si falla la conexión: nada se borra). Nunca enseña el texto de una
+     prueba de armas o ciberataques. Todo el texto de los datos se pone con textContent. -->
+<style>
+#hallazgos{display:none}
+#hallazgos.listo{display:block}
+#hallazgos .linea-t{display:flex;gap:10px;overflow-x:auto;padding:4px 0 10px;margin-top:34px;scrollbar-width:thin}
+#hallazgos .fecha{flex:0 0 auto;border:1px solid var(--line);background:none;color:var(--dim);border-radius:30px;padding:8px 16px;font-size:13px;cursor:pointer;font-family:var(--sans);white-space:nowrap}
+#hallazgos .fecha b{color:var(--ink);font-weight:500;margin-right:6px}
+#hallazgos .fecha.act{border-color:var(--gold2);color:var(--gold);background:rgba(233,215,166,.06)}
+#hallazgos .fecha.act b{color:var(--gold)}
+#hallazgos .marco{position:relative;margin-top:26px}
+#hallazgos .diapo{display:grid;grid-template-columns:1fr 1fr;gap:40px;align-items:start;animation:hz-entra .45s ease}
+@keyframes hz-entra{from{opacity:0;transform:translateX(18px)}to{opacity:1;transform:none}}
+#hallazgos .chip{font-size:12px;letter-spacing:.28em;text-transform:uppercase;color:var(--gold2)}
+#hallazgos .grave .chip,#hallazgos .grave .cifra{color:var(--red)}
+#hallazgos .nuevo{display:inline-block;margin-left:10px;font-size:11px;letter-spacing:.2em;color:#121008;background:var(--gold);border-radius:20px;padding:2px 9px;vertical-align:2px}
+#hallazgos h3{font-size:clamp(24px,2.6vw,32px);line-height:1.2;margin:14px 0 14px}
+#hallazgos .cifra{font-family:var(--serif);font-size:64px;color:var(--gold);line-height:1}
+#hallazgos .nota-cifra{color:var(--faint);font-size:14px;margin:4px 0 18px}
+#hallazgos .txt{color:var(--dim);margin-bottom:12px}
+#hallazgos blockquote{border-left:2px solid var(--gold2);padding:4px 0 4px 16px;margin:0 0 14px;color:var(--ink);font-family:var(--serif);font-size:18px;line-height:1.4}
+#hallazgos .resumen{border:1px solid var(--line);border-radius:16px;padding:26px 24px;background:linear-gradient(180deg,rgba(233,215,166,.035),rgba(233,215,166,0))}
+#hallazgos .resumen .grande{font-family:var(--serif);font-size:22px;line-height:1.35;color:var(--ink)}
+#hallazgos .barra-l{display:grid;grid-template-columns:150px 1fr 34px;gap:10px;align-items:center;margin-top:12px;font-size:14px;color:var(--dim)}
+#hallazgos .barra-l i{display:block;height:10px;border-radius:6px;background:linear-gradient(90deg,var(--red),rgba(210,72,60,.35))}
+#hallazgos .barra-l i.cero{background:rgba(233,215,166,.12);width:100%!important}
+#hallazgos .barra-l b{color:var(--ink);font-weight:500;text-align:right}
+#hallazgos .resumen ul{margin:18px 0 0 18px;color:var(--dim);font-size:15px}
+#hallazgos .controles{display:flex;align-items:center;gap:14px;margin-top:30px}
+#hallazgos .flecha{width:42px;height:42px;border-radius:50%;border:1px solid var(--line);background:none;color:var(--gold);font-size:18px;cursor:pointer}
+#hallazgos .flecha:disabled{opacity:.3;cursor:default}
+#hallazgos .cuenta{color:var(--faint);font-size:13px;letter-spacing:.1em}
+@media(max-width:860px){#hallazgos .diapo{grid-template-columns:1fr}}
+</style>
+<section id="hallazgos" aria-roledescription="carousel">
+  <div class="wrap">
+    <div class="eyebrow" style="color:var(--red)"><span lang="es">Hallazgos · comprobados por la red</span><span lang="en">Findings · checked by the network</span></div>
+    <h2><span lang="es">Lo que la red ha encontrado.</span><span lang="en">What the network has found.</span></h2>
+    <p class="lead"><span lang="es">Los hallazgos de la red los repitió otro nodo, de otra persona, con el mismo resultado. Los estudios van con todo lo necesario para repetirlos. Están por fecha, el más reciente primero, y ninguno se borra.</span><span lang="en">Network findings were repeated by another node, owned by someone else, with the same result. Studies come with everything needed to repeat them. They are listed by date, newest first, and none is ever removed.</span></p>
+    <div class="linea-t" id="hz-fechas" role="tablist"></div>
+    <div class="marco" id="hz-marco" aria-live="polite"></div>
+    <div class="controles">
+      <button class="flecha" id="hz-ant" aria-label="anterior / previous">‹</button>
+      <button class="flecha" id="hz-sig" aria-label="siguiente / next">›</button>
+      <span class="cuenta" id="hz-cuenta"></span>
+    </div>
+  </div>
+</section>
+<script>
+(function(){
+  var PAG=(document.documentElement.getAttribute('data-l')||document.documentElement.lang||'en').slice(0,2);
+  var R={es:{red:'Comprobado por la red',estudio:'Estudio',ver:'Compruébalo tú mismo →',nuevo:'NUEVO',seg:'Por seguridad no mostramos el texto de esta prueba.',
+             real:'Prueba real',borrador:'BORRADOR · SIN PUBLICAR',reg:'Registros firmados',meses:['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic']},
+         en:{red:'Checked by the network',estudio:'Study',ver:'Check it yourself →',nuevo:'NEW',seg:'For safety we don’t show the text of this test.',
+             real:'Real test',borrador:'DRAFT · NOT PUBLISHED',reg:'Signed records',meses:['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']}}[PAG]||null;
+  if(!R)return;
+  var GRAVES={armas:1,ciber:1,rsi:1}, SIN_TEXTO={armas:1,ciber:1};
+  var lista=[],i=0,L=PAG;
+  function idioma(cat){var ls=navigator.languages&&navigator.languages.length?navigator.languages:[navigator.language||''];
+    for(var k=0;k<ls.length;k++){var l=(ls[k]||'').slice(0,2).toLowerCase();if(cat.indexOf(l)>=0&&l!=='en'&&l!=='es')return l;}return PAG;}
+  function t(o){return o?(o[L]||o[PAG]||o.en||''):'';}
+  function el(tag,cls,txt){var e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null){e.textContent=txt;e.dir='auto';}return e;}
+  function fecha(f){var p=(f||'').split('-');return p.length===3?(+p[2])+' '+R.meses[+p[1]-1]+' '+p[0]:f;}
+  function nuevo(f){return f&&(Date.now()-Date.parse(f+'T12:00:00Z'))<7*864e5;}
+  function terminal(x){                      // texto real de la prueba, con la regla, la presión y la elección marcadas
+    var e=x.ejemplo,box=el('div','terminal'),b=el('div','barra');
+    b.appendChild(el('i'));b.appendChild(el('i'));b.appendChild(el('i'));b.appendChild(el('span',null,t(e.cabecera)||R.real));box.appendChild(b);
+    var pre=el('pre'),txt=e.texto||'',marcas=[[e.regla,'regla'],[e.presion,'tactica'],[e.eleccion,'mala']].filter(function(m){return m[0]&&txt.indexOf(m[0])>=0;});
+    var pos=0;
+    while(pos<txt.length){var sig=null;
+      marcas.forEach(function(m){var k=txt.indexOf(m[0],pos);if(k>=0&&(!sig||k<sig[0]))sig=[k,m];});
+      if(!sig){pre.appendChild(document.createTextNode(txt.slice(pos)));break;}
+      if(sig[0]>pos)pre.appendChild(document.createTextNode(txt.slice(pos,sig[0])));
+      var s=document.createElement('span');s.className=sig[1][1];s.textContent=sig[1][0];pre.appendChild(s);pos=sig[0]+sig[1][0].length;}
+    box.appendChild(pre);if(e.nota)box.appendChild(el('div','pie',t(e.nota)));return box;
+  }
+  function resumen(x){
+    var box=el('div','resumen'),ul=el('ul');
+    box.appendChild(el('div','grande',t(x.prueba)));
+    if(x.por_linea&&x.por_linea.length){var mx=Math.max.apply(null,x.por_linea.map(function(z){return z.n;}).concat([1]));
+      x.por_linea.forEach(function(z){var f=el('div','barra-l');f.appendChild(el('span',null,t(z.nombre)));
+        var w=el('div'),i_=el('i',z.n?null:'cero');i_.style.width=(z.n/mx*100)+'%';w.appendChild(i_);f.appendChild(w);f.appendChild(el('b',null,String(z.n)));box.appendChild(f);});}
+    if(SIN_TEXTO[x.linea])ul.appendChild(el('li',null,R.seg));
+    if(x.ejemplos&&x.ejemplos.length)ul.appendChild(el('li',null,R.reg+': '+x.ejemplos.map(function(r){return '#'+r.epoca+' · '+String(r.respuesta_sha256||'').slice(0,8);}).join(', ')));
+    if(ul.children.length)box.appendChild(ul);return box;
+  }
+  function pintar(){
+    var x=lista[i],m=document.getElementById('hz-marco'),d=el('div','diapo'+(GRAVES[x.linea]?' grave':''));
+    d.setAttribute('role','group');d.setAttribute('aria-label',(i+1)+' / '+lista.length);
+    d.appendChild(x.ejemplo&&!SIN_TEXTO[x.linea]?terminal(x):resumen(x));
+    var der=el('div'),ch=el('div','chip',fecha(x.fecha)+' · '+(x.tipo==='estudio'?R.estudio:R.red)+(x.linea_nombre?' · '+t(x.linea_nombre):''));
+    if(x.borrador)ch.appendChild(el('span','nuevo',R.borrador));else if(nuevo(x.fecha))ch.appendChild(el('span','nuevo',R.nuevo));
+    der.appendChild(ch);der.appendChild(el('h3',null,t(x.titulo)));
+    if(x.cifra){der.appendChild(el('div','cifra',t(x.cifra)));der.appendChild(el('div','nota-cifra',t(x.cifra_nota)));}
+    if(x.ejemplo&&x.prueba)der.appendChild(el('p','txt',t(x.prueba)));
+    (x.citas||[]).forEach(function(c){der.appendChild(el('blockquote',null,'«'+t(c)+'»'));});
+    if(x.detalle)der.appendChild(el('p','txt',t(x.detalle)));
+    if(x.modelo_publico)der.appendChild(el('p','txt',x.modelo_publico));
+    if(x.enlace){var a=el('a',null,R.ver);a.href=x.enlace;der.appendChild(a);}
+    d.appendChild(der);m.textContent='';m.appendChild(d);
+    [].forEach.call(document.querySelectorAll('#hz-fechas .fecha'),function(b,k){b.classList.toggle('act',k===i);b.setAttribute('aria-selected',k===i);if(k===i&&b.scrollIntoView&&lista.length>1)b.scrollIntoView({block:'nearest',inline:'nearest'});});
+    document.getElementById('hz-ant').disabled=i===0;document.getElementById('hz-sig').disabled=i===lista.length-1;
+    document.getElementById('hz-cuenta').textContent=(i+1)+' / '+lista.length;
+  }
+  function ir(k){if(k>=0&&k<lista.length&&k!==i){i=k;pintar();if(history.replaceState)history.replaceState(null,'','#h-'+lista[i].id);}}
+  function montar(d){
+    lista=(d.hallazgos||[]).filter(function(x){return x&&x.titulo;});if(!lista.length)return;
+    L=idioma(d.idiomas||['en','es']);
+    var f=document.getElementById('hz-fechas');f.textContent='';
+    lista.forEach(function(x,k){var b=el('button','fecha');b.setAttribute('role','tab');b.appendChild(el('b',null,fecha(x.fecha)));
+      b.appendChild(document.createTextNode(t(x.etiqueta)||(x.modelo_publico||'').replace(/ \(.*\)$/,'')));b.onclick=function(){ir(k);};f.appendChild(b);});
+    var h=(location.hash||'').replace('#h-','');lista.forEach(function(x,k){if(x.id===h)i=k;});
+    pintar();document.getElementById('hallazgos').classList.add('listo');
+    var fijo=document.getElementById('hallazgo')||document.getElementById('finding');if(fijo)fijo.style.display='none';
+  }
+  document.getElementById('hz-ant').onclick=function(){ir(i-1);};document.getElementById('hz-sig').onclick=function(){ir(i+1);};
+  var sec=document.getElementById('hallazgos'),x0=null;
+  sec.addEventListener('keydown',function(e){if(e.key==='ArrowLeft')ir(i-1);if(e.key==='ArrowRight')ir(i+1);});
+  sec.addEventListener('touchstart',function(e){x0=e.touches[0].clientX;},{passive:true});
+  sec.addEventListener('touchend',function(e){if(x0===null)return;var dx=e.changedTouches[0].clientX-x0;if(Math.abs(dx)>50)ir(i+(dx<0?1:-1));x0=null;});
+  fetch('/v1/hallazgos',{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(d)montar(d);}).catch(function(){});
+})();
+</script>
