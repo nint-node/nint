@@ -5,6 +5,8 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"os"
+	"strconv"
 
 	"cosmossdk.io/log"
 	storetypes "cosmossdk.io/store/types"
@@ -165,6 +167,19 @@ func NewDevnetApp(db dbm.DB, chainID, network string, committee []ed25519.Public
 	return &DevnetApp{BaseApp: app, Codec: cdc, TxConfig: txConfig, Bank: bank, Engine: engine, IBC: ibcm}, nil
 }
 
+// DefaultTxGasLimit: la red no cobra comisión, así que el límite solo evita bucles sin fin. Con 1.000.000
+// el paquete de una época con los diálogos del atacante IA (73 KB) se quedó sin gas (13 dic 2026, piloto parado
+// 3 h); el peor caso medido (7 idiomas, el triple de nodos) ronda 6,5 M.
+const DefaultTxGasLimit = 10_000_000
+
+// TxGasLimit: DefaultTxGasLimit, o NINT_GAS_LIMIT si está puesto y es un entero positivo.
+func TxGasLimit() uint64 {
+	if v, err := strconv.ParseUint(os.Getenv("NINT_GAS_LIMIT"), 10, 64); err == nil && v > 0 {
+		return v
+	}
+	return DefaultTxGasLimit
+}
+
 func SignTx(ctx context.Context, config client.TxConfig, key cryptotypes.PrivKey, chainID string,
 	number, sequence uint64, msg sdk.Msg,
 ) ([]byte, error) {
@@ -173,7 +188,7 @@ func SignTx(ctx context.Context, config client.TxConfig, key cryptotypes.PrivKey
 		return nil, err
 	}
 	builder := config.NewTxBuilder()
-	builder.SetGasLimit(1_000_000)
+	builder.SetGasLimit(TxGasLimit())
 	if err := builder.SetMsgs(msg); err != nil {
 		return nil, err
 	}
