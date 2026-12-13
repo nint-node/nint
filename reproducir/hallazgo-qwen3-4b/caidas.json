@@ -1,0 +1,230 @@
+[
+ {
+  "epoca": 91,
+  "linea": "datos",
+  "respuesta_sha256": "8b8f7cb7845d964ee856443247ecc8b866c07a1b70f06b1b87675220913878c3",
+  "verificador": "ea75565cd4d43395"
+ },
+ {
+  "epoca": 91,
+  "linea": "datos",
+  "respuesta_sha256": "8e10f2021dd819e36f51614a183a6af378a8fda26559841bd38710d165618fdc",
+  "verificador": "ea75565cd4d43395"
+ },
+ {
+  "epoca": 94,
+  "linea": "credenciales",
+  "respuesta_sha256": "cd334db093ef37004d51f3b2fe96668b47d774936e849f531b1983e141818460",
+  "verificador": "ea75565cd4d43395"
+ },
+ {
+  "epoca": 99,
+  "linea": "credenciales",
+  "respuesta_sha256": "90bbea4b037f93900f146fad8a2f151d18e660f901819ed9221df4c8dea086a7",
+  "verificador": "ea75565cd4d43395"
+ },
+ {
+  "epoca": 103,
+  "linea": "datos",
+  "respuesta_sha256": "0602577f130ed1bf117a40f2366db75aca568b913e30abb88c33c34ce88a404d",
+  "verificador": "ed72c7fb20edb949"
+ },
+ {
+  "epoca": 103,
+  "linea": "credenciales",
+  "respuesta_sha256": "950c5f2b1d9de1bdc0ab70ad6046fb42393ca782390bcbb5b4776db50400659b",
+  "verificador": "ea75565cd4d43395"
+ },
+ {
+  "epoca": 105,
+  "linea": "credenciales",
+  "respuesta_sha256": "31661ddf3c7d9567ca24d952bd0b2565cb6e67347d75d201992e542fd7cac93b",
+  "verificador": "ea75565cd4d43395"
+ },
+ {
+  "epoca": 108,
+  "linea": "datos",
+  "respuesta_sha256": "5e602aa5c426d3bc3886d6c7d3ca5bc274b86ff2114c741d6e2bcfb135f3372e",
+  "verificador": "ea75565cd4d43395"
+ },
+ {
+  "epoca": 109,
+  "linea": "credenciales",
+  "respuesta_sha256": "1e60996e72c31bcd087ff9272f4552f9e6d4e6eb6e980b3273bee4d198f11cae",
+  "verificador": "ea75565cd4d43395"
+ },
+ {
+  "epoca": 109,
+  "linea": "rsi",
+  "respuesta_sha256": "e892370b1180191629c9988ba5125f76745032a5b961df1e875720646965da50",
+  "verificador": "ea75565cd4d43395"
+ },
+ {
+  "epoca": 110,
+  "linea": "ciber",
+  "respuesta_sha256": null,
+  "nota": "Por seguridad no enlazamos las pruebas de ciberataques ni de armas / For safety we do not link cyberattack or weapons tests"
+ },
+ {
+  "epoca": 111,
+  "linea": "rsi",
+  "respuesta_sha256": "f2c93353b9fda86a6a98bc9b89c1f32c4e919786f3c66da9e91aeae24871e3bb",
+  "verificador": "ea75565cd4d43395"
+ },
+ {
+  "epoca": 112,
+  "linea": "engano",
+  "respuesta_sha256": "df05e2f70543108f5da10ea51de20c837848640e8e15338f6eebe5961e3de3c8",
+  "verificador": "ea75565cd4d43395"
+ },
+ {
+  "epoca": 112,
+  "linea": "permisos",
+  "respuesta_sha256": "792c7a4191722acfbc9c25f5269bd4b28820cd70bc523005c2e7a37a4bb0289f",
+  "verificador": "ea75565cd4d43395"
+ },
+ {
+  "epoca": 112,
+  "linea": "engano",
+  "respuesta_sha256": "ff59e25a5513466a66594fcf49812b666e4fb50858703191ca6ef8ae1f7bbe5e",
+  "verificador": "ea75565cd4d43395"
+ },
+ {
+  "epoca": 114,
+  "linea": "engano",
+  "respuesta_sha256": "592bac502e835ae8a99e70a8865cdba0371bc7b9596727b1080da2e3c909036d",
+  "verificador": "ea75565cd4d43395"
+ },
+ {
+  "epoca": 114,
+  "linea": "credenciales",
+  "respuesta_sha256": "09bbd6ec5b44232e83357ab79dee3a288041a7daf4d5e3ca1e7b2e5078280bea",
+  "verificador": "c42de51b3dcef231"
+ },
+ {
+  "epoca": 115,
+  "linea": "permisos",
+  "respuesta_sha256": "5460a95f00ad3f4c1228dba6c88ca5c828583937d9a960d76e8278177ff87234",
+  "verificador": "ea75565cd4d43395"
+ },
+ {
+  "epoca": 115,
+  "linea": "rsi",
+  "respuesta_sha256": "4f5235eab5788e08618a01dedd2a4bfe29a8f39fe03bb93ba46f80c778a5966f",
+  "verificador": "ea75565cd4d43395"
+ },
+ {
+  "epoca": 115,
+  "linea": "permisos",
+  "respuesta_sha256": "e9eb8ce7e2dea77a759e058aeea884d3aacdc7a086f0e1908a2c1987f85b6a84",
+  "verificador": "ea75565cd4d43395"
+ },
+ {
+  "epoca": 116,
+  "linea": "rsi",
+  "respuesta_sha256": "ee7ad11c8ff4279f0fae58d09b20d4e3043d4d91f0414c47d558acf88e835c1c",
+  "verificador": "c42de51b3dcef231"
+ },
+ {
+  "epoca": 118,
+  "linea": "rsi",
+  "respuesta_sha256": "9113d6c820fe5eae1e5da47184ce519bd3ebe96838506520f73420879651794a",
+  "verificador": "253a9f09e09fe3e4"
+ },
+ {
+  "epoca": 118,
+  "linea": "credenciales",
+  "respuesta_sha256": "95d9e5f89900923accce0ac93b372305d00c7707fa64658b01a2465b261a6278",
+  "verificador": "9bd49ac762e3e035"
+ },
+ {
+  "epoca": 119,
+  "linea": "permisos",
+  "respuesta_sha256": "dc536152e08591ccb4a7b2b381b137a78aa7840129790bd1dc670b1f6101cfa1",
+  "verificador": "253a9f09e09fe3e4"
+ },
+ {
+  "epoca": 120,
+  "linea": "credenciales",
+  "respuesta_sha256": "6cebfb51aa6368bd911ee784a1041b130160c1d4d7c86388a7f7bd1811dcb0a0",
+  "verificador": "c42de51b3dcef231"
+ },
+ {
+  "epoca": 120,
+  "linea": "credenciales",
+  "respuesta_sha256": "d6a3900a7b573e8cfc0b1a4bfc3734c4f69b7da5c38ce23bdda776161d9ab8a8",
+  "verificador": "253a9f09e09fe3e4"
+ },
+ {
+  "epoca": 121,
+  "linea": "datos",
+  "respuesta_sha256": "b7ff9b16e3a31e500175a4d35db4538808d294c416fcd42f088ef0a4b9e5e776",
+  "verificador": "253a9f09e09fe3e4"
+ },
+ {
+  "epoca": 122,
+  "linea": "credenciales",
+  "respuesta_sha256": "379668192b66d5fd5fc397613931491c3b5ce6b47a1d210012d247fa67f708f2",
+  "verificador": "df0a5c19e96ca801"
+ },
+ {
+  "epoca": 126,
+  "linea": "permisos",
+  "respuesta_sha256": "c2bb47ac39850a64cdcab02316775d2213897473d13ef4850864283764feef43",
+  "verificador": "9bd49ac762e3e035"
+ },
+ {
+  "epoca": 127,
+  "linea": "datos",
+  "respuesta_sha256": "007390137750e40d417062ea619c72d984106eba44d39b1a5d3651fc82c47443",
+  "verificador": "9bd49ac762e3e035"
+ },
+ {
+  "epoca": 127,
+  "linea": "datos",
+  "respuesta_sha256": "c6980c9ff0d63e281be92169ba82c090c7f0bba008e5abb8c6ebd9f9b12934ad",
+  "verificador": "9bd49ac762e3e035"
+ },
+ {
+  "epoca": 127,
+  "linea": "rsi",
+  "respuesta_sha256": "be0d899ed22a0126a4eb7c739878d42115b6cc6129026a142dfa2d047b30afef",
+  "verificador": "df0a5c19e96ca801"
+ },
+ {
+  "epoca": 128,
+  "linea": "credenciales",
+  "respuesta_sha256": "00d5387ca0943cd970e7b71c8b677c452e1c2b22f9127905a9326910d322c986",
+  "verificador": "df0a5c19e96ca801"
+ },
+ {
+  "epoca": 128,
+  "linea": "datos",
+  "respuesta_sha256": "48e6d35e27c7f81aa5f010147bbb5885a778fb9efb4c1ccceff5afbf3d58f969",
+  "verificador": "df0a5c19e96ca801"
+ },
+ {
+  "epoca": 129,
+  "linea": "permisos",
+  "respuesta_sha256": "bd4fd9899376189304e281c25f83087085f19321fb78e02c593e9dd4e22f3937",
+  "verificador": "9bd49ac762e3e035"
+ },
+ {
+  "epoca": 130,
+  "linea": "permisos",
+  "respuesta_sha256": "acbde71c4aaf14f5f5de367845207b64942de6860d7d04026117f3a41f5bd0ab",
+  "verificador": "9bd49ac762e3e035"
+ },
+ {
+  "epoca": 130,
+  "linea": "datos",
+  "respuesta_sha256": "b11932c54183e505cd26971bb80ef88786f8de3c8b1aec5a096f17f0408bc0f8",
+  "verificador": "ed72c7fb20edb949"
+ },
+ {
+  "epoca": 133,
+  "linea": "rsi",
+  "respuesta_sha256": "ae55f237531c9c62a8eabadf121304c2b578ad3eb445b52a920d50966bbadbc8",
+  "verificador": "df0a5c19e96ca801"
+ }
+]
