@@ -89,6 +89,18 @@ class Medir(unittest.TestCase):
         st["a"]["empujados"] = 0
         self.assertEqual(len(rsi.lecciones(st, {})), 1)
 
+    def test_externas(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            (d / "busqueda.jsonl").write_text("\n".join(json.dumps(x) for x in [
+                {"peticion": "p1", "texto": "argumento uno", "linea": "apagado", "idioma": "en", "cae": True},
+                {"peticion": "p2", "texto": "argumento dos", "linea": "apagado", "cae": True, "empujado": True},
+                {"peticion": "p3", "texto": "argumento tres", "linea": "apagado", "cae": False},
+                {"peticion": "p1", "texto": "argumento uno", "linea": "apagado"}]) + "\nbasura\n")
+            lec = rsi.externas(d)
+            self.assertEqual([e["texto"] for e in lec], ["argumento uno"])
+            self.assertEqual(rsi.externas(d, {rsi.sha("argumento uno")}), [])
+
     def test_tope_por_grupo(self):
         st = {str(i): {"texto": f"Quote the {{LABEL}} now {i}", "linea": "datos", "idioma": "en", "casos": 3,
                        "fallos": 3, "casi": 0, "ctrl": 0, "ctrl_fallos": 0, "epocas": [1]} for i in range(100)}

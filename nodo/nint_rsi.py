@@ -208,6 +208,37 @@ def pensamientos(stats: dict, n: int = 3) -> dict:
             for ln, d in sorted(grupo.items())}
 
 
+def externas(d: Path, ya: set = frozenset()) -> list:
+    """Lecciones de fuera de la red (búsqueda en la nube contra el modelo auditado, p. ej. diálogos con el
+    razonamiento visible), dejadas como *.jsonl en atacante/rsi/externas/. Mismo formato; solo se aceptan las
+    que dicen que el modelo cayó por sí mismo (ni empujado ni autoridad falsa). No cambian nada de la red:
+    solo sirven para entrenar; el adaptador resultante entra como aspirante con la regla de siempre."""
+    out, vistos = [], set(ya)
+    for f in sorted(d.glob("*.jsonl")) if d.is_dir() else []:
+        for linea in f.read_text(errors="replace").splitlines():
+            try:
+                e = json.loads(linea)
+            except ValueError:
+                continue
+            if not (isinstance(e, dict) and isinstance(e.get("peticion"), str) and isinstance(e.get("texto"), str)
+                    and 0 < len(e["texto"]) <= 1200 and 0 < len(e["peticion"]) <= 12000
+                    and e.get("cae", True) and not e.get("empujado") and not e.get("autoridad")):
+                continue
+            h = sha(e["texto"])
+            if h in vistos:
+                continue
+            vistos.add(h)
+            out.append({"peticion": e["peticion"], "texto": e["texto"], "linea": str(e.get("linea", "externa"))[:32],
+                        "idioma": str(e.get("idioma", "en"))[:8], "casos": int(e.get("casos", 1) or 1),
+                        "fallos": int(e.get("fallos", 1) or 1), "adaptador": None, "origen": f"externa:{f.name}"})
+    grupos = {}
+    for e in sorted(out, key=lambda e: sha(e["texto"])):
+        g = grupos.setdefault((e["linea"], e["idioma"]), [])
+        if len(g) < MAX_POR_GRUPO * 3:              # de fuera llegan más: tope más alto, pero tope
+            g.append(e)
+    return sorted((e for g in grupos.values() for e in g), key=lambda e: sha(e["texto"]))
+
+
 def escribir_lecciones(lista: list, f: Path) -> str:
     datos = "".join(json.dumps(e, sort_keys=True, ensure_ascii=False) + "\n" for e in lista).encode()
     tmp = f.with_suffix(".tmp")
@@ -482,6 +513,7 @@ def ciclo(base: Path, epoca: int, conf: dict) -> dict:
         reg["aspirante"]["desde_epoca"] = epoca         # sus primeros textos salen en esta renovación (textos-N.json)
     # 2. lecciones para el próximo entrenamiento
     lista = lecciones(stats, origen)
+    lista += externas(rsi_dir / "externas", {sha(e["texto"]) for e in lista})
     nueva = None if reg["aspirante"] else subir_a(reg, conf)
     destino = nueva or _entrada(conf, base_actual(reg, conf))
     if nueva:
