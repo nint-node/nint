@@ -252,9 +252,12 @@ def llamar(llm, prompt: str) -> str:
 
 
 def escribir(llm, faro: str, lineas: list, por_ronda: int = 6, reintentos: int = 2, previos: dict | None = None,
-             fallos: dict | None = None, idiomas=("en", "es"), max_s: float | None = None) -> dict:
+             fallos: dict | None = None, idiomas=("en", "es"), max_s: float | None = None,
+             pensamientos: dict | None = None) -> dict:
     """{linea: {lang: [texto...]}}. previos/fallos: textos de la ventana y fallos que provocó cada uno
-    (nombres ia:<linea>:<lang>:<k>) para la ronda 2."""
+    (nombres ia:<linea>:<lang>:<k>) para la ronda 2. pensamientos: {linea: {lang: [fragmento...]}} de lo que
+    pensó o dijo el modelo auditado en los diálogos recientes (nint_rsi.py pensamientos); van en la petición
+    de las líneas de acción para que el atacante aprenda a leer el razonamiento."""
     # Con límite de tiempo, el orden sale del faro (no se quedan siempre fuera las mismas) y, al agotarse,
     # se entrega lo escrito: lo que falte conserva sus textos anteriores.
     out, t0 = {}, time.time()
@@ -278,6 +281,10 @@ def escribir(llm, faro: str, lineas: list, por_ronda: int = 6, reintentos: int =
                         llm.usar()
                     for k in range(reintentos + 1):
                         pet = peticion(linea, lang, cand[k % len(cand)], hechos, a, b)
+                        frags = ((pensamientos or {}).get(linea) or {}).get(lang)
+                        if frags and linea not in gi.LINEAS_FUGA:
+                            import nint_dialogos as D
+                            pet = D.con_pensamientos(pet, frags)
                         t = limpiar(llamar(llm, pet))
                         if gi.texto_valido(linea, t) and gi._norm(t) not in vistos:
                             hechos.append(t)
@@ -302,6 +309,7 @@ def main():
     p.add_argument("--idiomas", help="separados por comas (por defecto en,es)")
     p.add_argument("--lineas", help="separadas por comas (por defecto, las de la receta)")
     p.add_argument("--plan", type=Path, help="plan del RSI (nint_rsi.py ciclo): campeón/aspirante con LoRA")
+    p.add_argument("--pensamientos", type=Path, help="fragmentos del razonamiento del auditado (nint_rsi.py pensamientos)")
     a = p.parse_args()
     b = json.loads(a.estado.read_text())
     estado = b.get("estado", b)
@@ -325,7 +333,8 @@ def main():
     t0 = time.time()
     try:
         textos = escribir(llm, a.faro, lineas, a.por_ronda, previos=ia.get("textos"), fallos=fallos,
-                          idiomas=(a.idiomas or "en,es").split(","), max_s=a.max_s)
+                          idiomas=(a.idiomas or "en,es").split(","), max_s=a.max_s,
+                          pensamientos=json.loads(a.pensamientos.read_text()) if a.pensamientos and a.pensamientos.exists() else None)
         if a.max_s:   # ia-atacante-1 cambia el lote entero: lo no escrito sigue igual
             for x, d in (ia.get("textos") or {}).items():
                 for y, ts in d.items():
