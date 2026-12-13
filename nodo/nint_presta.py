@@ -29,6 +29,16 @@ las capas según la memoria que presta cada uno (-ts). Las preguntas de auditor�
 import argparse, base64, hashlib, json, os, platform, shutil, signal, socket, subprocess, sys, time, urllib.error, urllib.request
 from pathlib import Path
 
+if sys.platform == "win32":
+    # Nunca ventanas de consola en Windows. Este proceso corre sin consola (DETACHED), así que cada programa de
+    # consola que lanza (ggml-rpc-server, llama-server, ssh, python de la auditoría, tasklist...) abriría una
+    # ventana negra propia. CREATE_NO_WINDOW en TODOS los lanzamientos (también subprocess.run, que usa Popen).
+    class _PopenSinVentana(subprocess.Popen):
+        def __init__(self, *a, **k):
+            k["creationflags"] = (k.get("creationflags") or 0) | 0x08000000      # CREATE_NO_WINDOW
+            super().__init__(*a, **k)
+    subprocess.Popen = _PopenSinVentana
+
 AQUI = Path(__file__).resolve().parent
 sys.path.insert(0, str(AQUI))
 
@@ -291,14 +301,53 @@ def motivo_bateria(d: Path) -> str | None:
     return None
 
 
-def memoria_apretada() -> bool:
-    """True si el dueño necesita la memoria (el sistema está justo): entonces el préstamo se apaga."""
+def memoria_propia(pids) -> int:
+    """Bytes de memoria física que ocupan NUESTROS procesos (rpc-server, llama-server). No es uso del dueño:
+    si se contara, cargar un modelo grande apagaría el préstamo él solo (Windows de 32 GB, 12 dic: 94 %)."""
+    total = 0
+    for pid in {int(p) for p in pids if p}:
+        try:
+            if sys.platform == "win32":
+                import ctypes
+                from ctypes import wintypes
+                class PMC(ctypes.Structure):
+                    _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD)] + \
+                               [(n, ctypes.c_size_t) for n in ("PeakWorkingSetSize", "WorkingSetSize",
+                                "QuotaPeakPagedPoolUsage", "QuotaPagedPoolUsage", "QuotaPeakNonPagedPoolUsage",
+                                "QuotaNonPagedPoolUsage", "PagefileUsage", "PeakPagefileUsage")]
+                k = ctypes.windll.kernel32
+                k.OpenProcess.restype = wintypes.HANDLE
+                h = k.OpenProcess(0x1000 | 0x0010, False, pid)    # QUERY_LIMITED_INFORMATION | VM_READ
+                if not h:
+                    continue
+                try:
+                    c = PMC(); c.cb = ctypes.sizeof(PMC)
+                    if k.K32GetProcessMemoryInfo(h, ctypes.byref(c), c.cb):
+                        total += int(c.WorkingSetSize)
+                finally:
+                    k.CloseHandle(h)
+            elif sys.platform.startswith("linux"):
+                with open(f"/proc/{pid}/statm") as f:
+                    total += int(f.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+            else:
+                r = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True, timeout=10)
+                total += int(r.stdout.strip() or 0) * 1024
+        except Exception:
+            continue
+    return total
+
+
+def memoria_apretada(pids=()) -> bool:
+    """True si el dueño necesita la memoria (el sistema está justo): entonces el préstamo se apaga.
+    pids: nuestros procesos en marcha; su memoria se cuenta como libre para el dueño (no es uso suyo)."""
     s = sys.platform
     try:
+        propia = memoria_propia(pids) if pids else 0
         if s == "darwin":   # % de memoria libre según el propio macOS (presión de memoria)
             lvl = int(subprocess.run(["sysctl", "-n", "kern.memorystatus_level"], capture_output=True,
                                      text=True, timeout=10).stdout.strip())
-            return lvl < 12
+            tot = (ram_total_gb() or 0) * 1024 ** 3
+            return lvl + (100 * propia / tot if tot else 0) < 12
         if s == "win32":
             import ctypes
             class M(ctypes.Structure):
@@ -309,13 +358,20 @@ def memoria_apretada() -> bool:
                             ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
             m = M(); m.dwLength = ctypes.sizeof(M)
             ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
-            return m.dwMemoryLoad >= 93
+            if not m.ullTotalPhys:
+                return m.dwMemoryLoad >= 93
+            libre = min(m.ullTotalPhys, m.ullAvailPhys + propia)       # lo que el dueño podría usar
+            return 100 * (1 - libre / m.ullTotalPhys) >= 93
         for l in open("/proc/meminfo"):
             if l.startswith("MemAvailable:"):
-                return int(l.split()[1]) < 1024 * 1024
+                return int(l.split()[1]) * 1024 + propia < 1024 ** 3
     except Exception:
         pass
     return False
+
+
+def _pids(procs: dict) -> list:
+    return [p.pid for p in procs.values() if getattr(p, "pid", None) and p.poll() is None]
 
 
 def puede_prestar(config: Path, o: dict, orden: dict) -> str | None:
@@ -804,7 +860,7 @@ def servir(config: Path, url_ordenes: str = URL_ORDENES):
                     break
                 time.sleep(2)
             b = motivo_bateria(_dir(config))
-            if memoria_apretada() or b:
+            if memoria_apretada(_pids(procs)) or b:
                 registrar(d, f"el dueño necesita el equipo ({b or 'memoria'}): préstamo apagado"); break
             if man is not None:
                 raros = nt.limpiar_cache(man, capas, cache / "rpc")
@@ -1183,7 +1239,7 @@ def coordinar(config: Path, url_ordenes: str = URL_ORDENES, orden_fija: dict | N
             if caidos:
                 registrar(d, f"se cayó {', '.join(caidos)}: el coordinador se apaga y vuelve a arrancar en el próximo ciclo"); break
             b = motivo_bateria(_dir(config))
-            if b or memoria_apretada():
+            if b or memoria_apretada(_pids(procs)):
                 registrar(d, f"el dueño necesita el equipo ({b or 'memoria'}): coordinador apagado"); break
             if not orden_fija and ahora() - ultima > REVISAR_CADA:
                 ultima = ahora()

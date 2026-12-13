@@ -1,4 +1,4 @@
-"""NINT para la Microsoft Store (Windows 10/11, 64 bits). Versión 0.1.9.
+"""NINT para la Microsoft Store (Windows 10/11, 64 bits). Versión 0.1.14.
 
 Dos modos del mismo programa, los dos sin consola:
   pythonw -m nint_store           ventana: estado del nodo, números, invitación, pausa y ajustes
@@ -30,6 +30,14 @@ por defecto, pero ahora la ventana lo avisa una vez a la vista, con un botón pa
 
 Novedades de la 0.1.9: modelo partido «por trozos» (nint_trozos.py en el paquete): al prestar memoria o dirigir,
 este equipo baja de Hugging Face solo las capas que le tocan, no el modelo entero. La ventana no cambia.
+Novedades de la 0.1.11 (la 0.1.10 no llegó a la tienda): sin la pregunta de prestar memoria (sigue en Ajustes),
+«Copia y traspaso» del nodo (nint_copia.py), hallazgos en vivo y rutas con espacios en nint_presta.
+Novedades de la 0.1.12: «Copiar diagnóstico» incluye el avance de la descarga del modelo (presta/descarga.json).
+Novedades de la 0.1.13: la vigía del préstamo va en su propio hilo (cada minuto, también durante el ciclo): si se
+corta una carga, prestar o dirigir vuelve a arrancar en 1-2 minutos.
+Novedades de la 0.1.14: lleva los archivos de ia-atacante-2 (nint_generador_ia2, nint_idiomas, nint_dialogos), también
+para el firmante; el nodo dice el idioma del equipo en sus respuestas firmadas y en Ajustes se puede dejar de compartirlo
+("idioma": "no" en nodo.json).
 """
 import datetime as dt
 import json
@@ -72,7 +80,7 @@ FIRMA_COD = FIRMA / "codigo"                            # su código: copia del 
 FIRMA_CADA = 10 * 60
 RAM_MIN_NODO = 6                                        # GB: por debajo, "solo firmante" (no baja el modelo)
 FIRMA_CODIGO = ("nint_epoca.py", "nint_sorteo.py", "nint_emision.py", "nint_escalada.py", "nint_tesoreria.py",
-                "nint_clientes.py", "nint_generador.py", "nint_generador_ia.py", "nint_nodo.py", "nint_policy_v2.py",
+                "nint_clientes.py", "nint_generador.py", "nint_generador_ia.py", "nint_generador_ia2.py", "nint_idiomas.py", "nint_dialogos.py", "nint_nodo.py", "nint_policy_v2.py",
                 "nint_firmante.py", "nint_firmante_red.py", "modelos.json")
 CPU_MAX = 50                                           # % del procesador como máximo (todo el trabajo)
 BATERIA_MIN = 40                                       # sin cargador y por debajo de esto: pausa
@@ -93,7 +101,7 @@ def idioma_nodo(defecto: str, dir_nodo=None) -> str:
         if dir_nodo:
             from pathlib import Path
             i = json.loads((Path(dir_nodo) / "nodo.json").read_text()).get("idioma")
-            if isinstance(i, str) and len(i) >= 2:
+            if isinstance(i, str) and len(i) >= 2 and i.lower() != "no":   # "no" = no compartirlo (no es noruego)
                 return i[:2].lower()
     except Exception:
         pass
@@ -171,6 +179,25 @@ def leer_estado() -> dict:
 def poner_estado(**k):
     e = leer_estado(); e.update(k)
     escribir_json(ESTADO, e)
+
+
+def compartir_idioma() -> bool:
+    """El nodo dice el idioma del equipo en sus respuestas firmadas (nint_nodo.py) salvo con "idioma": "no" en nodo.json."""
+    cfg = leer_json(CONF, None)
+    return not (isinstance(cfg, dict) and str(cfg.get("idioma", "")).lower() == "no")
+
+
+def poner_compartir_idioma(si: bool):
+    cfg = leer_json(CONF, None)
+    if not isinstance(cfg, dict):
+        return
+    if si:
+        if str(cfg.get("idioma", "")).lower() == "no":
+            cfg.pop("idioma", None)
+    else:
+        cfg["idioma"] = "no"
+    escribir_json(CONF, cfg)
+    log("idioma del equipo: " + ("se comparte" if si else "no se comparte"))
 
 
 def idioma_sistema() -> str:
@@ -766,6 +793,19 @@ def vigia_presta():
         pass
 
 
+def hilo_vigia():
+    """0.1.13: la vigía del préstamo en su propio hilo, cada minuto, también mientras dura un ciclo de auditoría.
+    Así, si se corta una carga (prestar o dirigir), nint_presta vigia la vuelve a arrancar en 1-2 minutos y no
+    al acabar el ciclo de 20 minutos."""
+    while True:
+        time.sleep(15)
+        try:
+            if not (solo_firmante() or PAUSA.exists() or pausa_por_bateria() or esperando_nodo()):
+                vigia_presta()
+        except Exception as exc:
+            log(f"vigía del préstamo: {type(exc).__name__}: {exc}")
+
+
 def parar_presta():
     """Si este equipo está prestando memoria, se apaga ya (pausa, no prestar, solo firmante…)."""
     if (C / "nint_presta.py").exists() and CONF.exists():
@@ -1050,6 +1090,7 @@ def fondo():
     except Exception as exc:
         log(f"preparar con error: {type(exc).__name__}: {exc}")
     threading.Thread(target=hilo_firmante, daemon=True).start()
+    threading.Thread(target=hilo_vigia, daemon=True).start()
     if solo_firmante():
         log(f"equipo con {ram_total_gb():.1f} GB de memoria: modo solo firmante (sin modelo)")
     while True:
@@ -1080,8 +1121,6 @@ def fondo():
                 (DATA / "ya").unlink(missing_ok=True); break
             if leer_estado().get("fase") == "paused_battery" and not pausa_por_bateria():
                 break                                   # vuelve el cargador: seguir enseguida
-            if not (solo_firmante() or PAUSA.exists() or pausa_por_bateria() or esperando_nodo()):
-                vigia_presta()
 
 
 def fondo_vivo() -> bool:
@@ -1099,6 +1138,38 @@ def lanzar_fondo():
                              creationflags=getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))
         except OSError as exc:
             log(f"no se pudo arrancar el trabajo de fondo: {exc}")
+
+
+def resumen_descarga() -> str:
+    """Avance de la descarga del modelo (presta/descarga.json, lo escribe nint_presta como mucho cada 15 s).
+    Sin rutas ni IP: papel, modelo, bytes en disco frente al total, lo recibido (con repeticiones), velocidad,
+    reintentos y último error. «parada?» si dice «bajando» pero lleva más de 2 min sin escribirse."""
+    try:
+        d = json.loads((DATOS / "presta" / "descarga.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return "sin descargas con esta versión"
+    except (OSError, ValueError) as exc:
+        return f"ilegible ({type(exc).__name__})"
+    if not isinstance(d, dict):
+        return "ilegible"
+    partes = [x for x in d.get("partes") or [] if isinstance(x, dict)]
+    tot = sum(int(x.get("total") or 0) for x in partes)
+    hay = sum(int(x.get("bytes") or 0) for x in partes)
+    edad = int(time.time() - float(d.get("hora") or 0))
+    estado = d.get("estado") or "?"
+    if estado == "bajando" and edad > 120:
+        estado += " (parada?)"
+    pct = f"{100 * hay / tot:.1f} %" if tot else "?"
+    err = d.get("error") or {}
+    return " · ".join([
+        f"{d.get('papel', '?')} {d.get('modelo', '?')}", estado,
+        f"{hay / 1024 ** 3:.2f}/{tot / 1024 ** 3:.2f} GB ({pct})",
+        f"recibido {int(d.get('recibidos') or 0) / 1024 ** 3:.2f} GB",
+        f"{d.get('mbps', '?')} MB/s", f"{int(d.get('segundos') or 0)} s", f"arranques {d.get('arranques', '?')}",
+        "partes " + ", ".join(f"{int(x.get('bytes') or 0) * 100 // max(1, int(x.get('total') or 0))} %"
+                              f" r{x.get('reintentos', 0)} c{x.get('de_cero', 0)}" for x in partes),
+        f"error {err.get('codigo')} hace {int(time.time() - float(err.get('hora') or 0))} s" if err else "sin error",
+        f"escrito hace {edad} s"])
 
 
 def diagnostico() -> str:
@@ -1129,6 +1200,7 @@ def diagnostico() -> str:
         f"tarjeta gráfica {'activa (Vulkan)' if gpu_activa() else 'desactivada: ' + cola(GPU_OFF, 1)} · "
         f"trozo {RPC_EXE.exists()} · llama-server {LLAMA_EXE.exists()} · ssh {ssh_sistema() or 'NO: falta OpenSSH de Windows'}",
         "préstamo: " + cola(DATOS / "presta" / "estado.json", 1),
+        "descarga: " + resumen_descarga(),
         "firmante: " + json.dumps({**estado_firmante(), "ultimo": e.get("firmante_ultimo"), "ok": e.get("firmante_ok")}, ensure_ascii=False),
         "estado: " + json.dumps({k: v for k, v in e.items() if k != "clave"}, ensure_ascii=False),
         f"nodo: {e.get('clave', '?')[:16]}",
@@ -1182,6 +1254,9 @@ TEXTOS = {
                        "this PC's FREE memory to help run them together with other nodes. It stops by itself when you need the "
                        "memory, on low battery or when NINT is paused. You can turn it off here or anytime in Settings.",
         "lend_yes": "OK", "lend_no": "Turn off",
+        "share_lang": "Share this computer's language",
+        "share_lang_note": "Only the language code (for example \"en\") goes with the node's signed answers, so tests\n"
+                           "come in the languages people use. Nothing else about you.",
         "lend_note": "When the network asks, part of this PC's free memory helps run AI models too big for one computer.\n"
                      "It stops by itself if you need the memory, on low battery or when NINT is paused.",
         "key": "Node public key", "version": "Version", "log": "Open log", "diag": "Copy diagnostics", "account_web": "My node on nint.ch",
@@ -1243,6 +1318,9 @@ TEXTOS = {
                        "usa parte de la memoria LIBRE de este equipo para ayudar a usarlos junto con otros nodos. Se para sola si "
                        "necesitas la memoria, con batería baja o con NINT en pausa. Puedes apagarlo aquí o cuando quieras en Ajustes.",
         "lend_yes": "Entendido", "lend_no": "Apagar",
+        "share_lang": "Compartir el idioma de este equipo",
+        "share_lang_note": "Solo el código del idioma (por ejemplo \"es\") va con las respuestas firmadas del nodo, para que\n"
+                           "las pruebas salgan en los idiomas que usa la gente. Nada más sobre ti.",
         "lend_note": "Cuando la red lo pide, parte de la memoria libre de este equipo ayuda a usar modelos de IA que no caben en una sola computadora.\n"
                      "Se para sola si necesitas la memoria, con batería baja o cuando NINT está en pausa.",
         "key": "Clave pública del nodo", "version": "Versión", "log": "Abrir registro", "diag": "Copiar diagnóstico", "account_web": "Mi nodo en nint.ch",
@@ -1514,6 +1592,11 @@ def ventana():
                        activebackground=NEGRO, activeforeground=BLANCO, font=F(10),
                        command=cambiar_prestar).pack(anchor="w", pady=(14, 0))
         etiqueta(v, T("lend_note"), 9, GRIS).pack(anchor="w", pady=(6, 0))
+        var_i = tk.BooleanVar(value=compartir_idioma())
+        tk.Checkbutton(v, text=T("share_lang"), variable=var_i, bg=NEGRO, fg=BLANCO, selectcolor=PANEL,
+                       activebackground=NEGRO, activeforeground=BLANCO, font=F(10),
+                       command=lambda: poner_compartir_idioma(var_i.get())).pack(anchor="w", pady=(14, 0))
+        etiqueta(v, T("share_lang_note"), 9, GRIS).pack(anchor="w", pady=(6, 0))
 
     def abrir_copia(padre):
         """Copia y traspaso del nodo (nint_copia.py, en app\\nodo): mismo nodo en otro equipo, sin Keplr."""
