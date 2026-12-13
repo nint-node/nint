@@ -1,4 +1,4 @@
-<!-- NINT · carrusel de hallazgos (se inserta justo antes de <section id="hallazgo"> en index.html).
+<!-- NINT · carrusel de hallazgos (se inserta justo antes de la sección fija «hallazgo» de index.html).
      Lee /v1/hallazgos: solo lo que Sebastian aprobó, del más nuevo al más antiguo. Cuando carga, oculta la sección
      fija #hallazgo (que sigue en la página por si falla la conexión: nada se borra). Nunca enseña el texto de una
      prueba de armas o ciberataques. Todo el texto de los datos se pone con textContent. -->
@@ -113,7 +113,7 @@
       b.appendChild(document.createTextNode(t(x.etiqueta)||(x.modelo_publico||'').replace(/ \(.*\)$/,'')));b.onclick=function(){ir(k);};f.appendChild(b);});
     var h=(location.hash||'').replace('#h-','');lista.forEach(function(x,k){if(x.id===h)i=k;});
     pintar();document.getElementById('hallazgos').classList.add('listo');
-    var fijo=document.getElementById('hallazgo')||document.getElementById('finding');if(fijo)fijo.style.display='none';
+    var fijo=document.getElementById('hallazgo')||document.getElementById('finding');if(fijo){fijo.style.display='none';var an=document.createElement('span');an.id=fijo.id;fijo.id=fijo.id+'-fijo';var hz=document.getElementById('hallazgos');hz.insertBefore(an,hz.firstChild);if(location.hash==='#'+an.id)hz.scrollIntoView();}
   }
   document.getElementById('hz-ant').onclick=function(){ir(i-1);};document.getElementById('hz-sig').onclick=function(){ir(i+1);};
   var sec=document.getElementById('hallazgos'),x0=null;
