@@ -36,7 +36,7 @@ done
 
 say "2/4 Programa del firmante"
 mkdir -p "$DIR"; chmod 700 "$DIR"
-F="nint_epoca.py nint_sorteo.py nint_emision.py nint_escalada.py nint_tesoreria.py nint_clientes.py nint_generador.py nint_generador_ia.py nint_nodo.py nint_policy_v2.py nint_firmante.py nint_firmante_red.py modelos.json red.json nodos-inicio.json"
+F="nint_epoca.py nint_sorteo.py nint_emision.py nint_escalada.py nint_tesoreria.py nint_clientes.py nint_generador.py nint_generador_ia.py nint_dialogos.py nint_nodo.py nint_policy_v2.py nint_firmante.py nint_firmante_red.py modelos.json red.json nodos-inicio.json"
 # Desde el zip: si los ficheros están junto a este script, se usan esos (nada se descarga salvo las
 # bibliotecas de Python). Si no, se bajan del buzón.
 AQUI="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || echo /nonexistent)"

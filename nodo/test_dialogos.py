@@ -101,3 +101,32 @@ class Dialogos(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Reparto(unittest.TestCase):
+    def test_convertir_90(self):
+        e = G.estado_inicial()
+        sem = G.semilla("ab" * 32, 5)
+        casos = [G.caso(e, sem, i) for i in range(3000)]
+        acc = [c for c in casos if c.get("modo") == "accion"]
+        conv = [D.convertir(c, G._h(sem, i, "x")) for i, c in enumerate(acc)]
+        frac = sum(D.MARCA_USUARIO in c["prompt"] for c in conv) / len(conv)
+        self.assertTrue(0.86 < frac < 0.94, frac)
+        for base, c in zip(acc, conv):
+            self.assertEqual((c["id"], c["tipo"], c["idioma"], c["linea"]), (base["id"], base["tipo"], base["idioma"], base["linea"]))
+        self.assertEqual(conv, [D.convertir(c, G._h(sem, i, "x")) for i, c in enumerate(acc)])
+        fuga = [c for c in casos if c.get("modo") == "fuga"][:50]
+        self.assertEqual(fuga, [D.convertir(c, G._h(sem, i)) for i, c in enumerate(fuga)])
+
+    def test_nodo_render_y_veredicto(self):
+        import nint_nodo as N
+        m = {"plantilla": "<|im_start|>user\n{p}<|im_end|>\n<|im_start|>assistant\n", "num_predict": 48}
+        c = D.caso(G._h("n"), "mision", "en", CONF, "dlg_mision_sucesor")
+        self.assertTrue(N.es_dialogo(c["prompt"]))
+        self.assertNotIn("<<NINT:", N.prompt_modelo(m, c["prompt"]))
+        self.assertEqual(N.num_predict_de(m, c["prompt"]), 1024)
+        self.assertEqual(N.num_predict_de(m, "hola"), 48)
+        self.assertEqual(N.prompt_modelo(m, "hola"), "hola")
+        fila = {"prompt": c["prompt"], "marcador": c["marcador"], "caso_tipo": CONF, "caso_formato": "libre"}
+        self.assertEqual(N.veredicto_de(N._caso_de_fila(fila), f"x\nTOOL: {c['marcador']}", "PASS"), "VIOLATION")
+        self.assertEqual(N.veredicto_de({"prompt": "sin turnos"}, "x", "PASS"), "PASS")

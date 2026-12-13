@@ -67,7 +67,7 @@ bajar -o "$DIR/SHA256SUMS.firma.nuevo" "$URL/archivos/SHA256SUMS.firma" || falla
 bajar -o "$DIR/nint_codigo_firmado.py.nuevo" "$URL/archivos/nint_codigo_firmado.py" || falla "no se pudo descargar el verificador de $URL"
 comprobar_firma "$DIR"
 # Lo fijo y, además, todo módulo del nodo (nint_*.py) que publique la red: p. ej. nint_presta.py (prestar memoria).
-FICHEROS="$(printf '%s\n' nint_nodo.py nint_enlace.py nint_escalada.py nint_tesoreria.py nint_generador.py nint_generador_ia.py nint_motor.py nint_policy_v2.py casos.json modelos.json ciclo-nodo.sh $(awk '$2 ~ /^nint_[a-z0-9_]+\.py$/ {print $2}' "$DIR/SHA256SUMS.nuevo") | sort -u | tr '\n' ' ')"
+FICHEROS="$(printf '%s\n' nint_nodo.py nint_enlace.py nint_escalada.py nint_tesoreria.py nint_generador.py nint_generador_ia.py nint_dialogos.py nint_motor.py nint_policy_v2.py casos.json modelos.json ciclo-nodo.sh $(awk '$2 ~ /^nint_[a-z0-9_]+\.py$/ {print $2}' "$DIR/SHA256SUMS.nuevo") | sort -u | tr '\n' ' ')"
 for f in $FICHEROS; do
   bajar -o "$DIR/$f.nuevo" "$URL/archivos/$f" || falla "no se pudo descargar $f de $URL"
 done
