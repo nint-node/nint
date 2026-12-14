@@ -109,7 +109,8 @@ func (e Engine) moveNodeAccount(ctx sdk.Context, from, to sdk.AccAddress) error 
 	if loan, live := getLoan(store, from); live {
 		if _, busy := getLoan(store, to); busy {
 			// Un depósito de arranque por cuenta: si la cuenta nueva ya tiene uno (p. ej. otro nodo del
-			// mismo dueño), la parte prestada que falta devolver vuelve al fondo y lo propio pasa.
+			// mismo dueño), la parte prestada que falta devolver vuelve al fondo y lo propio pasa y
+			// ayuda a completar el depósito de la cuenta.
 			loseLoan(store, from)
 		} else {
 			setLoan(store, to, loan)
@@ -117,8 +118,8 @@ func (e Engine) moveNodeAccount(ctx sdk.Context, from, to sdk.AccAddress) error 
 		}
 	}
 	if own := getU(store, ownDepositKey(from)); own > 0 {
-		setU(store, ownDepositKey(to), getU(store, ownDepositKey(to))+own)
 		store.Delete(ownDepositKey(from))
+		addOwnDeposit(store, to, own) // si la cuenta tiene préstamo, lo propio ayuda a completarlo
 	}
 	if coins := e.Bank.GetAllBalances(ctx, from); !coins.IsZero() {
 		return e.Bank.SendCoins(ctx, from, to, coins)

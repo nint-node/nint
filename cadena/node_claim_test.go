@@ -80,10 +80,11 @@ func TestOpenNodeClaimsDerivedAccount(t *testing.T) {
 	if b := bank.GetBalance(ctx, derived, Denom).Amount.Int64(); b != 0 {
 		t.Fatalf("derived account still holds %d", b)
 	}
-	if getU(store, ownDepositKey(wallet)) != 40 || getU(store, ownDepositKey(derived)) != 0 {
-		t.Fatal("own deposit was not moved")
+	// El depósito propio pasa y ayuda a completar el préstamo: 100 devueltos + 40 propios.
+	if getU(store, ownDepositKey(wallet)) != 0 || getU(store, ownDepositKey(derived)) != 0 {
+		t.Fatal("own deposit was not moved into the loan")
 	}
-	if l, live := getLoan(store, wallet); !live || l.Debt() != 900 || l.Fines != 30 {
+	if l, live := getLoan(store, wallet); !live || l.Debt() != 860 || l.Fines != 30 {
 		t.Fatalf("bridge loan not moved with its debt: %+v %v", l, live)
 	}
 	if _, live := getLoan(store, derived); live {

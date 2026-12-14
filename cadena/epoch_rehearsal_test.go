@@ -57,7 +57,7 @@ func TestEpochFromPassiveNodesSettlesPaymentsFinesAndIdleLoans(t *testing.T) {
 	app, err := NewDevnetApp(db, chainID, network, []ed25519.PublicKey{pub}, 1, Head{Height: 0, Tip: "genesis"}, byNode, accounts)
 	must(t, err)
 	appState, err := json.Marshal(map[string]any{"nint_policy": GenesisPolicy{Committee: []string{hex.EncodeToString(pub)}, Threshold: 1,
-		BridgeFund: 3 * L, LoanUnint: L, PhiBps: 2900}})
+		BridgeFund: 3 * L, LoanUnint: L, PhiBps: 2900, AutoDeposit: true}})
 	must(t, err)
 	now := time.Unix(1700000000, 0).UTC()
 	params := cmttypes.DefaultConsensusParams().ToProto()

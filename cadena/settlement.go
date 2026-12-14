@@ -277,6 +277,9 @@ func (e Engine) Apply(ctx sdk.Context, packet CertifiedExport) error {
 	for _, c := range manifest.Cases {
 		admitted = append(admitted, c.Node)
 	}
+	for node := range summary.Fines { // una multa también alcanza a quien aún no tenía depósito
+		admitted = append(admitted, node)
+	}
 	e.autoDeposits(cache, admitted)
 	if err := e.payRewards(cache, names, summary.Credits); err != nil {
 		return err

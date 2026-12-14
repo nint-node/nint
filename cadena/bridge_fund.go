@@ -113,37 +113,43 @@ func (e Engine) RequestLoan(ctx sdk.Context, account sdk.AccAddress) (Loan, erro
 	if _, live := getLoan(store, account); live {
 		return Loan{}, errors.New("one loan per key: already has a live loan")
 	}
-	return grantLoan(store, p, account, uint64(p.LoanUnint)), nil
+	return grantLoan(store, p, account, uint64(p.LoanUnint), 0), nil
 }
 
-// grantLoan crea el préstamo: del fondo si alcanza y no hay freno, si no virtual.
-func grantLoan(store storetypes.KVStore, p GenesisPolicy, account sdk.AccAddress, amount uint64) Loan {
-	loan := Loan{Granted: amount, Virtual: true}
+// grantLoan crea el préstamo de L con `own` ya puesto por el nodo: lo propio cuenta como devuelto
+// (así las multas alcanzan todo el depósito y lo propio cuenta para completarlo) y del fondo solo
+// sale lo que falta. Del fondo si alcanza y no hay freno, si no virtual.
+func grantLoan(store storetypes.KVStore, p GenesisPolicy, account sdk.AccAddress, L, own uint64) Loan {
+	loan := Loan{Granted: L, Repaid: own, Virtual: true}
 	for _, g := range p.GenesisBorrowers {
 		if g == account.String() {
 			loan.Genesis = true
 		}
 	}
-	if free := getU(store, fundFreeKey); free >= amount && !store.Has(brakeKey) {
-		setU(store, fundFreeKey, free-amount)
+	if free := getU(store, fundFreeKey); free >= L-own && !store.Has(brakeKey) {
+		setU(store, fundFreeKey, free-(L-own))
 		loan.Virtual = false
+	}
+	if own > 0 {
+		store.Delete(ownDepositKey(account))
 	}
 	setLoan(store, account, loan)
 	return loan
 }
 
-// Depósito de arranque automático: la cadena lo concede sola a cada nodo que entra, sin que nadie
-// lo pida. Las cuentas de los nodos de la app no tienen llave hasta que el nodo las reclama, así que
-// no pueden firmar MsgRequestLoan; sin esto se quedaban sin depósito, sin el 29 % apartado y sin voto.
+// Depósito de arranque automático (política "auto_deposit": true, la de la red definitiva): la
+// cadena lo concede sola a cada nodo que entra, sin que nadie lo pida. Las cuentas de los nodos de
+// la app no tienen llave hasta que el nodo las reclama, así que no pueden firmar MsgRequestLoan;
+// sin esto se quedaban sin depósito, sin el 29 % apartado y sin voto.
 //
-// Se concede a la cuenta de cobro de cada nodo de la época (con trabajo asignado o pagado) que no
-// tenga préstamo vivo, por lo que falte hasta L: si ya tiene depósito propio, solo la diferencia, y
-// nada si ya cubre L. Así también lo reciben los nodos que entraron antes sin él, y uno que lo perdió
-// por ocioso vuelve a tenerlo al trabajar. En el génesis se concede a los nodos con cuenta propia.
+// Se concede a la cuenta de cobro de cada nodo de la época (con trabajo asignado, pagado o multado)
+// que no tenga préstamo vivo. Si ya tiene depósito propio (p. ej. volvió tras perder el préstamo por
+// ocioso), ese depósito entra como parte ya devuelta y solo se presta lo que falta hasta L; si ya
+// cubre L, nada. En el génesis se concede a los nodos con cuenta propia.
 
 // autoDeposit concede el depósito que falte a una cuenta. Devuelve si concedió algo.
 func autoDeposit(store storetypes.KVStore, p GenesisPolicy, account sdk.AccAddress) (Loan, bool) {
-	if p.LoanUnint <= 0 || p.PhiBps <= 0 || account.Empty() {
+	if !p.AutoDeposit || p.LoanUnint <= 0 || p.PhiBps <= 0 || account.Empty() {
 		return Loan{}, false
 	}
 	if _, live := getLoan(store, account); live {
@@ -154,14 +160,35 @@ func autoDeposit(store storetypes.KVStore, p GenesisPolicy, account sdk.AccAddre
 	if own >= L {
 		return Loan{}, false
 	}
-	return grantLoan(store, p, account, L-own), true
+	return grantLoan(store, p, account, L, own), true
+}
+
+// addOwnDeposit suma depósito propio a una cuenta. Si tiene préstamo vivo, primero lo completa
+// (lo de un préstamo del fondo vuelve al fondo), como si lo hubiera devuelto con el 29 %.
+func addOwnDeposit(store storetypes.KVStore, account sdk.AccAddress, amount uint64) {
+	if loan, live := getLoan(store, account); live && amount > 0 {
+		pay := min(amount, loan.Debt())
+		loan.Repaid += pay
+		if !loan.Virtual {
+			fundReceive(store, pay)
+		}
+		amount -= pay
+		if loan.Repaid >= loan.Granted {
+			closeLoan(store, account, loan)
+		} else {
+			setLoan(store, account, loan)
+		}
+	}
+	if amount > 0 {
+		setU(store, ownDepositKey(account), getU(store, ownDepositKey(account))+amount)
+	}
 }
 
 // autoDeposits concede el depósito a las cuentas de cobro de estos nodos, una vez por cuenta y en
 // orden fijo.
 func (e Engine) autoDeposits(ctx sdk.Context, nodes []string) {
 	p := e.policy(ctx)
-	if p.LoanUnint <= 0 || p.PhiBps <= 0 {
+	if !p.AutoDeposit || p.LoanUnint <= 0 || p.PhiBps <= 0 {
 		return
 	}
 	store := ctx.KVStore(e.Store)

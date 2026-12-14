@@ -31,7 +31,7 @@ func TestAutomaticStarterDeposit(t *testing.T) {
 	engine.Accounts["relayer"] = sdk.AccAddress([]byte("relayer-account-0001"))
 	must(t, engine.Init(ctx, Head{Height: 0, Tip: "genesis"}))
 	must(t, engine.initPolicy(ctx, GenesisPolicy{Committee: []string{hex.EncodeToString(pub)}, Threshold: 1,
-		BridgeFund: 2 * L, LoanUnint: L, PhiBps: 2900}))
+		BridgeFund: 2 * L, LoanUnint: L, PhiBps: 2900, AutoDeposit: true}))
 
 	// Génesis: el nodo con cuenta propia ya tiene su depósito; la etiqueta "relayer" no es un nodo.
 	if l, live := engine.LoanOf(ctx, genAcct); !live || l.Granted != L || l.Virtual {
@@ -42,7 +42,7 @@ func TestAutomaticStarterDeposit(t *testing.T) {
 	}
 
 	height := 0
-	settle := func(credits map[string]int64, cases []string, claims []map[string]string) {
+	settle := func(credits map[string]int64, cases []string, claims []map[string]string, fines ...map[string]int64) {
 		t.Helper()
 		height++
 		var total int64
@@ -62,7 +62,7 @@ func TestAutomaticStarterDeposit(t *testing.T) {
 			"epochs": []any{map[string]any{"manifest": map[string]any{"epoch": height, "network": engine.Network,
 				"previous": prev, "asset_id": "nint-test-credit-v1", "credit_cap": total, "model_cases": cs}}},
 			"result": map[string]any{"chain_tip": tip, "epochs": []any{map[string]any{"epoch": height,
-				"history_sha256": tip, "credits": credits, "claims": claims}}},
+				"history_sha256": tip, "credits": credits, "claims": claims, "fines": fineMap(fines)}}},
 		})
 		must(t, err)
 		hash := sha256.Sum256(chain)
@@ -122,6 +122,10 @@ func TestAutomaticStarterDeposit(t *testing.T) {
 	if !cl.Virtual && engine.FundFree(ctx) <= freeBefore {
 		t.Fatal("C's borrowed part did not return to the fund")
 	}
+	// Lo que C ya había devuelto (290 + 29) cuenta para completar el depósito de la cartera.
+	if l2, _ := engine.LoanOf(ctx, wallet); l2.Repaid != 290+29+29+290+29 {
+		t.Fatalf("C's own deposit does not count for the shared deposit: %+v", l2)
+	}
 
 	// Con depósito propio parcial, solo se presta lo que falta; con L o más, nada.
 	d, _ := newNode()
@@ -129,13 +133,48 @@ func TestAutomaticStarterDeposit(t *testing.T) {
 	e, _ := newNode()
 	setU(ctx.KVStore(engine.Store), ownDepositKey(NodeAccount(e)), L)
 	settle(map[string]int64{}, []string{d, e}, nil)
-	if l, live := engine.LoanOf(ctx, NodeAccount(d)); !live || l.Granted != L-400 {
+	if l, live := engine.LoanOf(ctx, NodeAccount(d)); !live || l.Granted != L || l.Repaid != 400 || l.Deposit() != L {
 		t.Fatalf("partial own deposit: %+v %v", l, live)
 	}
 	if _, live := engine.LoanOf(ctx, NodeAccount(e)); live {
 		t.Fatal("node with full own deposit got a loan")
 	}
+	// Una multa alcanza todo el depósito, también lo que ya era suyo: D tiene 400 propios + 600 prestados.
+	settle(map[string]int64{}, nil, nil, map[string]int64{d: 900})
+	if l, _ := engine.LoanOf(ctx, NodeAccount(d)); l.Fines != 900 || l.Deposit() != 100 {
+		t.Fatalf("fine did not reach the whole deposit: %+v", l)
+	}
+	// Multado sin trabajo asignado ni pago, y sin depósito aún: se le concede y la multa le cuesta.
+	f, _ := newNode()
+	settle(map[string]int64{}, nil, nil, map[string]int64{f: 300})
+	if l, live := engine.LoanOf(ctx, NodeAccount(f)); !live || l.Fines != 300 {
+		t.Fatalf("fined newcomer: %+v %v", l, live)
+	}
 	if !engine.checkBridge(ctx.KVStore(engine.Store)) {
 		t.Fatal("bridge invariant failed")
+	}
+}
+
+func fineMap(f []map[string]int64) map[string]int64 {
+	if len(f) == 0 {
+		return map[string]int64{}
+	}
+	return f[0]
+}
+
+// Sin "auto_deposit" (el piloto), la cadena no concede nada sola.
+func TestNoAutomaticDepositWithoutPolicy(t *testing.T) {
+	ctx, engine, _ := testEngine(t, "nint-no-auto")
+	node := "3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29"
+	acct := sdk.AccAddress([]byte("genesis-node-acct-02"))
+	engine.Accounts[node] = acct
+	must(t, engine.initPolicy(ctx, GenesisPolicy{Committee: []string{node}, Threshold: 1,
+		BridgeFund: 1000, LoanUnint: 1000, PhiBps: 2900}))
+	engine.autoDeposits(ctx, []string{node, hex.EncodeToString(make([]byte, 32))})
+	if _, live := engine.LoanOf(ctx, acct); live {
+		t.Fatal("deposit granted without auto_deposit")
+	}
+	if err := engine.initPolicy(ctx, GenesisPolicy{Committee: []string{node}, Threshold: 1, AutoDeposit: true}); err == nil {
+		t.Fatal("auto_deposit accepted without loan_unint")
 	}
 }
