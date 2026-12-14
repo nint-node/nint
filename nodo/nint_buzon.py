@@ -36,7 +36,7 @@ firmado por la clave del nodo, y cada nodo y cada firmante vuelve a comprobar la
   GET  /v1/delegacion/<clave>        {"estado": "hecho" | "pendiente" | "ninguno", "delegado"}
   GET  /v1/votaciones?nodo=<clave>   votaciones abiertas en palabras simples, recuento aproximado y mi voto
   GET  /v1/invitados/<clave>         {"total","segundo_nivel","entradas":[{"id","hora","trabajando","ultima_vez"}]}: quién entró
-                                     con su código (sin claves) y si sigue trabajando
+                                     con su código (sin claves), si trabaja ahora (envió en 2 h) y cuándo se le vio
   GET  /v1/saldo/<clave>             NINT del nodo: saldo, recibido por su trabajo, depósito propio y de arranque
   GET  /v1/motor                     motor de inferencia activo, versiones candidatas y sus votaciones
   GET  /v1/hallazgos                 hallazgos APROBADOS por Sebastian ("publicados" de la conf), del más nuevo al más
@@ -64,7 +64,8 @@ from nint_nodo import canon, firma_valida   # noqa: E402
 MAX_CUERPO = 2 * 1024 * 1024
 MAX_PENDIENTES = 2000
 VOTACION_EPOCAS = 168      # = VotingEpochs de nint-cosmos/treasury_gov.go
-ACTIVO_EPOCAS = 24         # un invitado «sigue trabajando» si recibió algo en las últimas 24 épocas (un día)
+ACTIVO_SEG = 2 * 3600     # un invitado «está trabajando» si su equipo mandó trabajo (o cobró) en las últimas 2 horas;
+                          # el nodo manda cada 15 minutos, así que 2 horas aguanta algún ciclo perdido sin mentir
 POR_MINUTO = 600           # peticiones por IP y minuto
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 EQUIPO_ID = re.compile(r"^[0-9a-f]{32}$")      # identificador al azar de una instalación (nint_copia)
@@ -560,8 +561,10 @@ class Buzon:
     def invitados(self, k: str) -> tuple[int, dict]:
         """Quién entró con el código de este nodo, sin claves: total, segundo nivel y, de cada invitado directo
         (del más reciente al más antiguo, 50 como mucho), la hora (redondeada a la hora) a la que entró, si
-        sigue trabajando (recibió algo en las últimas ACTIVO_EPOCAS épocas liquidadas) y la última vez que
-        recibió algo. La red no sabe si alguien desinstaló la app: solo ve que su nodo deja de trabajar."""
+        está trabajando ahora y la última vez que se le vio trabajar. «Ahora» = su equipo mandó trabajo a este
+        buzón (o cobró en una época liquidada) en las últimas ACTIVO_SEG: no se espera al reparto, que llega
+        tarde (un nodo nuevo salía «aún sin trabajar»), ni se le da un día entero (un equipo apagado desde ayer
+        salía «trabajando»). La red no sabe si alguien desinstaló la app: solo ve que su nodo deja de mandar."""
         if not HEX64.match(k) or k not in self.red()["nodos"]:
             return 404, {"error": "ese nodo no está en la red"}
         self.orden_alta()
@@ -569,17 +572,27 @@ class Buzon:
         directos = [x for x, v in nodos.items() if isinstance(v, dict) and v.get("invitado_por") == k]
         segundo = sum(1 for v in nodos.values() if isinstance(v, dict) and v.get("invitado_por") in directos)
         ultima = self.ultima_epoca_con_trabajo(set(directos))
-        hechas = self.liquidadas()
-        desde = (hechas[-1] - ACTIVO_EPOCAS + 1) if hechas else 0
+        ahora = time.time()
         fmt = lambda h: dt.datetime.fromtimestamp(h - h % 3600, dt.timezone.utc).strftime("%Y-%m-%dT%H:00:00Z")
         entradas = []
         for x in sorted(directos, key=lambda x: self._entrada.get(x, 0), reverse=True)[:50]:
             n = ultima.get(x)
+            visto = max(self.ultimo_envio(x), self.hora_de_epoca(n) if n is not None else 0)
             # "id": señal fija de ese invitado para que la web le ponga un apodo; no deja sacar su clave
             entradas.append({"id": hashlib.sha256(f"invitado:{k}:{x}".encode()).hexdigest()[:12],
-                             "hora": fmt(self._entrada.get(x, 0)), "trabajando": n is not None and n >= desde,
-                             "ultima_vez": fmt(self.hora_de_epoca(n)) if n is not None else None})
+                             "hora": fmt(self._entrada.get(x, 0)), "trabajando": visto > ahora - ACTIVO_SEG,
+                             "ultima_vez": fmt(visto) if visto else None})
         return 200, {"total": len(directos), "segundo_nivel": segundo, "entradas": entradas}
+
+    def ultimo_envio(self, k: str) -> float:
+        """Cuándo guardó este buzón por última vez trabajo de ese nodo (0 si nunca). Cada día va a su fichero
+        AAAA-MM-DD.jsonl y solo se le añade, así que basta la hora del fichero más reciente."""
+        d = self.datos / "publico" / k[:16]
+        try:
+            ultimo = max((f for f in d.iterdir() if f.suffix == ".jsonl"), key=lambda f: f.name, default=None)
+            return ultimo.stat().st_mtime if ultimo else 0
+        except OSError:
+            return 0
 
     def ultima_epoca_con_trabajo(self, claves: set) -> dict:
         """clave -> última época liquidada en la que recibió algo por su trabajo (solo las claves pedidas)."""
