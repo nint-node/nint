@@ -4,7 +4,8 @@
      prueba de armas o ciberataques. Todo el texto de los datos se pone con textContent. -->
 <style>
 #hallazgos{display:none}
-#hallazgos.listo{display:block}
+#hallazgos.listo{display:block;position:relative}
+#hallazgos>span{position:absolute;top:0}   /* ancla del menú: que la barra fija no tape el título */
 #hallazgos .linea-t{display:flex;gap:10px;overflow-x:auto;padding:4px 0 10px;margin-top:34px;scrollbar-width:thin}
 #hallazgos .fecha{flex:0 0 auto;border:1px solid var(--line);background:none;color:var(--dim);border-radius:30px;padding:8px 16px;font-size:13px;cursor:pointer;font-family:var(--sans);white-space:nowrap}
 #hallazgos .fecha b{color:var(--ink);font-weight:500;margin-right:6px}
