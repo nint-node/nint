@@ -112,32 +112,21 @@ class Archivo(unittest.TestCase):
         self.assertNotEqual(C.equipo(d), e1)
         self.assertEqual(json.loads(cfg.read_text())["nodo"], "servidor")
 
-    def test_volver_al_nodo_anterior(self):
+    def test_volver_sin_red_no_se_hace(self):
         a, b = clave(0), clave(1)
         viejo = nodo(self.base, "a", a)
-        cfg = nodo(self.base, "kaylee", b)               # el equipo de otra persona, con su propio nodo
-        d = cfg.parent / "datos"
-        (d / "estado.json").write_text('{"de":"b"}')
-        archivo = self.base / "a.nint"
-        C.guardar(viejo, archivo, "mi contraseña")
-        self.assertEqual(C.anteriores(cfg), [])
-        C.recuperar(cfg, archivo, "mi contraseña", None)
-        self.assertEqual(C.actual(cfg), publica(a))
+        cfg = nodo(self.base, "kaylee", b)
+        C.guardar(viejo, self.base / "a.nint", "mi contraseña")
+        C.recuperar(cfg, self.base / "a.nint", "mi contraseña", None)
         ant = C.anteriores(cfg)
         self.assertEqual([x["clave"] for x in ant], [publica(b)])
-        r = C.volver(cfg, Path(ant[0]["archivo"]), None)  # mismo segundo: no debe pisar la llave apartada
-        self.assertEqual(r["clave"], publica(b))
-        self.assertEqual(C.actual(cfg), publica(b))
-        self.assertEqual(json.loads(cfg.read_text())["nodo"], publica(b)[:16])
-        self.assertEqual([x["clave"] for x in C.anteriores(cfg)], [publica(a)])   # A queda apartado, no borrado
-        self.assertEqual(len(list(d.glob("clave-anterior-*.pem"))), 1)
-        self.assertTrue(any((x / "estado.json").exists() for x in d.glob("antes-de-recuperar-*")))
+        self.assertTrue(Path(ant[0]["archivo"]).with_suffix(".equipo").exists())
+        with self.assertRaises(C.ErrorCopia) as e:       # sin red no se sabe si funciona en otro equipo
+            C.volver(cfg, Path(ant[0]["archivo"]), None)
+        self.assertEqual(e.exception.codigo, "red")
         with self.assertRaises(C.ErrorCopia):            # solo llaves apartadas de este mismo equipo
             C.volver(cfg, viejo.parent / "datos" / "clave.pem", None)
-        otra = self.base / "clave-anterior-x.pem"; otra.write_bytes(pem(clave(2)))
-        with self.assertRaises(C.ErrorCopia):
-            C.volver(cfg, otra, None)
-        self.assertEqual(C.actual(cfg), publica(b))
+        self.assertEqual(C.actual(cfg), publica(a))
 
     def test_ya_tengo_un_nodo(self):
         k = clave(0)
@@ -275,3 +264,28 @@ class ConBuzon(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_volver_solo_si_no_funciona_en_otro_equipo(self):
+        a, b = self.k[0], self.k[1]                      # a = nodo de Miguel, b = nodo de Kaylee
+        miguel = nodo(self.base, "miguel", a)
+        kaylee = nodo(self.base, "kaylee", b)
+        dk = kaylee.parent / "datos"
+        C.guardar(miguel, self.base / "m.nint", "mi contraseña")
+        C.recuperar(kaylee, self.base / "m.nint", "mi contraseña", self.url)   # prueba: Miguel en el Mac de Kaylee
+        ant = C.anteriores(kaylee)
+        self.assertEqual(C.donde(Path(ant[0]["archivo"]), ant[0]["clave"], self.url), "aqui")
+        C.volver(kaylee, Path(ant[0]["archivo"]), self.url)                     # Kaylee vuelve a su nodo
+        self.assertEqual(C.actual(kaylee), publica(b))
+        x = C.anteriores(kaylee)[0]
+        self.assertEqual(x["clave"], publica(a))
+        self.assertEqual(C.donde(Path(x["archivo"]), x["clave"], self.url), "aqui")   # nadie se lo llevó aún
+        C.recuperar(miguel, self.base / "m.nint", "mi contraseña", self.url)    # Miguel lo vuelve a su Mac
+        self.assertEqual(C.donde(Path(x["archivo"]), x["clave"], self.url), "otro")
+        with self.assertRaises(C.ErrorCopia) as e:
+            C.volver(kaylee, Path(x["archivo"]), self.url)
+        self.assertEqual(e.exception.codigo, "en_otro")
+        self.assertEqual(C.actual(kaylee), publica(b))   # el de Kaylee sigue, y Miguel no se apaga
+        self.assertEqual(self.b.estado_traslado(publica(a))["equipo"], C.equipo(miguel.parent / "datos"))
+        p = Path(x["archivo"]); p.with_suffix(".equipo").unlink()   # apartada con una versión anterior (sin .equipo)
+        self.assertEqual(C.donde(p, x["clave"], self.url), "otro")
+

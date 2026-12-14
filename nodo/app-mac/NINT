@@ -215,7 +215,8 @@ P
 # Con ventana: se abre y se queda abierta hasta que la persona la cierre (el nodo sigue en segundo plano).
 # Si la ventana falla al arrancar (sale con error), siguen los diálogos.
 if [ -n "$VENTANA" ]; then
-  "$PY" "$R/nint_ventana_mac.py" 2>> "$DATA/datos/ventana.log" && exit 0
+  # exec (0.7.3): la ventana pasa a ser el proceso de la app, así le llegan los enlaces nint:// (botón de la FAQ).
+  exec "$PY" "$R/nint_ventana_mac.py" 2>> "$DATA/datos/ventana.log"
   echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) la ventana no se pudo abrir: se usan los diálogos" >> "$DATA/datos/ciclo.log"
 fi
 [ -f "$DATA/datos/clave.pem" ] || exit 0

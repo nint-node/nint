@@ -245,6 +245,9 @@ def instalar(config: Path, pem: bytes) -> str:
     if actual.exists():
         vieja = publica(serialization.load_pem_private_key(actual.read_bytes(), None))
         if vieja != pub:
+            # Con qué instalación de este equipo trabajaba: así, antes de volver a ella, se sabe si sigue siendo
+            # la última que la red conoce para ese nodo o si el nodo funciona ahora en otro equipo.
+            (d / f"clave-anterior-{sello}.equipo").write_text(equipo(d))
             actual.replace(d / f"clave-anterior-{sello}.pem")
             aparte = d / f"antes-de-recuperar-{sello}"
             for nombre in GUARDAR_ANTES:          # trabajo firmado con la otra llave: que no se mezcle
@@ -315,19 +318,46 @@ def anteriores(config: Path) -> list:
     return out
 
 
+def donde(archivo: Path, pub: str, url: str | None) -> str | None:
+    """¿Dónde funciona ahora el nodo de esa llave apartada? "aqui": la red no lo tiene en ningún otro equipo
+    (nunca se trasladó, o su último traslado es el de esta instalación). "otro": funciona en otro equipo
+    (p. ej. su dueño se lo llevó con un código): volver aquí lo apagaría allí. None: sin red, no se sabe."""
+    if not url:
+        return None
+    try:
+        r = pedir(url.rstrip("/") + f"/v1/traslado/{pub}", timeout=20)
+    except Exception:
+        return None
+    eq = r.get("equipo") if isinstance(r, dict) else None
+    if not eq:
+        return "aqui"
+    try:
+        mio = Path(archivo).with_suffix(".equipo").read_text().strip()
+    except OSError:
+        mio = ""                                # apartada con una versión anterior: no se sabe → no es seguro
+    return "aqui" if mio and mio == eq else "otro"
+
+
 def volver(config: Path, archivo: Path, url: str | None) -> dict:
     """Vuelve a ser el nodo de esa llave apartada. El nodo actual se aparta igual (no se borra), así que se
-    puede ir y volver las veces que haga falta. La red pasa a aceptar el trabajo de ese nodo desde aquí."""
+    puede ir y volver las veces que haga falta. La red pasa a aceptar el trabajo de ese nodo desde aquí.
+    Solo si ese nodo no funciona ahora en otro equipo (donde() == "aqui"): si no, se le quitaría a quien lo usa."""
     archivo = Path(archivo)
     if archivo.parent != carpeta(config) or not archivo.name.startswith("clave-anterior-"):
         raise ErrorCopia("archivo", "no es una llave apartada de este equipo")
     try:
         pem = archivo.read_bytes()
-        serialization.load_pem_private_key(pem, None)
+        pub = publica(serialization.load_pem_private_key(pem, None))
     except (OSError, ValueError, TypeError) as exc:
         raise ErrorCopia("archivo", str(exc))
+    lugar = donde(archivo, pub, url)
+    if lugar is None:
+        raise ErrorCopia("red", "sin conexión: no se puede comprobar si ese nodo funciona en otro equipo")
+    if lugar == "otro":
+        raise ErrorCopia("en_otro")
     res = _instalar_y_anunciar(config, url, pem)
     archivo.unlink(missing_ok=True)       # ahora es clave.pem; la que había quedó como otra clave-anterior
+    archivo.with_suffix(".equipo").unlink(missing_ok=True)
     return res
 
 
@@ -418,6 +448,7 @@ TEXTOS = {
         "e_archivo": "Ese archivo no es una copia de un nodo NINT, o está dañado.",
         "e_codigo": "Ese código no es válido. Revisa las letras.",
         "e_caducado": "Ese código ya se usó o caducó. Pide uno nuevo en el otro equipo.",
+        "e_en_otro": "Ese nodo funciona ahora en otro equipo, así que no se puede traer desde aquí. Si es tuyo, usa su copia o un código del otro equipo.",
         "e_red": "Ahora no se puede hablar con la red. Prueba en unos minutos.",
         "file_kind": "Copia de nodo NINT",
     },
@@ -467,6 +498,7 @@ TEXTOS = {
         "e_archivo": "That file isn't a NINT node backup, or it is damaged.",
         "e_codigo": "That code isn't valid. Check the letters.",
         "e_caducado": "That code was already used or has expired. Get a new one on the other computer.",
+        "e_en_otro": "That node now runs on another computer, so it can't be brought back from here. If it's yours, use its backup or a code from the other computer.",
         "e_red": "Can't reach the network right now. Try again in a few minutes.",
         "file_kind": "NINT node backup",
     },
@@ -707,12 +739,22 @@ def dialogo(tk, padre, idioma: str, config: Path, url: str, ui: dict, al_cambiar
             en_hilo(lambda: volver(config, Path(x["archivo"]), url), terminado)
 
     def pintar_anteriores():
+        """Solo los nodos apartados que la red no tiene funcionando en otro equipo (se pregunta en un hilo)."""
+        def correr():
+            try:
+                lista = [x for x in anteriores(config)
+                         if donde(Path(x["archivo"]), x["clave"], url) == "aqui"][:3]
+            except Exception:
+                lista = []
+            try:
+                v.after(0, lambda: pintar_lista(lista))
+            except Exception:
+                pass
+        threading.Thread(target=correr, daemon=True).start()
+
+    def pintar_lista(lista):
         for hijo in caja.winfo_children():
             hijo.destroy()
-        try:
-            lista = anteriores(config)[:3]
-        except Exception:
-            lista = []
         if not lista:
             return
         etiqueta(caja, T("prev_h"), 11, ORO, "bold").pack(anchor="w", pady=(16, 0))

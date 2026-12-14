@@ -89,6 +89,10 @@ cat > "$APP/Contents/Info.plist" <<P
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSMinimumSystemVersion</key><string>$([ "$MOTOR" = llamacpp ] && echo 13.3 || echo 14.0)</string>
   <key>LSUIElement</key><true/>
+  <key>CFBundleURLTypes</key><array><dict>
+    <key>CFBundleURLName</key><string>org.nint.nodo</string>
+    <key>CFBundleURLSchemes</key><array><string>nint</string></array>
+  </dict></array>
 </dict></plist>
 P
 # Firma. Con la identidad Developer ID en el llavero: firma real (runtime endurecido + sello de tiempo),

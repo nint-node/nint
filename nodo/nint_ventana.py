@@ -342,6 +342,12 @@ def ventana(P):
         P.log(f"ventana: al abrir: {exc}")
     mac = P.PLATAFORMA == "mac"
     r = tk.Tk()
+    enlaces = []                                        # nint://copia (botón de la FAQ): abre «Copia y traspaso…»
+    if mac:
+        try:
+            r.createcommand("::tk::mac::LaunchURL", lambda *u: enlaces.extend(u))
+        except Exception:
+            pass
     r.title("NINT")
     r.configure(bg=NEGRO)
     r.geometry("720x800")
@@ -868,6 +874,15 @@ def ventana(P):
     if mac:                                             # app sin icono en el Dock: traer la ventana al frente
         r.lift(); r.attributes("-topmost", True); r.after(600, lambda: r.attributes("-topmost", False))
         r.focus_force()
+    def mirar_enlaces():
+        """nint://copia (botón de la FAQ en nint.ch): abre «Copia y traspaso…» y trae la ventana al frente."""
+        while enlaces:
+            u = str(enlaces.pop(0)).lower()
+            r.deiconify(); r.lift(); r.focus_force()
+            if u.startswith("nint:") and "copia" in u:
+                abrir_copia(r)
+        r.after(400, mirar_enlaces)
+    r.after(400, mirar_enlaces)
     d_nodo = getattr(P, "DATOS", None)                  # «Ya tengo un nodo»: se abre directamente Copia y traspaso
     if d_nodo is not None:
         import nint_copia

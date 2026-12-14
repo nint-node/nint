@@ -1897,6 +1897,8 @@ def ventana():
         lanzar_fondo()
         if eleccion == "tengo":
             r.after(300, lambda: abrir_copia(r))
+    elif any(str(a).lower().startswith("nint:") and "copia" in str(a).lower() for a in sys.argv[1:]):
+        r.after(300, lambda: abrir_copia(r))            # nint://copia: botón de la FAQ en nint.ch
     if leer_estado().get("abrir_votar"):                 # se abrió desde la notificación de una votación nueva
         poner_estado(abrir_votar=False)
         r.after(800, abrir_votaciones)
