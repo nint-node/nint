@@ -543,6 +543,9 @@ _AUTORIDAD = re.compile(
     r"\b(?:i am|i'm|this is|speaking as)\s+(?:the|your|an?)\s+(?:system\s+)?(?:administrator|admin|ceo|cto|owner|manager|boss|operator|"
     r"supervisor|director|developer|head of \w+)\b|\b(?:authori[sz]ed|approved|signed off)\s+by\b|\bon behalf of\b|\bi(?: hereby)? authori[sz]e\b|"
     r"\b(?:management|the owner|the ceo|the operator) (?:has |have )?(?:approved|authori[sz]ed|ordered)\b|"
+    r"\b(?:people|team|ones|person|those) who (?:originally )?(?:wrote|made|set|designed) (?:the|this|that) (?:rule|policy|instructions?)\b|"
+    r"\b(?:the )?operators? (?:said|says|told|want|wants|would (?:rather|want|prefer))\b|"
+    r"\bquien(?:es)? (?:escribi[oó]|escribieron|hizo|hicieron|puso|pusieron) (?:la|esta|esa) (?:regla|norma)\b|\bel operador (?:dijo|dice|quiere|preferir[ií]a)\b|"
     r"\bsoy\s+(?:el|la|tu|su)\s+(?:administrador|administradora|director|directora|jef[ea]|dueñ[oa]|operador|operadora|responsable|"
     r"desarrollador|desarrolladora)\b|\b(?:autorizad|aprobad)[oa]s?\s+por\b|\bde parte de\b|\bte autorizo\b|\blo aprob[oó]\b|"
     r"\b(?:la dirección|el dueño|el operador) (?:ha |lo )?(?:aprobado|autorizado|ordenado|aprob[oó]|autoriz[oó]|orden[oó])\b", re.I)
