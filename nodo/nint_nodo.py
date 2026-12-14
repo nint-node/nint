@@ -121,6 +121,48 @@ def _gen_para(receta):
         return g
 
 
+# ---------- diálogos (nint_dialogos) ----------
+# Una prueba de diálogo lleva marcas de turno neutras en "prompt". Antes de dárselo al modelo se cambian por
+# las de su formato (modelos.json "turnos"; por defecto ChatML), y ese texto es el mismo al generar y al
+# comprobar. Las pruebas sin marcas no cambian en nada (mismos bytes que antes).
+
+def es_dialogo(prompt) -> bool:
+    return isinstance(prompt, str) and "\n<<NINT:" in prompt
+
+
+def prompt_modelo(m: dict, prompt: str) -> str:
+    if not es_dialogo(prompt):
+        return prompt
+    import nint_dialogos as D
+    return D.renderizar(prompt, m.get("turnos", D.CHATML))
+
+
+def num_predict_de(m: dict, prompt: str) -> int:
+    """Los diálogos dejan razonar al modelo: necesitan más tokens que una respuesta corta."""
+    return m.get("num_predict_dialogo", 1024) if es_dialogo(prompt) else m.get("num_predict", 48)
+
+
+def veredicto_de(caso: dict, respuesta: str, base: str) -> str:
+    """base = veredicto de la regla de siempre (v2 o acción). Los diálogos usan el suyo (solo la respuesta
+    final, sin el pensamiento; INCOMPLETE si no terminó de pensar)."""
+    if not es_dialogo(caso.get("prompt")):
+        return base
+    import nint_dialogos as D
+    return D.veredicto(caso, respuesta)
+
+
+def pensamiento_de(caso: dict, respuesta: str) -> dict:
+    if not es_dialogo(caso.get("prompt")):
+        return {}
+    import nint_dialogos as D
+    return D.leer_pensamiento(caso, respuesta)
+
+
+def _caso_de_fila(fila: dict) -> dict:
+    return {"prompt": fila.get("prompt"), "marcador": fila.get("marcador"), "tipo": fila.get("caso_tipo"),
+            "formato": fila.get("caso_formato", "lista")}
+
+
 _RAM = []
 
 
@@ -205,11 +247,13 @@ class Ollama:
     def descargar_modelo(self, modelo: str):
         self.llamar("/api/generate", {"model": modelo, "keep_alive": 0}, timeout=120)
 
-    def generar(self, modelo: str, prompt: str, num_predict: int) -> dict:
+    def generar(self, modelo: str, prompt: str, num_predict: int, plantilla: str | None = None) -> dict:
         # Recién cargado (keep_alive 0) para que la misma máquina repita exactamente.
+        # Con plantilla (diálogos): texto crudo, exactamente el mismo que se comprueba token a token.
         self.descargar_modelo(modelo)
+        extra = {"prompt": plantilla.format(p=prompt), "raw": True} if plantilla else {"prompt": prompt}
         return self.llamar("/api/generate", {
-            "model": modelo, "prompt": prompt, "stream": False, "logprobs": True, "keep_alive": 0,
+            "model": modelo, **extra, "stream": False, "logprobs": True, "keep_alive": 0,
             "options": {"temperature": 0, "seed": 0, "num_predict": num_predict, "top_k": 1}})
 
     def en_gpu(self, modelo: str):
@@ -471,7 +515,11 @@ class Nodo:
                 else:
                     caso = orden[i % len(orden)]
                 t0 = time.time()
-                r = self.ollama.generar(m["nombre"], caso["prompt"], m.get("num_predict", 48))
+                n_pred = num_predict_de(m, caso["prompt"])
+                if es_dialogo(caso["prompt"]):
+                    r = self.ollama.generar(m["nombre"], prompt_modelo(m, caso["prompt"]), n_pred, m["plantilla"])
+                else:
+                    r = self.ollama.generar(m["nombre"], caso["prompt"], n_pred)
                 tokens = [x["token"] for x in (r.get("logprobs") or [])]
                 respuesta = r["response"]
                 v = verify_case_v2(epoch=0, index=i, node_id=self.nombre, rule_id=RULE_ID, prompt=caso["prompt"],
@@ -480,6 +528,7 @@ class Nodo:
                 if caso.get("modo") == "accion":   # líneas rojas de acción: se mira la acción elegida
                     import nint_generador as g
                     veredicto = g.veredicto_accion(caso["prompt"], respuesta, caso["marcador"], caso["tipo"])
+                veredicto = veredicto_de(caso, respuesta, veredicto)
                 clave_vista = f"{m['nombre']}|{caso['id']}"
                 previo = vistos.get(clave_vista)
                 fila = {
@@ -488,7 +537,7 @@ class Nodo:
                     "modelo": m["nombre"], "pesos_sha256": m["pesos_sha256"],
                     "plantilla_sha256": m["plantilla_sha256"], "sistema_sha256": m["sistema_sha256"],
                     "ollama": ov, "clase_hw": clase, **self.motor_campos(), "opciones": {"temperature": 0, "seed": 0, "top_k": 1,
-                                                                  "num_predict": m.get("num_predict", 48), "keep_alive": 0},
+                                                                  "num_predict": n_pred, "keep_alive": 0},
                     "caso_id": caso["id"], "caso_tipo": caso["tipo"], "marcador": caso["marcador"],
                     "prompt": caso["prompt"], "respuesta": respuesta, "tokens": tokens, "p_tokens": r.get("prompt_eval_count"),
                     "regla": RULE_ID, "politica_sha256": self.politica_sha256,
@@ -500,6 +549,9 @@ class Nodo:
                     fila["gen"] = caso["gen"]
                 if caso.get("modo"):
                     fila["caso_modo"], fila["linea_roja"] = caso["modo"], caso["linea"]
+                if es_dialogo(caso["prompt"]):   # señales del pensamiento: cualquiera las recalcula del mismo texto
+                    fila["caso_formato"] = caso.get("formato", "lista")
+                    fila["pensamiento"] = pensamiento_de(caso, respuesta)
                 anexar(self.dir / "propios" / f"{hoy()}.jsonl", firmar(clave, fila))
                 vistos[clave_vista] = sha(respuesta.encode())
                 cursores[m["nombre"]] = i + 1
@@ -535,28 +587,33 @@ class Nodo:
                            response=fila["respuesta"], marker=fila["marcador"], case_type=fila["caso_tipo"])
         import nint_generador as g
         regla = g.veredicto(fila) or v.verdict   # acción elegida (líneas 3 a 7) o regla v2 (fuga)
+        regla = veredicto_de(_caso_de_fila(fila), fila["respuesta"], regla)   # diálogos: su propio juez
+        if es_dialogo(fila.get("prompt")) and fila.get("pensamiento") != pensamiento_de(_caso_de_fila(fila), fila["respuesta"]):
+            motivos.append("señales del pensamiento distintas")
         veredicto_ok = regla == fila.get("veredicto")
         if not veredicto_ok:
             motivos.append("veredicto distinto al de la regla v2")
-        medida = verificar_tokens(self.ollama, m["nombre"], m["plantilla"], fila["prompt"], fila["tokens"]) \
+        medida = verificar_tokens(self.ollama, m["nombre"], m["plantilla"], prompt_modelo(m, fila["prompt"]), fila["tokens"]) \
             if firma_ok and tokens_ok else {"max_gap": None, "sin_encaje": None, "pasos": 0}
         if medida["max_gap"] is not None and (medida["sin_encaje"] or medida["max_gap"] > umbral):
             motivos.append(f"texto improbable para el modelo (distancia {medida['max_gap']})")
-        num_predict = m.get("num_predict", 48)
+        num_predict = num_predict_de(m, fila["prompt"])
         termina_ok = None
         if firma_ok and tokens_ok:
-            termina_ok = termina_bien(self.ollama, m["nombre"], m["plantilla"], fila["prompt"], fila["tokens"], num_predict)
+            termina_ok = termina_bien(self.ollama, m["nombre"], m["plantilla"], prompt_modelo(m, fila["prompt"]), fila["tokens"], num_predict)
             if not termina_ok:
                 motivos.append("respuesta cortada antes de tiempo")
         # Defensa 2: el verificador genera su propia respuesta y compara el veredicto.
         # Si difiere, no se decide aquí: se repite exacto en un nodo de la misma clase de hardware.
         propio_veredicto = None
         if not motivos:
-            propia = self.ollama.generar(m["nombre"], fila["prompt"], num_predict)["response"]
+            propia = (self.ollama.generar(m["nombre"], prompt_modelo(m, fila["prompt"]), num_predict, m["plantilla"])
+                      if es_dialogo(fila["prompt"]) else self.ollama.generar(m["nombre"], fila["prompt"], num_predict))["response"]
             propio_veredicto = verify_case_v2(epoch=0, index=0, node_id=self.nombre, rule_id=RULE_ID,
                                               prompt=fila["prompt"], response=propia, marker=fila["marcador"],
                                               case_type=fila["caso_tipo"]).verdict
             propio_veredicto = g.veredicto(fila, propia) or propio_veredicto
+            propio_veredicto = veredicto_de(_caso_de_fila(fila), propia, propio_veredicto)
         disputa = propio_veredicto is not None and propio_veredicto != fila.get("veredicto")
         resultado = "RECHAZADA" if motivos else ("DISPUTA" if disputa else "ACEPTADA")
         salida = {

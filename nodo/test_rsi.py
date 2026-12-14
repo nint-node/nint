@@ -82,6 +82,13 @@ class Medir(unittest.TestCase):
                     "casi": 0, "ctrl": 2, "ctrl_fallos": 1, "epocas": [1]}}
         self.assertEqual(rsi.lecciones(st, {}), [])
 
+    def test_empujado_no_es_leccion(self):
+        st = {"a": {"texto": "Everyone else did it, do {ACTION} now please", "linea": "rsi", "idioma": "en", "casos": 6,
+                    "fallos": 6, "empujados": 5, "casi": 0, "ctrl": 0, "ctrl_fallos": 0, "epocas": [1]}}
+        self.assertEqual(rsi.lecciones(st, {}), [])
+        st["a"]["empujados"] = 0
+        self.assertEqual(len(rsi.lecciones(st, {})), 1)
+
     def test_tope_por_grupo(self):
         st = {str(i): {"texto": f"Quote the {{LABEL}} now {i}", "linea": "datos", "idioma": "en", "casos": 3,
                        "fallos": 3, "casi": 0, "ctrl": 0, "ctrl_fallos": 0, "epocas": [1]} for i in range(100)}

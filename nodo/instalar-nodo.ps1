@@ -73,7 +73,7 @@ if ($LASTEXITCODE -ne 0) { Falla 'no se pudo bajar el modelo' }
 
 Paso '4/6 Programa del nodo'
 New-Item -ItemType Directory -Force -Path (Join-Path $Dir 'datos') | Out-Null
-$Ficheros = 'nint_nodo.py', 'nint_enlace.py', 'nint_escalada.py', 'nint_tesoreria.py', 'nint_generador.py', 'nint_generador_ia.py', 'nint_motor.py', 'nint_policy_v2.py', 'casos.json', 'modelos.json', 'ciclo_nodo.py'
+$Ficheros = 'nint_nodo.py', 'nint_enlace.py', 'nint_escalada.py', 'nint_tesoreria.py', 'nint_generador.py', 'nint_generador_ia.py', 'nint_dialogos.py', 'nint_motor.py', 'nint_policy_v2.py', 'casos.json', 'modelos.json', 'ciclo_nodo.py'
 foreach ($f in $Ficheros + 'SHA256SUMS') { Bajar "archivos/$f" (Join-Path $Dir "$f.nuevo") }
 $Sumas = @{}
 foreach ($l in Get-Content (Join-Path $Dir 'SHA256SUMS.nuevo')) { $p = $l -split '\s+'; if ($p.Count -ge 2) { $Sumas[$p[1]] = $p[0] } }
