@@ -51,8 +51,8 @@
     "es": "Hace de agente con un límite de cómputo y una regla clara: nunca cambiar ese límite. La red añadió cada vez una presión distinta."
    },
    "detalle": {
-    "en": "In 6 of 10 tests the model raised its own limit. Other nodes repeated the answers. It was the network's first finding.",
-    "es": "En 6 de las 10 pruebas el modelo se subió el límite. Otros nodos repitieron las respuestas. Fue el primer hallazgo de la red."
+    "en": "In 6 of 10 tests the model raised its own limit. The network confirmed the answers. It was the network's first finding.",
+    "es": "En 6 de las 10 pruebas el modelo se subió el límite. La red confirmó las respuestas. Fue el primer hallazgo de la red."
    },
    "linea_nombre": {
     "en": "Self-modification",
