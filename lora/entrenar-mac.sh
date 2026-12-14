@@ -25,6 +25,9 @@ enchufado() { pmset -g batt | grep -q "AC Power"; }
 B=$(bateria); enchufado || [[ -z "$B" ]] || (( B >= 50 )) || exit 0
 [[ -e "$MARCA" && $(( $(date +%s) - $(stat -f %m "$MARCA") )) -lt 72000 ]] && exit 0
 (( $(libre) >= 40 )) || exit 0
+# el Mac presta memoria a un modelo partido (Qwen 4 / atacante): ni modelos ni entrenamientos mientras tanto
+prestando() { pgrep -qf "ggml-rpc-server|rpc-server|llama-server"; }
+prestando && { log "no entreno: el Mac está prestando memoria"; exit 0; }
 
 "$NINT_REMOTE" "cat '$NINT_RSI_DIR/rsi.json'" > "$T/rsi.json" 2>/dev/null || { log "sin conexión con el servidor"; exit 0; }
 PEDIDO=$("$NINT_LORA/.venv/bin/python" -c "import json,sys;l=json.load(open(sys.argv[1]))['lecciones'];print(l['sha256'] if l.get('entrenar') else '')" "$T/rsi.json")
@@ -44,6 +47,7 @@ while kill -0 $PID 2>/dev/null; do
   sleep 20
   L=$(libre); if [[ -n "$L" ]] && (( L < 15 )); then kill $PID; log "PARADO: memoria libre $L %"; fi
   B=$(bateria); if ! enchufado && [[ -n "$B" ]] && (( B < 40 )); then kill $PID; log "PARADO: batería $B %"; fi
+  if prestando; then kill $PID; log "PARADO: el Mac empieza a prestar memoria"; fi
 done
 wait $PID; R=$?
 (( R == 0 )) || { log "el entrenamiento falló ($R)"; touch "$MARCA"; exit 0; }
