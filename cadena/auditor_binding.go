@@ -108,10 +108,13 @@ func (e Engine) moveNodeAccount(ctx sdk.Context, from, to sdk.AccAddress) error 
 	moveReferral(store, from, to)
 	if loan, live := getLoan(store, from); live {
 		if _, busy := getLoan(store, to); busy {
-			return errors.New("recipient already has a bridge loan")
+			// Un depósito de arranque por cuenta: si la cuenta nueva ya tiene uno (p. ej. otro nodo del
+			// mismo dueño), la parte prestada que falta devolver vuelve al fondo y lo propio pasa.
+			loseLoan(store, from)
+		} else {
+			setLoan(store, to, loan)
+			store.Delete(loanKey(from))
 		}
-		setLoan(store, to, loan)
-		store.Delete(loanKey(from))
 	}
 	if own := getU(store, ownDepositKey(from)); own > 0 {
 		setU(store, ownDepositKey(to), getU(store, ownDepositKey(to))+own)

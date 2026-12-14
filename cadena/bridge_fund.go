@@ -10,12 +10,14 @@ package settlement
 // depósito prestado no da voto en escaladas ni comités. Se devuelve con phi (29 %) de cada pago del nodo; lo devuelto
 // vuelve al saldo libre del fondo y pasa a ser depósito propio del nodo.
 //
-// Plazo de la deuda y recarga desde tesorería: bridge_term.go. Pendiente: el mensaje de
-// transacción que llama a RequestLoan (por ahora se llama desde la máquina de estado y las pruebas).
+// Plazo de la deuda y recarga desde tesorería: bridge_term.go. MsgRequestLoan sigue existiendo, pero
+// la cadena concede el depósito sola a cada nodo que entra (autoDeposits, más abajo).
 
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
+	"sort"
 
 	storetypes "cosmossdk.io/store/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -111,19 +113,75 @@ func (e Engine) RequestLoan(ctx sdk.Context, account sdk.AccAddress) (Loan, erro
 	if _, live := getLoan(store, account); live {
 		return Loan{}, errors.New("one loan per key: already has a live loan")
 	}
-	L := uint64(p.LoanUnint)
-	loan := Loan{Granted: L, Virtual: true}
+	return grantLoan(store, p, account, uint64(p.LoanUnint)), nil
+}
+
+// grantLoan crea el préstamo: del fondo si alcanza y no hay freno, si no virtual.
+func grantLoan(store storetypes.KVStore, p GenesisPolicy, account sdk.AccAddress, amount uint64) Loan {
+	loan := Loan{Granted: amount, Virtual: true}
 	for _, g := range p.GenesisBorrowers {
 		if g == account.String() {
 			loan.Genesis = true
 		}
 	}
-	if free := getU(store, fundFreeKey); free >= L && !store.Has(brakeKey) {
-		setU(store, fundFreeKey, free-L)
+	if free := getU(store, fundFreeKey); free >= amount && !store.Has(brakeKey) {
+		setU(store, fundFreeKey, free-amount)
 		loan.Virtual = false
 	}
 	setLoan(store, account, loan)
-	return loan, nil
+	return loan
+}
+
+// Depósito de arranque automático: la cadena lo concede sola a cada nodo que entra, sin que nadie
+// lo pida. Las cuentas de los nodos de la app no tienen llave hasta que el nodo las reclama, así que
+// no pueden firmar MsgRequestLoan; sin esto se quedaban sin depósito, sin el 29 % apartado y sin voto.
+//
+// Se concede a la cuenta de cobro de cada nodo de la época (con trabajo asignado o pagado) que no
+// tenga préstamo vivo, por lo que falte hasta L: si ya tiene depósito propio, solo la diferencia, y
+// nada si ya cubre L. Así también lo reciben los nodos que entraron antes sin él, y uno que lo perdió
+// por ocioso vuelve a tenerlo al trabajar. En el génesis se concede a los nodos con cuenta propia.
+
+// autoDeposit concede el depósito que falte a una cuenta. Devuelve si concedió algo.
+func autoDeposit(store storetypes.KVStore, p GenesisPolicy, account sdk.AccAddress) (Loan, bool) {
+	if p.LoanUnint <= 0 || p.PhiBps <= 0 || account.Empty() {
+		return Loan{}, false
+	}
+	if _, live := getLoan(store, account); live {
+		return Loan{}, false
+	}
+	L := uint64(p.LoanUnint)
+	own := getU(store, ownDepositKey(account))
+	if own >= L {
+		return Loan{}, false
+	}
+	return grantLoan(store, p, account, L-own), true
+}
+
+// autoDeposits concede el depósito a las cuentas de cobro de estos nodos, una vez por cuenta y en
+// orden fijo.
+func (e Engine) autoDeposits(ctx sdk.Context, nodes []string) {
+	p := e.policy(ctx)
+	if p.LoanUnint <= 0 || p.PhiBps <= 0 {
+		return
+	}
+	store := ctx.KVStore(e.Store)
+	sorted := append([]string(nil), nodes...)
+	sort.Strings(sorted)
+	seen := map[string]bool{}
+	for _, node := range sorted {
+		acct := e.rewardAccount(ctx, node)
+		if len(acct) == 0 || seen[string(acct)] {
+			continue
+		}
+		seen[string(acct)] = true
+		if loan, ok := autoDeposit(store, p, acct); ok {
+			ctx.EventManager().EmitEvent(sdk.NewEvent("nint_deposit_granted",
+				sdk.NewAttribute("node", node), sdk.NewAttribute("account", acct.String()),
+				sdk.NewAttribute("amount", fmt.Sprint(loan.Granted)),
+				sdk.NewAttribute("virtual", fmt.Sprint(loan.Virtual))))
+		}
+	}
+	e.checkBridge(store)
 }
 
 // repayLoan descuenta phi del pago propio del nodo. Devuelve lo que queda para el nodo y lo

@@ -79,10 +79,28 @@ func TestEpochFromPassiveNodesSettlesPaymentsFinesAndIdleLoans(t *testing.T) {
 			t.Fatalf("block %d rejected: %s", height, res.TxResults[0].Log)
 		}
 	}
-	// Todos menos el verificador de prueba trabajan con préstamo (4 nodos, fondo para 3: uno es virtual).
-	for _, label := range []string{"mac", "servidor", "prueba-tramposo", "prueba-ocioso"} {
-		i := byLabel[label]
-		submit(i, &MsgRequestLoan{Account: accounts[i].String()})
+	// La cadena concede sola el depósito de arranque a todos los nodos del génesis (5 nodos, fondo
+	// para 3: dos son virtuales). Pedirlo otra vez a mano no da un segundo préstamo.
+	{
+		i := byLabel["mac"]
+		tx, err := SignTx(context.Background(), app.TxConfig, keys[i], chainID, uint64(i), seq[i], &MsgRequestLoan{Account: accounts[i].String()})
+		must(t, err)
+		height++
+		res, err := app.FinalizeBlock(&abci.RequestFinalizeBlock{Height: height, Time: now.Add(time.Duration(height) * time.Second), Txs: [][]byte{tx}})
+		must(t, err)
+		_, err = app.Commit()
+		must(t, err)
+		seq[i]++
+		if res.TxResults[0].Code == 0 {
+			t.Fatal("second loan granted by hand")
+		}
+	}
+	qctx, err := app.CreateQueryContext(height, false)
+	must(t, err)
+	for _, a := range accounts {
+		if l, live := app.Engine.LoanOf(qctx, a); !live || l.Granted != L {
+			t.Fatalf("genesis node %s without automatic deposit", a)
+		}
 	}
 
 	var total int64

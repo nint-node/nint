@@ -123,6 +123,16 @@ func (e Engine) initPolicy(ctx sdk.Context, p GenesisPolicy) error {
 		store.Set(referralKey(2, sdk.MustAccAddressFromBech32(inv)), sdk.MustAccAddressFromBech32(by))
 	}
 	initBridgeFund(store, p)
+	// Depósito de arranque automático también para los nodos del génesis con cuenta propia.
+	if p.LoanUnint > 0 && p.PhiBps > 0 {
+		nodes := make([]string, 0, len(e.Accounts))
+		for node := range e.Accounts {
+			if validPublic(node) {
+				nodes = append(nodes, node)
+			}
+		}
+		e.autoDeposits(ctx, nodes)
+	}
 	if p.BridgeDebt > 0 {
 		store.Set(bridgeDebtKey, binary.BigEndian.AppendUint64(nil, uint64(p.BridgeDebt)))
 	}
