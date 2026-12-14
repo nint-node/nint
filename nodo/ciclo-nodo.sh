@@ -7,25 +7,55 @@ URL="$(cat "$DIR/url")"
 PY="$DIR/venv/bin/python"
 log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*" >> "$DIR/datos/ciclo.log"; }
 sha() { (shasum -a 256 "$1" 2>/dev/null || sha256sum "$1") | awk '{print $1}'; }
-# Código al día (como la app del Mac): se baja aparte y solo se cambia si la lista de huellas SHA256SUMS va
+# Código al día (como la app del Mac): se baja aparte y solo se acepta si la lista de huellas SHA256SUMS va
 # FIRMADA con la llave de código de NINT (que no está en el servidor; la parte pública va en
 # nint_codigo_firmado.py, ya instalado aquí) y TODAS las huellas cuadran. Sin firma válida, nada cambia.
-# Entran los módulos nint_*.py nuevos que publique la red (p. ej. nint_presta.py) y este ciclo.
+# Entran los módulos nint_*.py nuevos que publique la red (p. ej. nint_presta.py), este ciclo y NOVEDADES.json.
+# «Revisar los cambios antes de actualizar» (nint_novedades.py; se enciende con
+#   python nint_novedades.py revisar --datos datos si): la versión comprobada se aparta en datos/codigo.pendiente
+# y solo se instala al aceptarla (python nint_novedades.py aceptar --datos datos). Ver qué cambia:
+#   python nint_novedades.py estado --datos datos --codigo .
+P="$DIR/datos/codigo.pendiente"; NOV="$DIR/nint_novedades.py"
 N="$DIR/codigo.nuevo"; rm -rf "$N"; mkdir -p "$N"
+cp "$DIR/datos/codigo-serie" "$N/.serie" 2>/dev/null || true      # vuelta atrás comprobada sin tocar la serie aceptada
 if curl -fsSL --proto =https -o "$N/SHA256SUMS" "$URL/archivos/SHA256SUMS" 2>/dev/null && ! cmp -s "$N/SHA256SUMS" "$DIR/SHA256SUMS" \
+   && ! cmp -s "$N/SHA256SUMS" "$P/SHA256SUMS" \
    && { [ -f "$DIR/nint_codigo_firmado.py" ] \
         && curl -fsSL --proto =https -o "$N/SHA256SUMS.firma" "$URL/archivos/SHA256SUMS.firma" 2>/dev/null \
-        && "$PY" "$DIR/nint_codigo_firmado.py" verificar "$N/SHA256SUMS" "$N/SHA256SUMS.firma" --estado "$DIR/datos/codigo-serie" >/dev/null \
+        && "$PY" "$DIR/nint_codigo_firmado.py" verificar "$N/SHA256SUMS" "$N/SHA256SUMS.firma" --estado "$N/.serie" >/dev/null \
         || { log "lista de huellas sin firma válida: el código no se actualiza"; false; }; }; then
   ok=1
-  for f in $(awk '$2 ~ /^nint_[a-z0-9_]+\.py$/ || $2 == "casos.json" || $2 == "modelos.json" || $2 == "ciclo-nodo.sh" {print $2}' "$N/SHA256SUMS"); do
+  for f in $(awk '$2 ~ /^nint_[a-z0-9_]+\.py$/ || $2 == "casos.json" || $2 == "modelos.json" || $2 == "ciclo-nodo.sh" || $2 == "NOVEDADES.json" {print $2}' "$N/SHA256SUMS"); do
     curl -fsSL --proto =https -o "$N/$f" "$URL/archivos/$f" 2>/dev/null || { ok=0; break; }
     [ "$(awk -v f="$f" '$2==f {print $1}' "$N/SHA256SUMS")" = "$(sha "$N/$f")" ] || { ok=0; log "huella distinta en $f: no se actualiza"; break; }
   done
-  # mv (no cp): este mismo ciclo-nodo.sh se está ejecutando y bash lo lee a trozos; mv lo cambia sin tocarlo.
-  [ $ok = 1 ] && { chmod 700 "$N/ciclo-nodo.sh" 2>/dev/null; for f in "$N/"*; do mv -f "$f" "$DIR/"; done; log "código del nodo actualizado"; }
+  [ $ok = 1 ] && { rm -rf "$P"; mv "$N" "$P"; log "versión nueva del código comprobada"; }
 fi
 rm -rf "$N"
+if [ -f "$P/SHA256SUMS" ]; then
+  RC=0; [ -f "$NOV" ] && { "$PY" "$NOV" decidir --datos "$DIR/datos" --codigo "$DIR"; RC=$?; }
+  if [ $RC = 0 ]; then
+    if "$PY" "$DIR/nint_codigo_firmado.py" verificar "$P/SHA256SUMS" "$P/SHA256SUMS.firma" --estado "$DIR/datos/codigo-serie" >/dev/null; then
+      # mv (no cp): este mismo ciclo-nodo.sh se está ejecutando y bash lo lee a trozos; mv lo cambia sin tocarlo.
+      chmod 700 "$P/ciclo-nodo.sh" 2>/dev/null; for f in "$P/"*; do mv -f "$f" "$DIR/"; done
+      rm -rf "$P" "$DIR/datos/pausa-actualizacion"; log "código del nodo actualizado"
+    else
+      rm -rf "$P"; log "la versión apartada ya no vale (más vieja que la instalada): se descarta"
+    fi
+  else
+    MSG="$("$PY" "$NOV" aviso --datos "$DIR/datos" --codigo "$DIR" --idioma "$(printf %.2s "${LANG:-en}")" 2>/dev/null)"
+    [ -n "$MSG" ] && { log "aviso: $MSG"; command -v notify-send >/dev/null 2>&1 && notify-send "NINT" "$MSG" 2>/dev/null; }
+    if [ $RC = 2 ]; then
+      touch "$DIR/datos/pausa-actualizacion"
+      log "en pausa: el plazo de la versión anterior terminó y falta aceptar la actualización (nint_novedades.py aceptar)"
+      exit 0
+    fi
+    rm -f "$DIR/datos/pausa-actualizacion"
+    log "actualización esperando permiso (revisar antes de actualizar): sigue con la versión actual"
+  fi
+else
+  rm -f "$DIR/datos/pausa-actualizacion"
+fi
 # Vigía del préstamo (una vez): cada minuto una consulta barata a la orden de préstamo (304 si no cambió), para
 # que el préstamo empiece en 1-2 minutos y no en el siguiente ciclo. Mismo modo que el ciclo (systemd, launchd o cron).
 if [ -f "$DIR/nint_presta.py" ] && [ ! -f "$DIR/datos/vigia-instalada" ]; then

@@ -92,6 +92,7 @@ cp "$B/SHA256SUMS.red.firma" "$W/app/nodo/SHA256SUMS.firma"
 cp "$AQUI/nint_store.py" "$W/app/"
 cp "$NODO/nint_copia.py" "$W/app/"            # 0.1.10: Copia y traspaso del nodo (lo usa la ventana)
 cp "$NODO/nint_pantalla.py" "$W/app/"         # 0.1.13: la ventana cabe en pantallas pequeñas (tamaño + barra)
+cp "$NODO/nint_novedades.py" "$W/app/"       # 0.1.16: aviso de versión nueva en la Store con su resumen firmado
 printf '%s' "$URL" > "$W/app/url"; printf '%s' "$VERSION" > "$W/app/version"
 cp "$AQUI"/assets/*.png "$W/assets/"        # logotipos dorados (dibujar_iconos.py)
 sed "s/__VERSION__/$VERSION/" "$AQUI/AppxManifest.xml" > "$W/AppxManifest.xml"

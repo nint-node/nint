@@ -1049,6 +1049,38 @@ def avisar_votaciones():
         poner_estado(votos_avisados=avisadas[-200:], abrir_votar=True)
 
 
+STORE_URL = "ms-windows-store://pdp/?productid=9PLGFDGQWCTS"
+AVISO_STORE = {"en": "There is a new NINT version ({v}) in the Microsoft Store. Open NINT to see what changes.",
+               "es": "Hay una versión nueva de NINT ({v}) en la Microsoft Store. Abre NINT para ver qué cambia."}
+MIRAR_STORE_CADA = 6 * 3600
+
+
+def mirar_version_store():
+    """La app de la Store no baja código: solo cambia cuando la Store la actualiza, y eso lo decide la persona en
+    los ajustes de la Store. Si la Store no la actualizó (más de 24 h después de publicarse), se avisa una vez con
+    lo que cambia (NOVEDADES.json, dentro de la lista firmada con la llave de código de NINT) y el enlace a GitHub.
+    La red admite la versión anterior 14 días (3 si cierra un agujero de seguridad)."""
+    e = leer_estado()
+    if time.time() - float(e.get("store_mirada") or 0) < MIRAR_STORE_CADA:
+        return
+    poner_estado(store_mirada=time.time())
+    import hashlib
+    import nint_novedades as NOV
+    h = sumas_firmadas().get(NOV.NOMBRE)
+    if not h:
+        return
+    datos = urllib.request.urlopen(URL + "/archivos/" + NOV.NOMBRE, timeout=30).read()
+    if hashlib.sha256(datos).hexdigest() != h:
+        log("NOVEDADES.json con huella distinta: no se usa")
+        return
+    nueva = NOV.windows_pendiente(datos, VERSION)
+    poner_estado(store_nueva=nueva)
+    if nueva and e.get("store_avisada") != nueva["windows"]:
+        if notificar("NINT", AVISO_STORE[ajustes()["idioma"]].format(v=nueva["windows"])):
+            log(f"aviso de versión nueva en la Store: {nueva['windows']}")
+        poner_estado(store_avisada=nueva["windows"])
+
+
 def ciclo():
     if (DATOS / "trasladado.json").exists():           # el nodo funciona ahora en otro equipo (Copia y traspaso)
         parar_presta()
@@ -1099,6 +1131,10 @@ def ciclo():
             avisar_votaciones()
         except Exception as exc:
             log(f"aviso de votaciones: {type(exc).__name__}: {exc}")
+    try:
+        mirar_version_store()
+    except Exception as exc:
+        log(f"versión de la Store: {type(exc).__name__}: {exc}")
     if not red_ok and alta == "offline":
         raise Fallo("network", "no se pudo hablar con la red")
     poner_estado(fase="waiting", error=None, error_detalle=None)
@@ -1311,6 +1347,9 @@ TEXTOS = {
         "waiting_node": "Waiting for your node",
         "sub_waiting_node": "Bring it here from Details → Backup and transfer, with its backup or a code. Changed your mind? Close NINT, open it again and choose «Start a new node».",
         "sub_moved": "This node now runs on another computer, so this one no longer works for it. You can uninstall NINT here, or bring the node back with Details → Backup and transfer.",
+        "store_new": "New version {v} in the Microsoft Store: {t}",
+        "store_until": "Your node keeps working with this version until {f}. To update, open the Store (or turn on its automatic updates).",
+        "store_open": "Open the Store", "store_see": "See on GitHub",
         "lang": "ES",
     },
     "es": {
@@ -1375,6 +1414,9 @@ TEXTOS = {
         "waiting_node": "Esperando tu nodo",
         "sub_waiting_node": "Tráelo desde Detalles → Copia y traspaso, con su copia o con un código. ¿Prefieres empezar uno nuevo? Cierra NINT, ábrelo otra vez y elige «Empezar un nodo nuevo».",
         "sub_moved": "Este nodo funciona ahora en otro equipo, así que este ya no trabaja para él. Puedes desinstalar NINT aquí, o volver a traer el nodo con Detalles → Copia y traspaso.",
+        "store_new": "Versión nueva {v} en la Microsoft Store: {t}",
+        "store_until": "Tu nodo sigue trabajando con esta versión hasta el {f}. Para actualizar, abre la Store (o enciende allí sus actualizaciones automáticas).",
+        "store_open": "Abrir la Store", "store_see": "Ver en GitHub",
         "lang": "EN",
     },
 }
@@ -1505,6 +1547,8 @@ def ventana():
         w["aviso"].pack(fill="x", pady=(10, 0))
         w["aviso_txt"] = etiqueta(w["aviso"], "", 10, NEGRO, wraplength=520, justify="left", padx=12, pady=8)
         w["aviso_btn"] = boton(w["aviso"], T("diag"), copiar_diagnostico)
+        w["store_btn"] = boton(w["aviso"], T("store_open"), lambda: os.startfile(STORE_URL) if os.name == "nt" else None)
+        w["gh_btn"] = boton(w["aviso"], T("store_see"), lambda: st.get("store_url") and webbrowser.open(st["store_url"]))
 
         # Números.
         nums = tk.Frame(cuerpo, bg=NEGRO); nums.pack(fill="x", pady=(12, 0))
@@ -1824,12 +1868,22 @@ def ventana():
             w["n_" + k].config(text=f"{v:,}".replace(",", " ") if isinstance(v, int) else "–")
         sem = e.get("nodos_semana")
         w["semana"].config(text=T("week").format(n=sem) if isinstance(sem, int) and sem > 0 else "")
-        # Aviso: error > mensaje pasajero > hito nuevo de la red.
-        texto, fondo_av, con_boton = "", None, False
+        # Aviso: error > mensaje pasajero > versión nueva en la Store > hito nuevo de la red.
+        texto, fondo_av, con_boton, con_store = "", None, False, False
+        nueva = e.get("store_nueva") if isinstance(e.get("store_nueva"), dict) else None
+        if nueva and [int(x) for x in re.findall(r"\d+", nueva.get("windows", "0"))] <= [int(x) for x in re.findall(r"\d+", VERSION)]:
+            nueva = None                                # la Store ya la actualizó
         if fase == "error":
             texto, fondo_av, con_boton = T("err_" + (e.get("error") or "other")), ROJO, True
         elif st["aviso"] and time.time() < st["aviso_hasta"]:
             texto, fondo_av = st["aviso"], ORO
+        elif nueva:
+            idi = ajustes()["idioma"]; lim = a_local(nueva.get("limite"))
+            texto = "✦  " + T("store_new").format(v=nueva.get("windows"), t=nueva.get(idi) or nueva.get("en", ""))
+            if lim:
+                texto += "\n" + T("store_until").format(f=fecha_corta(lim, idi))
+            fondo_av, con_store = ORO, True
+            st["store_url"] = nueva.get("enlace")
         else:
             n = e.get("nodos_red") or 0
             hito = max((h for h in HITOS if n >= h), default=0)
@@ -1846,8 +1900,13 @@ def ventana():
                 w["aviso_btn"].pack(side="right", padx=8, pady=6)
             else:
                 w["aviso_btn"].pack_forget()
+            if con_store:
+                w["gh_btn"].pack(side="right", padx=(0, 8), pady=6); w["store_btn"].pack(side="right", padx=8, pady=6)
+            else:
+                w["store_btn"].pack_forget(); w["gh_btn"].pack_forget()
         else:
             w["aviso"].config(bg=NEGRO); w["aviso_txt"].pack_forget(); w["aviso_btn"].pack_forget()
+            w["store_btn"].pack_forget(); w["gh_btn"].pack_forget()
         # Prestar memoria (encendido por defecto): ya no se pregunta en la ventana.
         w["lend_q"].pack_forget()   # sin pregunta (Sebastian, 12 dic): se informa en la ficha y se apaga en Ajustes
         # Invitación.

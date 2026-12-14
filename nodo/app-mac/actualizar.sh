@@ -38,6 +38,12 @@ except Exception:
 P
 )
 [ -n "${NUEVA:-}" ] || exit 0
+# 0.8: con «Revisar los cambios antes de actualizar», la app nueva espera a que la persona la acepte en la ventana
+# (nint_novedades.py deja «app-pendiente»; la ventana enseña qué cambia y el enlace a GitHub).
+if [ -f "$R/nint_novedades.py" ] && ! "$PY" "$R/nint_novedades.py" app-permitida --datos "$DATA" "$NUEVA"; then
+  log "hay una versión nueva ($NUEVA) esperando permiso: sigue con $INST"; exit 0
+fi
+rm -f "$DATA/app-pendiente"
 log "hay una versión nueva: $INST -> $NUEVA ($VAR)"
 D="$A/NINT-$NUEVA.dmg"
 curl -fsS --proto "$PROTO" --max-time 1800 -o "$D" "$DURL" 2>/dev/null || { log "no se pudo bajar $DURL"; rm -f "$D"; exit 0; }
