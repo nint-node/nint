@@ -18,7 +18,8 @@ func TestDefinitivePolicyTemplateIsAccepted(t *testing.T) {
 		TreasuryBps: 700, TreasuryAccount: sdk.AccAddress([]byte("protocol-treasury")).String(),
 		BridgeDebt: 70_000_000_000, BridgeFund: 70_000_000_000, LoanUnint: 1_500_000_000, PhiBps: 2900, AutoDeposit: true,
 		GenesisBorrowers: []string{sdk.AccAddress([]byte("invited-operator")).String()}}))
-	if engine.BridgeDebt(ctx) != 70_000_000_000 || engine.FundFree(ctx) != 70_000_000_000 {
+	// El invitado del génesis ya tiene su depósito de arranque: sale del fondo.
+	if engine.BridgeDebt(ctx) != 70_000_000_000 || engine.FundFree(ctx) != 70_000_000_000-1_500_000_000 {
 		t.Fatalf("debt %d free %d", engine.BridgeDebt(ctx), engine.FundFree(ctx))
 	}
 }

@@ -137,6 +137,14 @@ func (e Engine) initPolicy(ctx sdk.Context, p GenesisPolicy) error {
 			}
 		}
 		e.autoDeposits(ctx, nodes)
+		// Y a los operadores invitados del génesis aunque no tengan nodo con cuenta propia: su préstamo
+		// da peso de voto desde el primer bloque.
+		for _, g := range p.GenesisBorrowers {
+			if a, err := sdk.AccAddressFromBech32(g); err == nil {
+				autoDeposit(store, p, a)
+			}
+		}
+		e.checkBridge(store)
 	}
 	if p.BridgeDebt > 0 {
 		store.Set(bridgeDebtKey, binary.BigEndian.AppendUint64(nil, uint64(p.BridgeDebt)))

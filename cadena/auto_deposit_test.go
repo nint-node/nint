@@ -29,9 +29,14 @@ func TestAutomaticStarterDeposit(t *testing.T) {
 	genAcct := sdk.AccAddress([]byte("genesis-node-acct-01"))
 	engine.Accounts[gen] = genAcct
 	engine.Accounts["relayer"] = sdk.AccAddress([]byte("relayer-account-0001"))
+	invited := sdk.AccAddress([]byte("invited-operator-001"))
 	must(t, engine.Init(ctx, Head{Height: 0, Tip: "genesis"}))
 	must(t, engine.initPolicy(ctx, GenesisPolicy{Committee: []string{hex.EncodeToString(pub)}, Threshold: 1,
-		BridgeFund: 2 * L, LoanUnint: L, PhiBps: 2900, AutoDeposit: true}))
+		BridgeFund: 3 * L, LoanUnint: L, PhiBps: 2900, AutoDeposit: true, GenesisBorrowers: []string{invited.String()}}))
+	// Un operador invitado sin nodo en el génesis ya tiene depósito y voto desde el primer bloque.
+	if l, live := engine.LoanOf(ctx, invited); !live || !l.Genesis || engine.VoteWeight(ctx, invited) != L {
+		t.Fatalf("invited operator without deposit or vote: %+v %v %d", l, live, engine.VoteWeight(ctx, invited))
+	}
 
 	// Génesis: el nodo con cuenta propia ya tiene su depósito; la etiqueta "relayer" no es un nodo.
 	if l, live := engine.LoanOf(ctx, genAcct); !live || l.Granted != L || l.Virtual {
