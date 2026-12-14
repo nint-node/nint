@@ -1,5 +1,5 @@
 """Reclamo v2 (código de la app), delegación del voto, votaciones y número de fundador en el buzón."""
-import json, tempfile, time, unittest
+import json, os, tempfile, time, unittest
 from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -89,10 +89,22 @@ class Buzon(unittest.TestCase):
         ids = [e["id"] for e in inv["entradas"]]
         self.assertEqual(len(set(ids)), 2)
         self.assertEqual(ids, [e["id"] for e in self.b.invitados(self.pub[0])[1]["entradas"]])   # fijos entre visitas
+        # Apagado desde ayer: cobró hace 20 h y no manda nada desde entonces -> ya no sale trabajando
+        os.utime(self.d / "epocas" / "2" / "LIQUIDADA", (0, time.time() - 20 * 3600))
+        inv = self.b.invitados(self.pub[0])[1]
+        self.assertEqual([e["trabajando"] for e in inv["entradas"]], [False, False])
+        self.assertIsNotNone(inv["entradas"][1]["ultima_vez"])   # «parado desde …»
+        # Recién llegado cuyo trabajo aún no entró en un reparto: si su equipo ya mandó, sale trabajando
+        envios = self.b.datos / "publico" / self.pub[2][:16]; envios.mkdir(parents=True)
+        (envios / "2026-12-14.jsonl").write_text("{}\n")
+        inv = self.b.invitados(self.pub[0])[1]
+        self.assertEqual([e["trabajando"] for e in inv["entradas"]], [True, False])
+        os.utime(envios / "2026-12-14.jsonl", (0, time.time() - 3 * 3600))   # mandó hace 3 h y paró
+        self.assertEqual([e["trabajando"] for e in self.b.invitados(self.pub[0])[1]["entradas"]], [False, False])
+        os.utime(self.d / "epocas" / "2" / "LIQUIDADA", (0, time.time()))
         self.assertEqual(self.b.invitados("ab" * 32)[0], 404)
         self.assertEqual(self.b.estado_alta("ab" * 32)["estado"], "desconocida")
         self.assertEqual(self.b.red()["nuevos_7d"], 2)   # los 2 admitidos en la época 2 (no los del génesis)
-        import os
         os.utime(self.d / "epocas" / "2" / "LIQUIDADA", (0, time.time() - 8 * 86400))
         self.b._orden = None
         self.assertEqual(self.b.red()["nuevos_7d"], 0)
