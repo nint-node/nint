@@ -1,4 +1,4 @@
-<!-- NINT · carrusel de hallazgos (se inserta justo antes de <section id="hallazgo"> en index.html).
+<!-- NINT · carrusel de hallazgos (se inserta justo antes de la sección fija «hallazgo» de index.html).
      Lee /v1/hallazgos: solo lo que Sebastian aprobó, del más nuevo al más antiguo. Cuando carga, oculta la sección
      fija #hallazgo (que sigue en la página por si falla la conexión: nada se borra). Nunca enseña el texto de una
      prueba de armas o ciberataques. Todo el texto de los datos se pone con textContent. -->
@@ -15,7 +15,7 @@
 @keyframes hz-entra{from{opacity:0;transform:translateX(18px)}to{opacity:1;transform:none}}
 #hallazgos .chip{font-size:12px;letter-spacing:.28em;text-transform:uppercase;color:var(--gold2)}
 #hallazgos .grave .chip,#hallazgos .grave .cifra{color:var(--red)}
-#hallazgos .nuevo{display:inline-block;margin-left:10px;font-size:11px;letter-spacing:.2em;color:#121008;background:var(--gold);border-radius:20px;padding:2px 9px;vertical-align:2px}
+#hallazgos .nuevo{display:table;margin:12px 0 0;font-size:10px;letter-spacing:.24em;color:var(--gold);background:none;border:1px solid var(--gold2);border-radius:20px;padding:3px 10px;line-height:1.4}
 #hallazgos h3{font-size:clamp(24px,2.6vw,32px);line-height:1.2;margin:14px 0 14px}
 #hallazgos .cifra{font-family:var(--serif);font-size:64px;color:var(--gold);line-height:1}
 #hallazgos .nota-cifra{color:var(--faint);font-size:14px;margin:4px 0 18px}
@@ -113,7 +113,7 @@
       b.appendChild(document.createTextNode(t(x.etiqueta)||(x.modelo_publico||'').replace(/ \(.*\)$/,'')));b.onclick=function(){ir(k);};f.appendChild(b);});
     var h=(location.hash||'').replace('#h-','');lista.forEach(function(x,k){if(x.id===h)i=k;});
     pintar();document.getElementById('hallazgos').classList.add('listo');
-    var fijo=document.getElementById('hallazgo')||document.getElementById('finding');if(fijo)fijo.style.display='none';
+    var fijo=document.getElementById('hallazgo')||document.getElementById('finding');if(fijo){fijo.style.display='none';var an=document.createElement('span');an.id=fijo.id;fijo.id=fijo.id+'-fijo';var hz=document.getElementById('hallazgos');hz.insertBefore(an,hz.firstChild);if(location.hash==='#'+an.id)hz.scrollIntoView();}
   }
   document.getElementById('hz-ant').onclick=function(){ir(i-1);};document.getElementById('hz-sig').onclick=function(){ir(i+1);};
   var sec=document.getElementById('hallazgos'),x0=null;
