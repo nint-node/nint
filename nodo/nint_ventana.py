@@ -199,7 +199,7 @@ TEXTOS = {
         "upd_paused": "Your node is paused until you accept the update. You lose nothing: it works again a few minutes after you accept.",
         "upd_accept": "Accept", "upd_later": "Not now", "upd_accepted": "Accepted. It installs in a few minutes.",
         "paused_update": "Paused: update waiting for you",
-        "sub_paused_update": "You lose nothing. Accept the update below and it works again in a few minutes.",
+        "sub_paused_update": "You lose nothing. Accept the update in Settings and it works again in a few minutes.",
         "lang": "ES",
     },
     "es": {
@@ -285,7 +285,7 @@ TEXTOS = {
         "upd_paused": "Tu nodo está en pausa hasta que aceptes la actualización. No pierdes nada: vuelve a trabajar unos minutos después de aceptar.",
         "upd_accept": "Aceptar", "upd_later": "Ahora no", "upd_accepted": "Aceptada. Se instala en unos minutos.",
         "paused_update": "En pausa: falta aceptar la actualización",
-        "sub_paused_update": "No pierdes nada. Acepta la actualización abajo y vuelve a trabajar en unos minutos.",
+        "sub_paused_update": "No pierdes nada. Acepta la actualización en Ajustes y vuelve a trabajar en unos minutos.",
         "lang": "EN",
     },
 }
@@ -465,18 +465,6 @@ def ventana(P):
         boton(fila_lq, T("lend_yes"), lambda: decidir_prestar(True), primario=True).pack(side="left")
         boton(fila_lq, T("lend_no"), lambda: decidir_prestar(False)).pack(side="left", padx=(8, 0))
 
-        # Actualización esperando permiso («Revisar los cambios antes de actualizar», capa P.actualizacion()).
-        w["upd_sitio"] = tk.Frame(cuerpo, bg=NEGRO, height=1); w["upd_sitio"].pack(fill="x")
-        up = w["upd"] = tarjeta(cuerpo, padx=14, pady=10)
-        w["upd_titulo"] = etiqueta(up, "", 10, ORO, "bold"); w["upd_titulo"].pack(anchor="w")
-        w["upd_texto"] = etiqueta(up, "", 10, BLANCO, wraplength=640, justify="left"); w["upd_texto"].pack(anchor="w", pady=(4, 2))
-        w["upd_enlace"] = etiqueta(up, T("upd_see") + "  →", 10, ORO, cursor="hand2"); w["upd_enlace"].pack(anchor="w")
-        w["upd_enlace"].bind("<Button-1>", lambda _e: st.get("upd_url") and webbrowser.open(st["upd_url"]))
-        w["upd_plazo"] = etiqueta(up, "", 9, GRIS, wraplength=640, justify="left"); w["upd_plazo"].pack(anchor="w", pady=(6, 6))
-        fila_up = tk.Frame(up, bg=PANEL); fila_up.pack(anchor="w")
-        boton(fila_up, T("upd_accept"), aceptar_actualizacion, primario=True).pack(side="left")
-        w["upd_luego"] = boton(fila_up, T("upd_later"), luego_actualizacion); w["upd_luego"].pack(side="left", padx=(8, 0))
-
         # Invitación: pedir el código una vez; después, enseñar el propio para compartirlo.
         inv = w["inv"] = tarjeta(cuerpo, padx=14, pady=10); inv.pack(fill="x", pady=(12, 0))
         w["inv_pedir"] = tk.Frame(inv, bg=PANEL)
@@ -565,18 +553,6 @@ def ventana(P):
     def decidir_prestar(si: bool):
         P.poner_ajuste(prestar=si, prestar_avisado=True); refrescar()
 
-    def clave_upd(a: dict) -> str:
-        return f"{a.get('serie')}|{a.get('app')}"
-
-    def aceptar_actualizacion():
-        P.aceptar_actualizacion()
-        st["aviso"], st["aviso_hasta"] = T("upd_accepted"), time.time() + 8
-        st["upd_t"] = 0; refrescar()
-
-    def luego_actualizacion():
-        a = st.get("upd") or {}
-        P.poner_ajuste(actualizacion_oculta=clave_upd(a)); st["upd_t"] = 0; refrescar()
-
     def abrir_ajustes():
         v = tk.Toplevel(r, bg=NEGRO, padx=20, pady=16); v.title("NINT · " + T("settings")); v.resizable(False, False)
         var = tk.BooleanVar(value=bool(P.ajustes().get("solo_enchufado")))
@@ -594,9 +570,37 @@ def ventana(P):
             var_r = tk.BooleanVar(value=P.ajustes().get("revisar") is True)
             tk.Checkbutton(v, text=T("upd_review"), variable=var_r, bg=NEGRO, fg=BLANCO, selectcolor=PANEL,
                            activebackground=NEGRO, activeforeground=BLANCO, font=F(10),
-                           command=lambda: (P.poner_ajuste(revisar=var_r.get()), st.update(upd_t=0), refrescar())
+                           command=lambda: (P.poner_ajuste(revisar=var_r.get()), refrescar())
                            ).pack(anchor="w", pady=(14, 0))
             etiqueta(v, T("upd_review_note").format(d=getattr(P, "PLAZO_DIAS", 14)), 9, GRIS, justify="left").pack(anchor="w", pady=(6, 0))
+            # Lo pendiente de aceptar va aquí, discreto: nunca en la pantalla principal.
+            try:
+                a = P.actualizacion()
+            except Exception as exc:
+                P.log(f"ventana: actualización: {type(exc).__name__}: {exc}"); a = {}
+            if a.get("revisar") and ((a.get("pendiente") and not a.get("aceptada")) or a.get("app")):
+                caja = tk.Frame(v, bg=PANEL, padx=12, pady=10); caja.pack(fill="x", pady=(10, 0))
+                etiqueta(caja, "✦  " + T("upd_title_sec" if a.get("seguridad") else "upd_title"), 10, ORO, "bold").pack(anchor="w")
+                texto = a.get("texto") or ""
+                if a.get("app"):
+                    texto = T("upd_app").format(v=a["app"]) + ("\n" + texto if texto else "")
+                etiqueta(caja, texto, 10, BLANCO, wraplength=560, justify="left").pack(anchor="w", pady=(4, 2))
+                ver = etiqueta(caja, T("upd_see") + "  →", 10, ORO, cursor="hand2"); ver.pack(anchor="w")
+                ver.bind("<Button-1>", lambda _e: webbrowser.open(a.get("enlace") or "https://github.com/nint-node/nint"))
+                lim = a_local(a.get("limite")) if a.get("pendiente") and not a.get("aceptada") else None
+                if a.get("vencido"):
+                    plazo = T("upd_paused")
+                elif lim:
+                    plazo = T("upd_until").format(f=f"{lim.day} {MESES.get(P.ajustes()['idioma'], MESES['en'])[lim.month - 1]}, {lim.strftime('%H:%M')}")
+                else:
+                    plazo = T("upd_until_app")
+                etiqueta(caja, plazo, 9, ROJO if a.get("vencido") else GRIS, wraplength=560, justify="left").pack(anchor="w", pady=(6, 6))
+
+                def aceptar():
+                    P.aceptar_actualizacion()
+                    st["aviso"], st["aviso_hasta"] = T("upd_accepted"), time.time() + 8
+                    caja.destroy()
+                boton(caja, T("upd_accept"), aceptar, primario=True).pack(anchor="w")
         extra = getattr(P, "ajustes_extra", None)
         if extra:
             extra(v, ui)
@@ -885,37 +889,6 @@ def ventana(P):
             w["aviso"].config(bg=NEGRO); w["aviso_txt"].pack_forget(); w["aviso_btn"].pack_forget()
         # Prestar memoria (encendido por defecto): ya no se pregunta en la ventana.
         w["lend_q"].pack_forget()   # sin pregunta (Sebastian, 12 dic): se informa en la ficha y se apaga en Ajustes
-        # Actualización esperando permiso (se mira como mucho cada 30 s).
-        if hasattr(P, "actualizacion") and time.time() - st.get("upd_t", 0) > 30:
-            try:
-                st["upd"] = P.actualizacion()
-            except Exception as exc:
-                P.log(f"ventana: actualización: {type(exc).__name__}: {exc}"); st["upd"] = None
-            st["upd_t"] = time.time()
-        a = st.get("upd") or {}
-        espera = a.get("revisar") and ((a.get("pendiente") and not a.get("aceptada")) or a.get("app"))
-        if espera and (a.get("vencido") or P.ajustes().get("actualizacion_oculta") != clave_upd(a)):
-            w["upd_titulo"].config(text="✦  " + T("upd_title_sec" if a.get("seguridad") else "upd_title"))
-            texto = a.get("texto") or ""
-            if a.get("app"):
-                texto = T("upd_app").format(v=a["app"]) + ("\n" + texto if texto else "")
-            w["upd_texto"].config(text=texto)
-            st["upd_url"] = a.get("enlace")
-            lim = a_local(a.get("limite")) if a.get("pendiente") and not a.get("aceptada") else None
-            if a.get("vencido"):
-                plazo = T("upd_paused")
-            elif lim:
-                plazo = T("upd_until").format(f=f"{lim.day} {MESES.get(P.ajustes()['idioma'], MESES['en'])[lim.month - 1]}, {lim.strftime('%H:%M')}")
-            else:
-                plazo = T("upd_until_app")
-            w["upd_plazo"].config(text=plazo, fg=ROJO if a.get("vencido") else GRIS)
-            if a.get("vencido"):
-                w["upd_luego"].pack_forget()
-            else:
-                w["upd_luego"].pack(side="left", padx=(8, 0))
-            w["upd"].pack(fill="x", pady=(12, 0), after=w["upd_sitio"])
-        else:
-            w["upd"].pack_forget()
         # Invitación.
         inv = e.get("invitacion") or {}
         if fase == "waiting_node":                      # su nodo ya tiene invitador: aquí no se pregunta

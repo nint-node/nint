@@ -4,8 +4,8 @@ Por defecto el nodo se pone al día solo, como siempre. Quien marca «Revisar lo
 (fichero «revisar-actualizaciones» en su carpeta de datos) ya no recibe código nuevo sin su permiso:
   1. El ciclo baja la versión nueva y la comprueba (firma de NINT y huellas), pero la deja aparte en
      «codigo.pendiente/» sin usarla.
-  2. Aviso del sistema (una vez por versión) y, en la ventana, qué cambia en palabras sencillas, el enlace
-     a GitHub y los botones «Aceptar» / «Ahora no».
+  2. Aviso del sistema (una vez por versión) y, en Ajustes de la ventana (nunca en la pantalla principal), qué cambia en palabras sencillas, el enlace
+     a GitHub y el botón «Aceptar».
   3. Mientras no acepta, el nodo sigue trabajando y cobrando con su versión: la red admite la anterior
      durante PLAZO_DIAS (14) desde que se publicó la nueva (PLAZO_SEGURIDAD, 3, si cierra un agujero de
      seguridad, y el aviso lo dice). Pasado el plazo el nodo se pone en pausa: no trabaja ni cobra, pero no
@@ -210,10 +210,10 @@ def aviso(datos: Path, codigo: Path, idioma: str = "es", ahora: dt.datetime | No
     (Path(datos) / AVISADA).write_text(clave)
     es = idioma == "es"
     if e["vencido"]:
-        return ("Tu nodo de NINT está en pausa hasta que aceptes la actualización. Abre NINT para ver qué cambia."
-                if es else "Your NINT node is paused until you accept the update. Open NINT to see what changes.")
-    t = ("Hay una actualización de NINT. Abre NINT para ver qué cambia y aceptarla." if es
-         else "There is a NINT update. Open NINT to see what changes and accept it.")
+        return ("Tu nodo de NINT está en pausa hasta que aceptes la actualización. Mira qué cambia en NINT → Ajustes."
+                if es else "Your NINT node is paused until you accept the update. See what changes in NINT → Settings.")
+    t = ("Hay una actualización de NINT. Mira qué cambia en NINT → Ajustes." if es
+         else "There is a NINT update. See what changes in NINT → Settings.")
     if e["seguridad"]:
         t += (" Cierra un agujero de seguridad: tu versión vale 3 días." if es
               else " It closes a security hole: your version is valid for 3 days.")

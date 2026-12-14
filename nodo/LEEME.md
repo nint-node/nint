@@ -50,15 +50,15 @@ Quien prefiera revisar cada cambio marca en la app **Ajustes → «Revisar los c
 `python nint_novedades.py revisar --datos datos si`). Desde entonces:
 
 - La versión nueva se baja y se comprueba, pero se queda apartada sin usarse.
-- Llega un aviso del sistema y la ventana enseña qué cambia en palabras sencillas, el enlace a GitHub y los botones
-  **Aceptar** / **Ahora no** (en Linux: `python nint_novedades.py estado --datos datos --codigo .` y `… aceptar --datos datos`).
+- Llega un aviso del sistema y en **Ajustes** (nunca en la pantalla principal) se ve qué cambia en palabras sencillas,
+  el enlace a GitHub y el botón **Aceptar** (en Linux: `python nint_novedades.py estado --datos datos --codigo .` y `… aceptar --datos datos`).
 - Mientras no acepta, el nodo sigue trabajando y cobrando con su versión durante **14 días** desde que se publicó la
   nueva (**3 días** si cierra un agujero de seguridad; el aviso lo dice). Pasado el plazo se pone en pausa: no trabaja
   ni cobra, pero no pierde nada ni recibe multas. Al aceptar vuelve a trabajar en el siguiente ciclo. Nunca se instala
   nada a la fuerza.
 - La app de Windows no baja código: cambia solo con la Microsoft Store, y allí decide la persona (actualizaciones
-  automáticas de la Store). Si la Store no la ha actualizado un día después de publicarse una versión, la app avisa con
-  el resumen, el enlace a GitHub y un botón para abrir la Store.
+  automáticas de la Store). Con la misma casilla en Ajustes, la app avisa de cada versión nueva y enseña en Ajustes
+  el resumen, el enlace a GitHub y un botón para abrir la Store. Sin la casilla no se enseña nada.
 
 El resumen va en `NOVEDADES.json`, dentro de `SHA256SUMS`, así que lo cubre la misma firma que el código: un servidor
 tomado no puede enseñar un resumen falso. **Regla para publicar**: toda versión lleva su entrada
