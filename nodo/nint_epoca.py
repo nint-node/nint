@@ -418,8 +418,11 @@ def pagos_emision(params: dict, hora: int, epocas_prev: list, detalle: dict, ext
     em = emision_mod()
     previo = estado_emision_previo(params, hora, epocas_prev)
     validos, faltas = {}, []
+    reservas = dict(previo.get("reservas") or {})   # ver abajo: estas ya tienen su parte apartada en su época
     for rid in sorted(detalle):
         d = detalle[rid]
+        if rid in reservas:
+            continue
         if d["decision"] == "valida":
             for k, x in s.repartir(d).items():   # partida: también cobran quienes prestaron memoria
                 validos[k] = validos.get(k, 0) + x
@@ -429,8 +432,52 @@ def pagos_emision(params: dict, hora: int, epocas_prev: list, detalle: dict, ext
         validos[nodo] = validos.get(nodo, 0) + u
     faltas += [{"autor": a, "u": u, "completo": c} for a, u, c in extra_faltas]
     u_faltas = sum(d["u"] for d in faltas)
-    pagos, estado = em.pagar(previo, hora, validos, u_faltas)
-    multas = {}
+    # Modelo partido (red definitiva): una respuesta partida que queda pendiente se lleva YA su parte de esta época,
+    # apartada en «reservas» (rid -> unint): cuenta en el denominador como una falta (no la cobran los demás) y su parte
+    # de bonificación sale ahora de la bolsa. Cuando se comprueba, épocas después, se paga ese importe fijo, aparte del
+    # calendario de esa época; si se rechaza, vuelve al reparto de la época en que se resuelve. No se crea NINT.
+    nuevas = {rid: detalle[rid]["u"] for rid in sorted(detalle) if detalle[rid].get("partido")
+              and detalle[rid]["decision"] == "pendiente" and rid not in reservas}
+    u_nuevas = sum(nuevas.values())
+    pagos, estado = em.pagar(previo, hora, validos, u_faltas + u_nuevas)
+    if nuevas:
+        base = estado["tope"] * 80 // (100 * em.T_MAX)
+        tarifa = estado["tope"] * 20 // 100 * em.R // estado["N"]
+        den = sum(validos.values()) + u_faltas + u_nuevas
+        for rid, u in nuevas.items():
+            bono = min(tarifa * u // em.R, estado["bonif"])
+            estado["bonif"] -= bono
+            reservas[rid] = base * u // den + bono
+    pagadas, vuelven, multas_res = {}, 0, {}
+    for rid in sorted(reservas):
+        d = detalle.get(rid)
+        if d is None or rid in nuevas or d["decision"] in ("pendiente", "retenida", "escalada"):
+            continue
+        x = reservas.pop(rid)
+        if d["decision"] == "valida":
+            for k, v in s.repartir(dict(d, u=x)).items():   # el importe apartado, repartido como la U
+                pagadas[k] = pagadas.get(k, 0) + v
+        else:                                               # rechazada o anulada: vuelve a la bolsa de esta época
+            vuelven += x
+            if d["decision"] == "falta":                    # multa sobre lo que se apartó (r_e de su época)
+                multas_res[d["autor"]] = multas_res.get(d["autor"], 0) + x * (s.MULTA_COMPLETO if d["completo"] else s.MULTA_NORMAL)
+    if vuelven:
+        u_val = sum(validos.values())
+        if u_val:
+            for k, u in validos.items():
+                pagos[k] = pagos.get(k, 0) + vuelven * u // u_val
+        else:
+            estado["exc"] += vuelven
+    for k, v in pagadas.items():
+        pagos[k] = pagos.get(k, 0) + v
+    pagos = {k: v for k, v in sorted(pagos.items()) if v > 0}
+    if reservas or "reservas" in previo:
+        estado["reservas"] = dict(sorted(reservas.items()))
+    if pagadas:
+        estado["reservas_pagadas"] = sum(pagadas.values())   # fuera del calendario de esta época (y de su tope)
+    else:
+        estado.pop("reservas_pagadas", None)
+    multas = dict(multas_res)
     for d in faltas:   # X = 29 x r_e (muestra normal, v0.4.3) o X_c = r_e (muestreo completo)
         r = em.pago_estimado(previo, hora, d["u"], sum(validos.values()) + u_faltas, int(params.get("tau_bps", 700)))
         multas[d["autor"]] = multas.get(d["autor"], 0) + r * (s.MULTA_COMPLETO if d["completo"] else s.MULTA_NORMAL)
