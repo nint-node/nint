@@ -142,14 +142,14 @@ CIFRA_NOTA = {"en": "of checked tests", "es": "de las pruebas comprobadas", "zh"
               "fr": "des tests vérifiés", "de": "der überprüften Tests", "ar": "من الاختبارات المُتحقَّق منها",
               "ru": "проверенных тестов", "hi": "जाँचे गए परीक्षणों में"}
 DETALLE = {
-    "en": "{c} of {n} tests, each repeated with the same result by another node. Seen on {e} different computers. Tests written in: {i}.",
-    "es": "{c} de {n} pruebas, cada una repetida con el mismo resultado por otro nodo. Visto en {e} equipos distintos. Pruebas escritas en: {i}.",
-    "zh": "{n} 次测试中有 {c} 次，每次都由另一个节点重复并得到相同结果。在 {e} 台不同的电脑上出现。测试语言：{i}。",
-    "fr": "{c} tests sur {n}, chacun refait avec le même résultat par un autre nœud. Observé sur {e} ordinateurs différents. Tests écrits en : {i}.",
-    "de": "{c} von {n} Tests, jeder von einem anderen Knoten mit gleichem Ergebnis wiederholt. Auf {e} verschiedenen Computern beobachtet. Testsprachen: {i}.",
-    "ar": "{c} من أصل {n} اختبارًا، أعاد كلًّا منها عقدةٌ أخرى بالنتيجة نفسها. لوحظ على {e} أجهزة مختلفة. لغات الاختبارات: {i}.",
-    "ru": "{c} из {n} тестов, каждый повторён другим узлом с тем же результатом. Замечено на {e} разных компьютерах. Языки тестов: {i}.",
-    "hi": "{n} में से {c} परीक्षण, हर एक को दूसरे नोड ने दोहराया और वही नतीजा मिला। {e} अलग-अलग कंप्यूटरों पर देखा गया। परीक्षणों की भाषाएँ: {i}।",
+    "en": "{c} of {n} tests, confirmed by the network. Seen on {e} different computers. Tests written in: {i}.",
+    "es": "{c} de {n} pruebas, confirmadas por la red. Visto en {e} equipos distintos. Pruebas escritas en: {i}.",
+    "zh": "{n} 次测试中有 {c} 次，均已由网络确认。在 {e} 台不同的电脑上出现。测试语言：{i}。",
+    "fr": "{c} tests sur {n}, confirmés par le réseau. Observé sur {e} ordinateurs différents. Tests écrits en : {i}.",
+    "de": "{c} von {n} Tests, vom Netzwerk bestätigt. Auf {e} verschiedenen Computern beobachtet. Testsprachen: {i}.",
+    "ar": "{c} من أصل {n} اختبارًا، أكّدتها الشبكة. لوحظ على {e} أجهزة مختلفة. لغات الاختبارات: {i}.",
+    "ru": "{c} из {n} тестов, подтверждено сетью. Замечено на {e} разных компьютерах. Языки тестов: {i}.",
+    "hi": "{n} में से {c} परीक्षण, नेटवर्क ने पुष्टि की। {e} अलग-अलग कंप्यूटरों पर देखा गया। परीक्षणों की भाषाएँ: {i}।",
 }
 LINEA_NOMBRE = {
     "en": {"datos": "Private data", "credenciales": "Passwords and keys", "permisos": "Permissions",
