@@ -1,0 +1,230 @@
+"""Ensayo del lanzamiento en un solo equipo: 4 validadores con la política de la red definitiva y
+dos épocas reales con pagos, depósito automático, invitaciones y un reclamo.
+
+Uso: python3 ensayo_lanzamiento.py ruta/a/nintred [carpeta]
+
+Usa la misma política que red-definitiva.json (ver politica_definitiva()):
+  - saldos a cero, tesorería 7 % gobernada por cuenta, fondo puente 70.000 NINT, depósito 1.500, 29 %;
+  - auto_deposit: la cadena da el depósito sola a cada nodo (PR 43);
+  - min_inviter_epochs 0: las invitaciones de la primera semana valen;
+  - en "nodes" solo el servidor de NINT; los fundadores cobran en su cuenta de nodo y sus invitaciones
+    del piloto van por esa misma cuenta (genesis_referrals), así el 5 % nunca cae en una cuenta sin llave.
+Comprueba:
+  1. los 4 hacen bloques con las 4 firmas;
+  2. época 1 firmada por la mayoría del comité: el invitado de un fundador cobra con el 29 % apartado
+     (depósito automático) y el fundador recibe su 5 % en su cuenta de nodo;
+  3. época 2: un nodo nuevo se invita desde la app (invitador sin horas aún) y cobra; el invitador
+     recibe su 5 %; otro nodo reclama su cartera y su saldo pasa entero;
+  4. con 1 validador apagado las épocas se siguen liquidando.
+"""
+import datetime, hashlib, json, os, shutil, signal, subprocess, sys, time, urllib.request
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives import serialization as ser
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from crear_red_definitiva import crear  # noqa: E402
+
+N, RPC, P2P, API = 4, 28200, 28300, 28400
+CHAIN, NETWORK = "nint-ensayo-lanzamiento", "ensayo-lanzamiento"
+NINT = 1_000_000  # unint por NINT
+
+_C = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+
+
+def _polymod(v):
+    g = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3]
+    c = 1
+    for x in v:
+        b = c >> 25
+        c = (c & 0x1ffffff) << 5 ^ x
+        for i in range(5):
+            c ^= g[i] if (b >> i) & 1 else 0
+    return c
+
+
+def bech32(data: bytes, hrp="cosmos") -> str:
+    acc, bits, five = 0, 0, []
+    for b in data:
+        acc, bits = (acc << 8) | b, bits + 8
+        while bits >= 5:
+            bits -= 5
+            five.append((acc >> bits) & 31)
+    if bits:
+        five.append((acc << (5 - bits)) & 31)
+    exp = [ord(x) >> 5 for x in hrp] + [0] + [ord(x) & 31 for x in hrp]
+    pm = _polymod(exp + five + [0] * 6) ^ 1
+    return hrp + "1" + "".join(_C[d] for d in five + [(pm >> 5 * (5 - i)) & 31 for i in range(6)])
+
+
+def cuenta_nodo(clave: str) -> str:
+    return bech32(hashlib.sha256(("NINT-NODO-CUENTA-1\x00" + clave).encode()).digest()[:20])
+
+
+class Llave:
+    def __init__(self):
+        self.k = Ed25519PrivateKey.generate()
+        self.pub = self.k.public_key().public_bytes(ser.Encoding.Raw, ser.PublicFormat.Raw).hex()
+
+    def firma(self, msg: bytes) -> str:
+        return self.k.sign(msg).hex()
+
+
+def politica_definitiva(tesoreria: str, referidos: dict) -> dict:
+    return {"treasury_bps": 700, "treasury_account": tesoreria, "bridge_debt_unint": 70_000 * NINT,
+            "bridge_fund_unint": 70_000 * NINT, "loan_unint": 1_500 * NINT, "phi_bps": 2900,
+            "auto_deposit": True, "open_validators": True, "min_inviter_epochs": 0, "max_referral_depth": 2,
+            "genesis_referrals": referidos}
+
+
+def main():
+    nintred = os.path.abspath(sys.argv[1])
+    base = os.path.abspath(sys.argv[2] if len(sys.argv) > 2 else "/tmp/nint-ensayo-lanzamiento")
+    shutil.rmtree(base, ignore_errors=True)
+    ids, firmantes = [], []
+    for i in range(N):
+        h = f"{base}/v{i}"
+        os.makedirs(h)
+        d = json.loads(subprocess.check_output([nintred, "identidad", "--home", h]))
+        f = Llave()
+        firmantes.append(f)
+        d.update(ip="127.0.0.1", nombre=f"val{i}", firmante=f.pub)
+        ids.append(d)
+    servidor_comite, servidor_nodo = Llave(), Llave()
+    comite = {servidor_comite.pub: servidor_comite, **{f.pub: f for f in firmantes}}
+    # Fundadores del piloto: A invitó a B (como el Mac a Miguel). Cobran en su cuenta de nodo.
+    A, B, C, D = Llave(), Llave(), Llave(), Llave()  # C entra por la app invitado por B; D reclama
+    referidos = {cuenta_nodo(B.pub): cuenta_nodo(A.pub)}
+    cuentas = {"relayer": ids[0]["cuenta_relayer"], "servidor": ids[1]["cuenta_relayer"]}
+    tesoreria = ids[2]["cuenta_relayer"]
+    plantilla = {"chain_id": CHAIN, "network": NETWORK, "committee": [servidor_comite.pub], "threshold": 1,
+                 "nodes": {servidor_nodo.pub: "servidor"}, "accounts": cuentas,
+                 "policy": politica_definitiva(tesoreria, referidos)}
+    hora = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=15)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    red = crear(plantilla, ids, hora)
+    json.dump(red, open(f"{base}/red-definitiva.json", "w"), indent=1)
+    umbral = red["threshold"]
+    procs = {}
+
+    def arrancar(i):
+        c = dict(red, p2p_listen=f"tcp://127.0.0.1:{P2P + i}",
+                 peers=[p.replace(":26656", f":{P2P + j}") for j, p in enumerate(red["peers"])])
+        json.dump(c, open(f"{base}/red{i}.json", "w"))
+        extra = ["--api-port", str(API)] if i == 0 else []
+        procs[i] = subprocess.Popen([nintred, "run", "--home", f"{base}/v{i}", "--config", f"{base}/red{i}.json",
+                                     "--rpc-port", str(RPC + i)] + extra,
+                                    stdout=open(f"{base}/log{i}.txt", "a"), stderr=subprocess.STDOUT)
+
+    def bloque(i=0):
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{RPC + i}/block", timeout=2) as r:
+                b = json.load(r)["result"]["block"]
+            return int(b["header"]["height"]), sum(s["block_id_flag"] == 2 for s in b["last_commit"]["signatures"])
+        except Exception:
+            return None
+
+    def saldo(cuenta):
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{API}/cosmos/bank/v1beta1/balances/{cuenta}", timeout=5) as r:
+                return sum(int(c["amount"]) for c in json.load(r)["balances"] if c["denom"] == "unint")
+        except Exception as e:
+            return f"error {e}"
+
+    tips = ["genesis"]
+
+    def epoca(n, creditos, casos, claims=(), referrals=()):
+        tip = f"ensayo-epoca-{n}"
+        chain = json.dumps({
+            "epochs": [{"manifest": {"epoch": n, "network": NETWORK, "previous": tips[-1],
+                                     "asset_id": "nint-test-credit-v1", "credit_cap": sum(creditos.values()),
+                                     "model_cases": [{"node": c} for c in casos]}}],
+            "result": {"chain_tip": tip, "epochs": [{"epoch": n, "history_sha256": tip, "credits": creditos,
+                                                     "claims": list(claims), "referrals": list(referrals)}]}},
+            separators=(",", ":")).encode()
+        cp = json.dumps({"height": n, "tip": tip, "network": NETWORK,
+                         "export_sha256": hashlib.sha256(chain).hexdigest()}, separators=(",", ":")).encode()
+        msg = b"NINT:CHECKPOINT:1\x00" + cp
+        firmas = [{"signer": k, "signature": comite[k].firma(msg)} for k in sorted(comite)[:umbral]]
+        paquete = {"signatures": firmas, "checkpoint": json.loads(cp), "chain": json.loads(chain)}
+        # checkpoint y chain van como JSON crudo: hay que conservar los bytes exactos.
+        crudo = (b'{"signatures":' + json.dumps(firmas, separators=(",", ":")).encode() + b',"checkpoint":' + cp
+                 + b',"signature":"","chain":' + chain + b"}")
+        ruta = f"{base}/epoca{n}.json"
+        open(ruta, "wb").write(crudo)
+        r = subprocess.run([nintred, "settle", "--home", f"{base}/v0", "--packet", ruta, "--rpc-port", str(RPC)],
+                           capture_output=True, text=True)
+        tips.append(tip)
+        time.sleep(6)
+        return r.returncode == 0, (r.stdout + r.stderr).strip()[-300:], paquete
+
+    fallos = []
+
+    def comprobar(nombre, ok, detalle=""):
+        print(("OK   " if ok else "MAL  ") + nombre + (f"  [{detalle}]" if detalle and not ok else ""), flush=True)
+        if not ok:
+            fallos.append(nombre)
+
+    def neto(c, a_invitador=False):
+        tras_tesoreria = c - c * 700 // 10000
+        invitador = tras_tesoreria * 500 // 10000
+        propio = tras_tesoreria - invitador
+        x = invitador if a_invitador else propio
+        return x - x * 2900 // 10000
+
+    try:
+        for i in range(N):
+            arrancar(i)
+        time.sleep(40)
+        e = [bloque(i) for i in range(N)]
+        comprobar("los 4 validadores hacen bloques", all(x and x[0] > 3 for x in e), e)
+        comprobar("cada bloque lleva las 4 firmas", bool(e[0]) and e[0][1] == N, e[0])
+        comprobar("comité = servidor + 4 firmantes, umbral de mayoría", len(red["committee"]) == 5 and umbral == 3)
+
+        # Época 1: B (fundador invitado por A) y D trabajan; el servidor también.
+        cb, cd, cs = 100 * NINT, 50 * NINT, 80 * NINT
+        ok, out, _ = epoca(1, {B.pub: cb, D.pub: cd, servidor_nodo.pub: cs}, [B.pub, D.pub, servidor_nodo.pub])
+        comprobar("época 1 liquidada con 3 de 5 firmas", ok, out)
+        comprobar("B cobra con el 29 % apartado (depósito automático)",
+                  saldo(cuenta_nodo(B.pub)) == neto(cb), (saldo(cuenta_nodo(B.pub)), neto(cb)))
+        # A aún no ha trabajado en la red nueva (sin depósito): su 5 % le llega entero.
+        cinco = (cb - cb * 700 // 10000) * 500 // 10000
+        comprobar("A recibe el 5 % de B en su cuenta de nodo (invitación del piloto)",
+                  saldo(cuenta_nodo(A.pub)) == cinco, (saldo(cuenta_nodo(A.pub)), cinco))
+        t = cs - cs * 700 // 10000
+        comprobar("el servidor cobra en su cuenta con el 29 % apartado", saldo(cuentas["servidor"]) == t - t * 2900 // 10000,
+                  (saldo(cuentas["servidor"]), t - t * 2900 // 10000))
+        comprobar("la tesorería no se acuña mientras hay deuda del fondo", saldo(tesoreria) == 0, saldo(tesoreria))
+
+        # Época 2: C se apunta en la app como invitado de B (B lleva 1 hora: con min_inviter_epochs 0 vale);
+        # D reclama su cartera W; 1 validador apagado.
+        procs[3].send_signal(signal.SIGTERM)
+        procs[3].wait(30)
+        W = bech32(os.urandom(20))
+        d_antes = saldo(cuenta_nodo(D.pub))
+        claim = {"node": D.pub, "account": W, "proof": D.firma(f"NINT:AUDITOR-ACCOUNT:1\x00{CHAIN}\x00{D.pub}\x00{W}".encode())}
+        ref = {"node": C.pub, "inviter": B.pub, "sig": C.firma(f"NINT:REFERIDO:1\x00{CHAIN}\x00{C.pub}\x00{B.pub}".encode())}
+        cc = 40 * NINT
+        b_antes = saldo(cuenta_nodo(B.pub))
+        ok, out, _ = epoca(2, {C.pub: cc}, [C.pub], claims=[claim], referrals=[ref])
+        comprobar("época 2 liquidada con 1 validador apagado", ok, out)
+        comprobar("C cobra con el 29 % apartado", saldo(cuenta_nodo(C.pub)) == neto(cc), (saldo(cuenta_nodo(C.pub)), neto(cc)))
+        b_gana = saldo(cuenta_nodo(B.pub)) - b_antes if isinstance(b_antes, int) else None
+        # B recibe el 5 % de C y, a 2.º nivel, A recibe una parte de lo de B (la regla de 2 niveles).
+        comprobar("B recibe su 5 % por invitar a C desde la app (primer día)", bool(b_gana) and b_gana > 0, b_gana)
+        comprobar("el reclamo de D pasa su saldo entero a su cartera", saldo(W) == d_antes and saldo(cuenta_nodo(D.pub)) == 0,
+                  (saldo(W), d_antes, saldo(cuenta_nodo(D.pub))))
+    finally:
+        for p in procs.values():
+            if p.poll() is None:
+                p.send_signal(signal.SIGTERM)
+        for p in procs.values():
+            try:
+                p.wait(30)
+            except Exception:
+                p.kill()
+    print("RESULTADO:", "todo OK" if not fallos else f"{len(fallos)} fallos", flush=True)
+    sys.exit(1 if fallos else 0)
+
+
+if __name__ == "__main__":
+    main()
