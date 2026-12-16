@@ -1,7 +1,8 @@
-"""Ensayo del lanzamiento en un solo equipo: 4 validadores con la política de la red definitiva y
-dos épocas reales con pagos, depósito automático, invitaciones y un reclamo.
+"""Ensayo del lanzamiento en un solo equipo: 2 validadores (o 4 con NINT_VALIDADORES=4) con la política
+de la red definitiva y dos épocas reales con pagos, depósito automático, invitaciones y un reclamo.
 
 Uso: python3 ensayo_lanzamiento.py ruta/a/nintred [carpeta]
+Con 2 validadores el comité de pagos son solo sus 2 firmantes (sin el servidor) y firman los dos.
 
 Usa la misma política que red-definitiva.json (ver politica_definitiva()):
   - saldos a cero, tesorería 7 % gobernada por cuenta, fondo puente 70.000 NINT, depósito 1.500, 29 %;
@@ -11,12 +12,12 @@ Usa la misma política que red-definitiva.json (ver politica_definitiva()):
   - en "nodes" solo el servidor de NINT; los fundadores cobran en su cuenta de nodo y sus invitaciones
     del piloto van por esa misma cuenta (genesis_referrals), así el 5 % nunca cae en una cuenta sin llave.
 Comprueba:
-  1. los 4 hacen bloques con las 4 firmas;
+  1. todos hacen bloques con todas las firmas; con 2, una época con 1 sola firma no se paga;
   2. época 1 firmada por la mayoría del comité: el invitado de un fundador cobra con el 29 % apartado
      (depósito automático) y el fundador recibe su 5 % en su cuenta de nodo;
   3. época 2: un nodo nuevo se invita desde la app (invitador sin horas aún) y cobra; el invitador
      recibe su 5 %; otro nodo reclama su cartera y su saldo pasa entero;
-  4. con 1 validador apagado las épocas se siguen liquidando.
+  4. con 4, 1 validador apagado no para nada; con 2, la red se para y sigue al volver, sin perder nada.
 """
 import datetime, hashlib, json, os, shutil, signal, subprocess, sys, time, urllib.request
 
@@ -26,7 +27,10 @@ from cryptography.hazmat.primitives import serialization as ser
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from crear_red_definitiva import crear  # noqa: E402
 
-N, RPC, P2P, API = 4, 28200, 28300, 28400
+# NINT_VALIDADORES=2: arranque con 2 validadores y comité de pagos = solo sus 2 firmantes (los dos firman).
+N = int(os.environ.get("NINT_VALIDADORES", "2"))
+DOS = N < 4
+RPC, P2P, API = 28200, 28300, 28400
 CHAIN, NETWORK = "nint-ensayo-lanzamiento", "ensayo-lanzamiento"
 NINT = 1_000_000  # unint por NINT
 
@@ -93,17 +97,17 @@ def main():
         d.update(ip="127.0.0.1", nombre=f"val{i}", firmante=f.pub, nodo=nodos_val[i].pub)
         ids.append(d)
     servidor_comite, servidor_nodo = Llave(), Llave()
-    comite = {servidor_comite.pub: servidor_comite, **{f.pub: f for f in firmantes}}
+    comite = {f.pub: f for f in firmantes} if DOS else {servidor_comite.pub: servidor_comite, **{f.pub: f for f in firmantes}}
     # Fundadores del piloto: A invitó a B (como el Mac a Miguel). Cobran en su cuenta de nodo.
     A, B, C, D = Llave(), Llave(), Llave(), Llave()  # C entra por la app invitado por B; D reclama
     referidos = {cuenta_nodo(B.pub): cuenta_nodo(A.pub)}
     cuentas = {"relayer": ids[0]["cuenta_relayer"], "servidor": ids[1]["cuenta_relayer"]}
-    tesoreria = ids[2]["cuenta_relayer"]
+    tesoreria = bech32(os.urandom(20))  # cuenta propia de la tesorería
     plantilla = {"chain_id": CHAIN, "network": NETWORK, "committee": [servidor_comite.pub], "threshold": 1,
                  "nodes": {servidor_nodo.pub: "servidor"}, "accounts": cuentas,
                  "policy": politica_definitiva(tesoreria, referidos)}
     hora = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=15)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    red = crear(plantilla, ids, hora)
+    red = crear(plantilla, ids, hora, minimo=N, solo_validadores=DOS)
     json.dump(red, open(f"{base}/red-definitiva.json", "w"), indent=1)
     umbral = red["threshold"]
     procs = {}
@@ -134,7 +138,7 @@ def main():
 
     tips = ["genesis"]
 
-    def epoca(n, creditos, casos, claims=(), referrals=()):
+    def epoca(n, creditos, casos, claims=(), referrals=(), n_firmas=None):
         tip = f"ensayo-epoca-{n}"
         chain = json.dumps({
             "epochs": [{"manifest": {"epoch": n, "network": NETWORK, "previous": tips[-1],
@@ -146,7 +150,7 @@ def main():
         cp = json.dumps({"height": n, "tip": tip, "network": NETWORK,
                          "export_sha256": hashlib.sha256(chain).hexdigest()}, separators=(",", ":")).encode()
         msg = b"NINT:CHECKPOINT:1\x00" + cp
-        firmas = [{"signer": k, "signature": comite[k].firma(msg)} for k in sorted(comite)[:umbral]]
+        firmas = [{"signer": k, "signature": comite[k].firma(msg)} for k in sorted(comite)[:n_firmas or umbral]]
         paquete = {"signatures": firmas, "checkpoint": json.loads(cp), "chain": json.loads(chain)}
         # checkpoint y chain van como JSON crudo: hay que conservar los bytes exactos.
         crudo = (b'{"signatures":' + json.dumps(firmas, separators=(",", ":")).encode() + b',"checkpoint":' + cp
@@ -155,8 +159,9 @@ def main():
         open(ruta, "wb").write(crudo)
         r = subprocess.run([nintred, "settle", "--home", f"{base}/v0", "--packet", ruta, "--rpc-port", str(RPC)],
                            capture_output=True, text=True)
-        tips.append(tip)
         time.sleep(6)
+        if n_firmas is None:
+            tips.append(tip)
         return r.returncode == 0, (r.stdout + r.stderr).strip()[-300:], paquete
 
     fallos = []
@@ -179,14 +184,24 @@ def main():
             arrancar(i)
         time.sleep(40)
         e = [bloque(i) for i in range(N)]
-        comprobar("los 4 validadores hacen bloques", all(x and x[0] > 3 for x in e), e)
-        comprobar("cada bloque lleva las 4 firmas", bool(e[0]) and e[0][1] == N, e[0])
-        comprobar("comité = servidor + 4 firmantes, umbral de mayoría", len(red["committee"]) == 5 and umbral == 3)
+        comprobar(f"los {N} validadores hacen bloques", all(x and x[0] > 3 for x in e), e)
+        comprobar(f"cada bloque lleva las {N} firmas", bool(e[0]) and e[0][1] == N, e[0])
+        if DOS:
+            comprobar(f"comité = solo los {N} firmantes de los validadores, sin el servidor; firman todos",
+                      sorted(red["committee"]) == sorted(f.pub for f in firmantes) and umbral == N
+                      and servidor_comite.pub not in red["committee"])
+        else:
+            comprobar("comité = servidor + 4 firmantes, umbral de mayoría", len(red["committee"]) == 5 and umbral == 3)
 
         # Época 1: B (fundador invitado por A) y D trabajan; el servidor también.
         cb, cd, cs = 100 * NINT, 50 * NINT, 80 * NINT
+        if DOS:
+            # Una sola firma no basta: nadie paga épocas solo.
+            epoca(1, {B.pub: cb, D.pub: cd, servidor_nodo.pub: cs}, [B.pub, D.pub, servidor_nodo.pub], n_firmas=umbral - 1)
+            comprobar(f"una época con {umbral - 1} de {umbral} firmas NO se paga", saldo(cuenta_nodo(B.pub)) == 0,
+                      saldo(cuenta_nodo(B.pub)))
         ok, out, _ = epoca(1, {B.pub: cb, D.pub: cd, servidor_nodo.pub: cs}, [B.pub, D.pub, servidor_nodo.pub])
-        comprobar("época 1 liquidada con 3 de 5 firmas", ok, out)
+        comprobar(f"época 1 liquidada con {umbral} de {len(comite)} firmas", ok, out)
         comprobar("B cobra con el 29 % apartado (depósito automático)",
                   saldo(cuenta_nodo(B.pub)) == neto(cb), (saldo(cuenta_nodo(B.pub)), neto(cb)))
         # A aún no ha trabajado en la red nueva (sin depósito): su 5 % le llega entero.
@@ -200,13 +215,25 @@ def main():
                   (saldo(cuentas["servidor"]), t - t * 2900 // 10000))
         comprobar("la tesorería no se acuña mientras hay deuda del fondo", saldo(tesoreria) == 0, saldo(tesoreria))
         pago_val = [saldo(cuenta_nodo(v.pub)) for v in nodos_val]
-        comprobar("los 4 validadores cobran su parte del 5 % en su nodo", all(isinstance(x, int) and x > 0 for x in pago_val)
+        comprobar(f"los {N} validadores cobran su parte del 5 % en su nodo", all(isinstance(x, int) and x > 0 for x in pago_val)
                   and max(pago_val) - min(pago_val) <= 1, pago_val)
 
         # Época 2: C se apunta en la app como invitado de B (B lleva 1 hora: con min_inviter_epochs 0 vale);
         # D reclama su cartera W; 1 validador apagado.
-        procs[3].send_signal(signal.SIGTERM)
-        procs[3].wait(30)
+        ultimo = N - 1
+        procs[ultimo].send_signal(signal.SIGTERM)
+        procs[ultimo].wait(30)
+        if DOS:
+            # Con 2 validadores, 1 apagado para la red; al volver sigue donde estaba, sin perder nada.
+            time.sleep(8)
+            h1 = (bloque(0) or (0,))[0]
+            time.sleep(15)
+            h2 = (bloque(0) or (0,))[0]
+            comprobar("con 1 de 2 validadores apagado la red se para (no hace bloques)", h2 == h1, (h1, h2))
+            arrancar(ultimo)
+            time.sleep(30)
+            h3 = (bloque(0) or (0,))[0]
+            comprobar("al volver el validador la red sigue donde estaba", h3 > h2, (h2, h3))
         W = bech32(os.urandom(20))
         d_antes = saldo(cuenta_nodo(D.pub))
         claim = {"node": D.pub, "account": W, "proof": D.firma(f"NINT:AUDITOR-ACCOUNT:1\x00{CHAIN}\x00{D.pub}\x00{W}".encode())}
@@ -214,7 +241,7 @@ def main():
         cc = 40 * NINT
         b_antes = saldo(cuenta_nodo(B.pub))
         ok, out, _ = epoca(2, {C.pub: cc}, [C.pub], claims=[claim], referrals=[ref])
-        comprobar("época 2 liquidada con 1 validador apagado", ok, out)
+        comprobar("época 2 liquidada " + ("tras volver el validador" if DOS else "con 1 validador apagado"), ok, out)
         comprobar("C cobra con el 29 % apartado", saldo(cuenta_nodo(C.pub)) == neto(cc), (saldo(cuenta_nodo(C.pub)), neto(cc)))
         b_gana = saldo(cuenta_nodo(B.pub)) - b_antes if isinstance(b_antes, int) else None
         # B recibe el 5 % de C y, a 2.º nivel, A recibe una parte de lo de B (la regla de 2 niveles).

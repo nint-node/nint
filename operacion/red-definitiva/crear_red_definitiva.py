@@ -26,10 +26,14 @@ def bech32_ok(a):
     return isinstance(a, str) and re.fullmatch(r"cosmos1[02-9ac-hj-np-z]{38}", a) is not None
 
 
-def crear(plantilla, identidades, hora, minimo=4, puerto=PUERTO_P2P):
+def crear(plantilla, identidades, hora, minimo=4, puerto=PUERTO_P2P, solo_validadores=False):
+    """solo_validadores: el comité de pagos lo forman solo los firmantes de los validadores (sin la clave del
+    servidor de NINT), para que nadie con dos claves llegue solo al umbral. Con 2 validadores hacen falta los 2."""
     red = json.loads(json.dumps(plantilla))
     errores = []
     for campo in ("chain_id", "network", "committee", "nodes", "accounts", "policy"):
+        if campo == "committee" and solo_validadores:
+            continue  # el comité lo forman los firmantes de los validadores
         if not red.get(campo):
             errores.append("falta " + campo)
     try:
@@ -38,7 +42,7 @@ def crear(plantilla, identidades, hora, minimo=4, puerto=PUERTO_P2P):
         errores.append("hora en formato 2026-12-17T11:00:00Z (UTC)")
         t = None
     vals, peers, vistas = [], [], set()
-    comite = [k for k in (red.get("committee") or [])]
+    comite = [] if solo_validadores else [k for k in (red.get("committee") or [])]
     for i, d in enumerate(identidades):
         pub, nid, ip = d.get("pub_key", ""), d.get("node_id", ""), d.get("ip", "")
         nombre = d.get("nombre") or f"validador-{i + 1}"
@@ -70,7 +74,10 @@ def crear(plantilla, identidades, hora, minimo=4, puerto=PUERTO_P2P):
         vals.append({"name": nombre, "pub_key": pub, "power": PODER})
         peers.append(f"{nid}@{ip}:{puerto}")
     if len(vals) < minimo:
-        errores.append(f"hacen falta al menos {minimo} validadores (hay {len(vals)}): con menos, uno caído para la red")
+        errores.append(f"hacen falta al menos {minimo} validadores (hay {len(vals)})")
+    if len(vals) < 4:
+        print(f"AVISO: con {len(vals)} validadores, si uno se apaga la red se para (sin perder nada) hasta que vuelva.",
+              file=sys.stderr)
     pol = red.get("policy") or {}
     if pol.get("treasury_bps") and not bech32_ok(pol.get("treasury_account")):
         errores.append("policy.treasury_account: la tesorería necesita una cuenta cosmos1…")
@@ -99,10 +106,14 @@ def main():
     p.add_argument("plantilla")
     p.add_argument("identidades", nargs="+")
     p.add_argument("--hora", required=True)
+    p.add_argument("--minimo", type=int, default=4, help="validadores mínimos (2 para arrancar con dos)")
+    p.add_argument("--comite-solo-validadores", action="store_true",
+                   help="comité de pagos = solo los firmantes de los validadores, sin el servidor")
     a = p.parse_args()
     ids = [json.load(open(f)) for f in a.identidades]
     try:
-        red = crear(json.load(open(a.plantilla)), ids, a.hora)
+        red = crear(json.load(open(a.plantilla)), ids, a.hora, minimo=a.minimo,
+                    solo_validadores=a.comite_solo_validadores)
     except ValueError as e:
         sys.exit("red-definitiva.json NO creada:\n" + str(e))
     json.dump(red, sys.stdout, indent=1, ensure_ascii=False)
