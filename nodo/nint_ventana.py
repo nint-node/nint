@@ -410,6 +410,10 @@ def ventana(P):
 
     ui = {"tk": tk, "etiqueta": etiqueta, "boton": boton, "T": T, "raiz": r, "messagebox": messagebox,
           "colores": {"NEGRO": NEGRO, "PANEL": PANEL, "GRIS": GRIS, "ORO": ORO, "BLANCO": BLANCO, "ROJO": ROJO}}
+    import nint_meta                                    # próxima meta, «Compartir» y aviso de la red (0.7.5)
+    meta = nint_meta.Tarjetas(tk, r, {"etiqueta": etiqueta, "boton": boton, "tarjeta": tarjeta,
+                                      "colores": dict(ui["colores"], ORO_SUAVE=ORO_SUAVE)},
+                              lambda: P.ajustes()["idioma"], P.leer_estado, P.ajustes, P.poner_ajuste, P.log)
 
     def construir():
         if st["cuerpo"] is not None:
@@ -425,6 +429,8 @@ def ventana(P):
         boton(cab, T("lang"), cambiar_idioma).pack(side="right")
         w["fundador"] = etiqueta(cab, "", 10, ORO, "bold"); w["fundador"].pack(side="right", padx=(0, 12), pady=(6, 0))
         etiqueta(cuerpo, T("intro"), 10, GRIS, wraplength=670, justify="left").pack(anchor="w", pady=(6, 12))
+        meta.w = {}
+        meta.montar_aviso(cuerpo)                       # «La red real ya está en marcha» (saldos desde cero)
 
         # Estado: anillo como el logo (gira mientras trabaja) y textos.
         fila = tk.Frame(cuerpo, bg=NEGRO); fila.pack(fill="x")
@@ -461,6 +467,8 @@ def ventana(P):
         w["hallazgo"].pack(anchor="w", pady=(2, 4))
         ver = etiqueta(h, T("see") + "  →", 10, ORO, cursor="hand2"); ver.pack(anchor="w")
         ver.bind("<Button-1>", lambda _e: webbrowser.open(st.get("hallazgo_url") or HALLAZGO_URL))
+
+        meta.montar_hito(cuerpo)                        # próxima meta de la red + botón «Compartir»
 
         # Prestar memoria: encendido por defecto; la ventana lo avisa una vez, con botón para apagarlo.
         w["lend_q_sitio"] = tk.Frame(cuerpo, bg=NEGRO, height=1); w["lend_q_sitio"].pack(fill="x")
@@ -936,6 +944,7 @@ def ventana(P):
         w["codigo"].config(text=clave[:8] if clave else "…")
         w["copiar"].config(text=T("copied") if time.time() < st["copiado"] else T("copy"))
         w["pausa"].config(text=T("resume") if P.pausado() else T("pause"))
+        meta.refrescar()
         st["fase"] = fase
         dibujar_anillo(fase)
 
@@ -993,6 +1002,7 @@ def ventana(P):
             time.sleep(HALLAZGOS_CADA)
 
     threading.Thread(target=traer_hallazgos, daemon=True).start()
+    meta.empezar()
     r.after(1000, latido)
     r.mainloop()
 

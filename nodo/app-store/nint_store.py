@@ -1132,7 +1132,7 @@ def actualizar_desde_tienda():
     n = _tienda_actualizaciones(instalar=False)
     if not n:
         if pendiente or ACTUALIZANDO.exists():
-            poner_estado(tienda_pendiente_desde=None); ACTUALIZANDO.unlink(missing_ok=True)
+            poner_estado(tienda_pendiente_desde=None); quitar_marca_actualizando()
         return
     if not pendiente:
         pendiente = time.time(); poner_estado(tienda_pendiente_desde=pendiente)
@@ -1160,6 +1160,18 @@ def actualizar_desde_tienda():
     reabrir_por_si_acaso()
     log("Store: instalando la versión nueva (Windows cerrará NINT y la volverá a abrir)")
     log(f"Store: {_tienda_actualizaciones(instalar=True)}")
+
+
+def quitar_marca_actualizando():
+    """Borra la marca y, si estaba puesta, manda enseguida la ficha sin ella: hasta que llega, la red no vuelve
+    a contar con este equipo (la marca vale 6 h en el servidor)."""
+    if not ACTUALIZANDO.exists():
+        return
+    ACTUALIZANDO.unlink(missing_ok=True)
+    try:
+        py(C / "nint_enlace.py", "--config", CONF, "--url", URL, "ficha", timeout=60)
+    except Exception:
+        pass
 
 
 def familia_paquete() -> str | None:
@@ -1285,7 +1297,7 @@ def fondo():
     except Exception as exc:
         log(f"preparar con error: {type(exc).__name__}: {exc}")
     reabrir_tras_actualizar()
-    ACTUALIZANDO.unlink(missing_ok=True)               # al arrancar (p. ej. tras instalar) se vuelve a prestar
+    threading.Thread(target=quitar_marca_actualizando, daemon=True).start()   # tras instalar se vuelve a prestar
     threading.Thread(target=hilo_firmante, daemon=True).start()
     threading.Thread(target=hilo_vigia, daemon=True).start()
     if solo_firmante():
@@ -1652,6 +1664,12 @@ def ventana():
     def tarjeta(padre, **kw):
         return tk.Frame(padre, bg=PANEL, highlightthickness=1, highlightbackground=BORDE, **kw)
 
+    import nint_meta                                    # próxima meta, «Compartir» y aviso de la red (0.1.18)
+    meta = nint_meta.Tarjetas(tk, r, {"etiqueta": etiqueta, "boton": boton, "tarjeta": tarjeta,
+                                      "colores": {"NEGRO": NEGRO, "PANEL": PANEL, "GRIS": GRIS, "ORO": ORO,
+                                                  "BLANCO": BLANCO, "ORO_SUAVE": ORO_SUAVE}},
+                              lambda: ajustes()["idioma"], leer_estado, ajustes, poner_ajuste, log)
+
     def construir():
         if st["cuerpo"] is not None:
             st["cuerpo"].destroy()
@@ -1665,6 +1683,8 @@ def ventana():
         etiqueta(cab, "  Natural Intelligence", 10, GRIS).pack(side="left", pady=(8, 0))
         boton(cab, T("lang"), cambiar_idioma).pack(side="right")
         etiqueta(cuerpo, T("intro"), 10, GRIS, wraplength=670, justify="left").pack(anchor="w", pady=(6, 12))
+        meta.w = {}
+        meta.montar_aviso(cuerpo)                       # «La red real ya está en marcha» (saldos desde cero)
 
         # Estado: anillo como el logo (gira mientras trabaja) y textos.
         fila = tk.Frame(cuerpo, bg=NEGRO); fila.pack(fill="x")
@@ -1700,6 +1720,8 @@ def ventana():
         w["hallazgo"].pack(anchor="w", pady=(2, 4))
         ver = etiqueta(h, T("see") + "  →", 10, ORO, cursor="hand2"); ver.pack(anchor="w")
         ver.bind("<Button-1>", lambda _e: webbrowser.open(st.get("hallazgo_url") or HALLAZGO_URL))
+
+        meta.montar_hito(cuerpo)                        # próxima meta de la red + botón «Compartir»
 
         # Prestar memoria: encendido por defecto; la ventana lo avisa una vez, con botón para apagarlo.
         w["lend_q_sitio"] = tk.Frame(cuerpo, bg=NEGRO, height=1); w["lend_q_sitio"].pack(fill="x")
@@ -2066,6 +2088,7 @@ def ventana():
         w["codigo"].config(text=clave[:8] if clave else "…")
         w["copiar"].config(text=T("copied") if time.time() < st["copiado"] else T("copy"))
         w["pausa"].config(text=T("resume") if PAUSA.exists() else T("pause"))
+        meta.refrescar()
         st["fase"] = fase
         dibujar_anillo(fase)
 
@@ -2118,6 +2141,7 @@ def ventana():
             time.sleep(HALLAZGOS_CADA)
 
     threading.Thread(target=traer_hallazgos, daemon=True).start()
+    meta.empezar()
     r.after(1000, latido)
     r.mainloop()
 
