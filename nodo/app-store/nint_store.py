@@ -89,6 +89,8 @@ CPU_MAX = 50                                           # % del procesador como m
 BATERIA_MIN = 40                                       # sin cargador y por debajo de esto: pausa
 DISCO_MIN = 3 * 1024 ** 3                              # libre necesario para bajar el primer modelo
 ESPERA_MAX = 10 * 60                                   # espera al azar antes de la primera descarga
+RONDA_MAX = 75 * 60                                    # una ronda de pruebas que pase de esto se corta (cuelgue)
+RAM_JUSTA = 12                                         # GB: por debajo, prestar memoria y auditar no van a la vez
 HALLAZGO_URL = "https://nint.ch/finding"
 
 
@@ -840,11 +842,22 @@ VIGIA_CADA = 60   # s: la orden de préstamo se mira cada minuto (consulta barat
 _vigia = {"hora": 0.0}
 
 
+def memoria_justa() -> bool:
+    """Equipo de 8 GB: el modelo de la ronda (4B) y un trozo prestado no caben juntos sin que Windows tire del
+    disco, y entonces la ronda tarda horas. En estos equipos se hace una cosa o la otra."""
+    try:
+        return 0 < ram_total_gb() < RAM_JUSTA
+    except Exception:
+        return False
+
+
 def vigia_presta():
     """Si la red publica una orden de préstamo para este equipo, que empiece en 1–2 minutos y no en el siguiente
     ciclo: nint_presta vigia pide presta.json con «sin cambios» (304) y solo entonces llama a revisar."""
     if time.time() - _vigia["hora"] < VIGIA_CADA or not (C / "nint_presta.py").exists() or not CONF.exists():
         return
+    if memoria_justa() and leer_estado().get("paso") == "tests" and not prestando_ahora(DATA):
+        return                                          # que acabe su ronda antes de empezar a prestar
     _vigia["hora"] = time.time()
     if not ajustes().get("prestar", True) or not RPC_EXE.exists():
         return
@@ -1250,11 +1263,25 @@ def ciclo():
     probar_gpu()
     poner_estado(fase="working")
     red_ok = True
+    cortada = False
     with LOG.open("a", encoding="utf-8") as f:
         for paso, args in (("sync", ("nint_enlace.py", "--url", URL, "sincronizar")), ("tests", ("nint_nodo.py", "ciclo")),
                            ("upload", ("nint_enlace.py", "--url", URL, "sincronizar"))):
+            if paso == "tests" and memoria_justa() and prestando_ahora(DATA):
+                log("prestando memoria con 8 GB: esta ronda no hace pruebas (no caben las dos cosas)")
+                poner_estado(paso="lending", paso_desde=ahora())
+                continue
             poner_estado(paso=paso, paso_desde=ahora())  # la ventana dice qué está haciendo de verdad
-            r = py(C / args[0], "--config", CONF, *args[1:], salida=f)
+            try:
+                r = py(C / args[0], "--config", CONF, *args[1:], salida=f,
+                       timeout=RONDA_MAX if paso == "tests" else None)
+            except subprocess.TimeoutExpired:
+                log(f"ronda de pruebas cortada tras {RONDA_MAX // 60} min sin terminar; se sube lo hecho")
+                (DATOS / ".cerrojo").unlink(missing_ok=True)   # si no, la siguiente ronda esperaría 3 h
+                parar_motor()                                   # libera la memoria; motor() lo arranca otra vez
+                poner_estado(ronda_cortada=ahora())
+                cortada = True
+                continue
             if args[0] == "nint_nodo.py" and gpu_activa():   # ¿la tarjeta gráfica da errores aquí?
                 n = 0 if r.returncode == 0 else int(leer_estado().get("gpu_fallos") or 0) + 1
                 poner_estado(gpu_fallos=n)
@@ -1295,7 +1322,10 @@ def ciclo():
     poner_estado(paso=None)
     if not red_ok and alta == "offline":
         raise Fallo("network", "no se pudo hablar con la red")
-    poner_estado(fase="waiting", error=None, error_detalle=None, ciclo_ok=ahora())
+    if cortada:                                         # no cuenta como ronda terminada
+        poner_estado(fase="waiting", error=None, error_detalle=None)
+    else:
+        poner_estado(fase="waiting", error=None, error_detalle=None, ciclo_ok=ahora())
 
 
 def fondo():
