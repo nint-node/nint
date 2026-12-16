@@ -1,0 +1,288 @@
+"""Tarea del nodo: entrenar el atacante IA entre todos (nint_rsi_federado). Nunca para la auditoría.
+
+Cada ciclo del nodo llama una vez a `paso` (desde nint_enlace sincronizar o ciclo_nodo/ciclo.sh):
+  - si hay una ronda abierta en el buzón (GET /v1/entrenar) que este nodo no ha hecho, lanza el trabajo en
+    un proceso aparte, con prioridad baja, y vuelve en seguida;
+  - el trabajo baja el modelo base (por sha256, de la biblioteca de Ollama, si no lo tiene ya), baja las
+    lecciones en tokens (comprueba su sha256), entrena solo B con numpy (nint_rsi_numpy) y deja delta-*.npz;
+  - en un ciclo siguiente, el delta se firma con la llave del nodo y se sube (POST /v1/entrenar/delta).
+No hace nada si: no hay numpy, el equipo tiene menos de 8 GB, el nodo está trasladado o el dueño lo apagó
+(Ajustes: nodo.json "entrenar": false; también "no_entrenar": true o un fichero no-entrenar). Viene
+ENCENDIDO por defecto (decisión de Sebastian, 16 dic), con aviso en las novedades de la app. Sigue las reglas del nodo:
+en pausa, con batería por debajo del 40 % (o con batería y «solo enchufado») o prestando memoria no empieza,
+y si ya entrenaba lo para (lo retoma en el siguiente ciclo)."""
+import argparse, base64, datetime as dt, hashlib, importlib.util, json, os, ssl, subprocess, sys, time, urllib.error, urllib.request
+from pathlib import Path
+
+AQUI = Path(__file__).resolve().parent
+sys.path.insert(0, str(AQUI))
+RAM_MIN_GB = 8
+DISCO_MIN_GB = 4
+MAX_SEGUNDOS = 3 * 3600
+ENCENDIDO_POR_DEFECTO = True
+
+
+def _ctx(url: str, carpeta: Path):
+    if not url.startswith("https://"):
+        return None
+    pem = carpeta / "buzon.pem"
+    if ":8740" in url and pem.exists():
+        return ssl.create_default_context(cafile=str(pem))
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except ImportError:
+        return ssl.create_default_context()
+
+
+def pedir(url, ctx, datos=None, timeout=60):
+    req = urllib.request.Request(url, datos, {"Content-Type": "application/json"} if datos is not None else {})
+    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
+        return r.read()
+
+
+def ram_total_gb():
+    try:
+        if sys.platform == "darwin":
+            return int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True).stdout) / 2 ** 30
+        if sys.platform.startswith("linux"):
+            for l in open("/proc/meminfo"):
+                if l.startswith("MemTotal:"):
+                    return int(l.split()[1]) / 2 ** 20
+        if sys.platform == "win32":
+            import ctypes
+
+            class M(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong)] + \
+                    [(n, ctypes.c_ulonglong) for n in ("t", "a", "tp", "ap", "tv", "av", "ae")]
+            m = M(); m.dwLength = ctypes.sizeof(M)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+            return m.t / 2 ** 30
+    except Exception:
+        return None
+    return None
+
+
+def vivo(pid) -> bool:
+    if not pid:
+        return False
+    try:
+        if sys.platform == "win32":
+            out = subprocess.run(["tasklist", "/FI", f"PID eq {int(pid)}"], capture_output=True, text=True,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+            return str(int(pid)) in out
+        os.kill(int(pid), 0)
+        return True
+    except Exception:
+        return False
+
+
+def prestando() -> bool:
+    """¿Este equipo presta memoria a un modelo partido (rpc-server/llama-server en marcha)? Entonces no entrena."""
+    try:
+        if sys.platform == "win32":
+            out = subprocess.run(["tasklist"], capture_output=True, text=True,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout.lower()
+        else:
+            out = subprocess.run(["ps", "-A", "-o", "comm="], capture_output=True, text=True).stdout.lower()
+        return any(n in out for n in ("rpc-server", "llama-server"))
+    except Exception:
+        return False
+
+
+def motivo_equipo(datos: Path) -> str | None:
+    """Las mismas reglas que el trabajo del nodo: en pausa desde la app, batería por debajo del 40 % o «solo
+    enchufado» con batería (nint_presta.motivo_bateria), y no mientras presta memoria."""
+    if any((x / "pausa").exists() for x in (datos, datos.parent)):
+        return "en pausa desde la app"
+    try:
+        import nint_presta
+        m = nint_presta.motivo_bateria(datos)
+        if m:
+            return m
+    except Exception:
+        pass
+    if prestando():
+        return "presta memoria a un modelo partido"
+    return None
+
+
+class Tarea:
+    def __init__(self, config: Path, url: str):
+        from nint_nodo import cargar_clave, publica, firmar
+        config = Path(config).resolve()
+        self.config, self.url = config, url.rstrip("/")
+        self.cfg = json.loads(config.read_text(encoding="utf-8"))
+        self.datos = (config.parent / self.cfg.get("dir", "datos")).resolve()
+        self.clave = cargar_clave(self.datos / "clave.pem")
+        self.mia = publica(self.clave)
+        self.firmar = firmar
+        self.ctx = _ctx(url, config.parent)
+        self.d = self.datos / "entrena"
+        self.est_f = self.d / "estado.json"
+        try:
+            self.est = json.loads(self.est_f.read_text())
+        except (OSError, ValueError):
+            self.est = {}
+
+    def guardar(self):
+        self.d.mkdir(parents=True, exist_ok=True)
+        t = self.est_f.with_suffix(".tmp")
+        t.write_text(json.dumps(self.est, indent=1))
+        t.replace(self.est_f)
+
+    def apagado(self) -> str | None:
+        if self.cfg.get("entrenar", ENCENDIDO_POR_DEFECTO) is False or self.cfg.get("no_entrenar") or (self.datos / "no-entrenar").exists() or (self.datos / "trasladado.json").exists():
+            return "apagado por el dueño o nodo trasladado"
+        if importlib.util.find_spec("numpy") is None:
+            return "sin numpy (llega con una versión nueva de la app)"
+        r = ram_total_gb()
+        if r is not None and r < float(self.cfg.get("entrenar_ram_gb", RAM_MIN_GB)):
+            return f"equipo con {r:.0f} GB: entrena a partir de {RAM_MIN_GB}"
+        return None
+
+    def paso(self) -> dict:
+        motivo = self.apagado()
+        if motivo:
+            return {"entrena": False, "motivo": motivo}
+        equipo = motivo_equipo(self.datos)
+        if vivo(self.est.get("pid")):
+            if equipo:
+                self.matar()
+                self.est["intentos"] = int(self.est.get("intentos", 1)) - 1      # no cuenta como intento fallido
+                self.guardar()
+                return {"entrena": True, "estado": f"parado: {equipo}"}
+            if time.time() - float(self.est.get("desde", 0)) < MAX_SEGUNDOS:
+                return {"entrena": True, "estado": "entrenando", "ronda": self.est.get("ronda")}
+            self.matar()
+        r = self.est.get("ronda")
+        delta = self.d / str(r) / f"delta-{self.mia[:16]}.npz" if r is not None else None
+        if delta and delta.exists() and not self.est.get("subido"):
+            return self.subir(delta)
+        try:
+            ronda = json.loads(pedir(self.url + "/v1/entrenar", self.ctx)).get("ronda")
+        except Exception as e:
+            return {"entrena": True, "estado": f"buzón sin ronda ({type(e).__name__})"}
+        if not ronda:
+            return {"entrena": True, "estado": "sin ronda"}
+        if equipo:
+            return {"entrena": True, "estado": f"espera: {equipo}"}
+        intentos = int(self.est.get("intentos", 1)) + 1 if ronda.get("ronda") == r else 1
+        if ronda.get("ronda") == r and (self.est.get("subido") or intentos > 2):
+            return {"entrena": True, "estado": "ronda ya hecha", "ronda": r}
+        rdir = self.d / str(ronda["ronda"])
+        rdir.mkdir(parents=True, exist_ok=True)
+        (rdir / "ronda.json").write_text(json.dumps(ronda))
+        log = open(rdir / "trabajo.log", "ab")
+        kw = {"stdout": log, "stderr": log, "stdin": subprocess.DEVNULL, "cwd": str(AQUI)}
+        if sys.platform == "win32":
+            kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "IDLE_PRIORITY_CLASS", 0)
+        else:
+            kw["start_new_session"] = True
+            kw["preexec_fn"] = lambda: os.nice(19)
+        p = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--config", str(self.config),
+                              "--url", self.url, "trabajar", "--ronda", str(rdir / "ronda.json")], **kw)
+        self.est = {"ronda": ronda["ronda"], "pid": p.pid, "desde": time.time(), "subido": False, "intentos": intentos}
+        self.guardar()
+        return {"entrena": True, "estado": "empieza", "ronda": ronda["ronda"]}
+
+    def matar(self):
+        try:
+            if sys.platform == "win32":
+                subprocess.run(["taskkill", "/F", "/PID", str(int(self.est["pid"]))], capture_output=True,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            else:
+                os.kill(int(self.est["pid"]), 9)
+        except Exception:
+            pass
+
+    def subir(self, delta: Path) -> dict:
+        crudo = delta.read_bytes()
+        fila = self.firmar(self.clave, {"tipo": "delta_rsi", "clave_publica": self.mia, "ronda": self.est["ronda"],
+                                        "hora": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                        "delta_sha256": hashlib.sha256(crudo).hexdigest(),
+                                        "delta": base64.b64encode(crudo).decode()})
+        try:
+            pedir(self.url + "/v1/entrenar/delta", self.ctx, json.dumps(fila).encode(), timeout=300)
+            res = "subido"
+        except urllib.error.HTTPError as e:
+            res = f"rechazado {e.code}"            # ronda cerrada o ya subido: no se reintenta
+        except Exception as e:
+            return {"entrena": True, "estado": f"sin subir aún ({type(e).__name__})"}
+        self.est["subido"] = True
+        self.est["resultado"] = res
+        self.guardar()
+        return {"entrena": True, "estado": res, "ronda": self.est["ronda"]}
+
+    # ---- el trabajo, en su propio proceso
+    def modelo(self, g: dict) -> Path:
+        nombre = f"sha256-{g['sha256']}"
+        for b in (self.datos.parent / "modelos" / "blobs", Path.home() / ".ollama" / "models" / "blobs",
+                  Path("/usr/share/ollama/.ollama/models/blobs"), self.d / "modelos"):
+            if (b / nombre).exists():
+                return b / nombre
+        dest = self.d / "modelos" / nombre
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        import shutil
+        if shutil.disk_usage(str(dest.parent)).free < DISCO_MIN_GB * 2 ** 30:
+            raise SystemExit("poco disco para bajar el modelo base")
+        rep = g["ollama"].split(":")[0]
+        rep = rep if "/" in rep else "library/" + rep
+        url = f"https://registry.ollama.ai/v2/{rep}/blobs/sha256:{g['sha256']}"
+        parcial, h = dest.with_name(nombre + ".parcial"), hashlib.sha256()
+        with urllib.request.urlopen(url, timeout=600) as r, parcial.open("wb") as f:
+            for t in iter(lambda: r.read(1 << 20), b""):
+                h.update(t); f.write(t)
+        if h.hexdigest() != g["sha256"]:
+            parcial.unlink(missing_ok=True)
+            raise SystemExit("huella distinta en el modelo base")
+        parcial.replace(dest)
+        return dest
+
+    def trabajar(self, ronda_f: Path):
+        import nint_rsi_numpy as N
+        import nint_rsi_federado as F
+        rd = json.loads(ronda_f.read_text())
+        gguf = self.modelo(rd["gguf"])
+        crudo = pedir(self.url + f"/v1/entrenar/tokens/{rd['tokens_sha256']}", self.ctx, timeout=300)
+        if hashlib.sha256(crudo).hexdigest() != rd["tokens_sha256"]:
+            raise SystemExit("los tokens no son los de la ronda")
+        filas = [json.loads(l) for l in crudo.decode().splitlines() if l.strip()]
+        lora = dict(F.LORA_DEFECTO, **(rd.get("lora") or {}))
+        nodo = self.mia[:16]
+        rep = F.reparto_nodo(len(filas), rd["control"], nodo, rd["faro"], int(rd.get("trozos", 1)))
+        datos = [(filas[i]["t"], filas[i]["i"]) for i in rep["orden"] if filas[i].get("t")]
+        if not datos:
+            raise SystemExit("sin lecciones para este nodo")
+        P = N.PesosGGUF(gguf)
+        fm = F.formas(P.cfg, lora)
+        sem = F.semilla(rd["faro"], rd["base"], "lora-a")
+        bs, info = N.entrenar(P, datos, lora, F.matrices_a(sem, fm, int(lora["rank"])))
+        meta = dict(info, nodo=nodo, faro=rd["faro"], base=rd["base"], semilla_a=sem, ronda=rd["ronda"],
+                    datos_sha256=rd["lecciones_sha256"], indices=rep["indices"], lora=lora, backend="numpy")
+        out = ronda_f.parent / f"delta-{nodo}.npz"
+        F.escribir_delta(out.with_suffix(".tmp"), meta, bs)
+        out.with_suffix(".tmp").replace(out)
+
+
+def paso(config: Path, url: str) -> dict:
+    """Para llamarlo desde el ciclo del nodo; nunca lanza."""
+    try:
+        return Tarea(config, url).paso()
+    except BaseException as e:
+        return {"entrena": False, "error": f"{type(e).__name__}: {e}"[:200]}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--config", type=Path, required=True); ap.add_argument("--url", required=True)
+    ap.add_argument("orden", choices=("paso", "trabajar")); ap.add_argument("--ronda", type=Path)
+    a = ap.parse_args()
+    if a.orden == "trabajar":
+        Tarea(a.config, a.url).trabajar(a.ronda)
+    else:
+        print(json.dumps(paso(a.config, a.url), ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

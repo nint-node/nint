@@ -227,6 +227,24 @@ def compartir_idioma() -> bool:
     return not (isinstance(cfg, dict) and str(cfg.get("idioma", "")).lower() == "no")
 
 
+def entrenar_atacante() -> bool:
+    """El nodo ayuda a entrenar al atacante IA (nint_entrena.py) salvo con "entrenar": false en nodo.json."""
+    cfg = leer_json(CONF, None)
+    return not (isinstance(cfg, dict) and cfg.get("entrenar") is False)
+
+
+def poner_entrenar_atacante(si: bool):
+    cfg = leer_json(CONF, None)
+    if not isinstance(cfg, dict):
+        return
+    if si:
+        cfg.pop("entrenar", None)
+    else:
+        cfg["entrenar"] = False
+    escribir_json(CONF, cfg)
+    log("entrenar el atacante IA: " + ("sí" if si else "no"))
+
+
 def poner_compartir_idioma(si: bool):
     cfg = leer_json(CONF, None)
     if not isinstance(cfg, dict):
@@ -1245,6 +1263,11 @@ def ciclo():
                 log(f"paso con error: {args[0]} {args[-1]}")
                 if args[0] == "nint_enlace.py":
                     red_ok = False
+        if red_ok and (C / "nint_entrena.py").exists():   # 0.1.18: entrenar el atacante IA entre todos
+            try:                                          # (vuelve en seguida; el trabajo va aparte, sin ventana)
+                py(C / "nint_entrena.py", "--config", CONF, "--url", URL, "paso", salida=f, timeout=120)
+            except Exception:
+                pass
     poner_acelerador(medir_acelerador())                 # el modelo sigue cargado unos minutos tras el ciclo
     alta = estado_alta()
     poner_estado(alta=alta, ultimo_ciclo=ahora())
@@ -1467,6 +1490,9 @@ TEXTOS = {
                        "this PC's FREE memory to help run them together with other nodes. It stops by itself when you need the "
                        "memory, on low battery or when NINT is paused. You can turn it off here or anytime in Settings.",
         "lend_yes": "OK", "lend_no": "Turn off",
+        "train": "Help train the network's AI attacker",
+        "train_note": "When the computer is idle, the node helps improve the AI that writes the tests (downloads 1.1 GB once\n"
+                      "and uses about 4 GB of memory for a few minutes). It follows the same battery and pause rules.",
         "share_lang": "Share this computer's language",
         "share_lang_note": "Only the language code (for example \"en\") goes with the node's signed answers, so tests\n"
                            "come in the languages people use. Nothing else about you.",
@@ -1538,6 +1564,9 @@ TEXTOS = {
                        "usa parte de la memoria LIBRE de este equipo para ayudar a usarlos junto con otros nodos. Se para sola si "
                        "necesitas la memoria, con batería baja o con NINT en pausa. Puedes apagarlo aquí o cuando quieras en Ajustes.",
         "lend_yes": "Entendido", "lend_no": "Apagar",
+        "train": "Ayudar a entrenar al atacante IA de la red",
+        "train_note": "Cuando el equipo está libre, el nodo ayuda a mejorar la IA que escribe las pruebas (baja 1,1 GB una vez\n"
+                      "y usa unos 4 GB de memoria unos minutos). Sigue las mismas reglas de batería y pausa.",
         "share_lang": "Compartir el idioma de este equipo",
         "share_lang_note": "Solo el código del idioma (por ejemplo \"es\") va con las respuestas firmadas del nodo, para que\n"
                            "las pruebas salgan en los idiomas que usa la gente. Nada más sobre ti.",
@@ -1847,6 +1876,11 @@ def ventana():
                        activebackground=NEGRO, activeforeground=BLANCO, font=F(10),
                        command=lambda: poner_compartir_idioma(var_i.get())).pack(anchor="w", pady=(14, 0))
         etiqueta(v, T("share_lang_note"), 9, GRIS).pack(anchor="w", pady=(6, 0))
+        var_e = tk.BooleanVar(value=entrenar_atacante())
+        tk.Checkbutton(v, text=T("train"), variable=var_e, bg=NEGRO, fg=BLANCO, selectcolor=PANEL,
+                       activebackground=NEGRO, activeforeground=BLANCO, font=F(10),
+                       command=lambda: poner_entrenar_atacante(var_e.get())).pack(anchor="w", pady=(14, 0))
+        etiqueta(v, T("train_note"), 9, GRIS).pack(anchor="w", pady=(6, 0))
         # «Revisar los cambios antes de actualizar»: discreto, solo aquí (nunca en la pantalla principal).
         var_r = tk.BooleanVar(value=ajustes().get("revisar") is True)
 

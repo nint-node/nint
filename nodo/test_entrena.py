@@ -1,0 +1,193 @@
+"""Pruebas del entrenamiento del atacante entre todos los nodos (nint_entrena, nint_rsi_numpy,
+nint_rsi_federado, nint_gguf_min). Sin modelos de verdad: un Qwen3 diminuto con pesos al azar."""
+import base64, hashlib, json, sys, tempfile, unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import numpy as np
+import nint_gguf_min as G
+import nint_rsi_federado as F
+import nint_rsi_numpy as N
+
+CFG = {"hidden_size": 16, "num_hidden_layers": 3, "num_attention_heads": 4, "num_key_value_heads": 2,
+       "head_dim": 4, "rms_norm_eps": 1e-6, "rope_theta": 10000.0}
+LORA = {"rank": 2, "scale": 2.0, "capas": 2, "claves": ["self_attn.q_proj", "self_attn.v_proj"],
+        "lr": 1e-3, "pasadas": 1, "max_iters": 10}
+V = 23
+
+
+class PesosAzar:
+    def __init__(self, semilla=0):
+        r = np.random.default_rng(semilla)
+        H, I, hd = 16, 24, 4
+        self.cfg = dict(CFG)
+        self.w = {"token_embd.weight": r.normal(0, 0.5, (V, H)), "output_norm.weight": 1 + r.normal(0, 0.1, H)}
+        for i in range(3):
+            p = f"blk.{i}."
+            self.w.update({p + "attn_q.weight": r.normal(0, .3, (16, H)), p + "attn_k.weight": r.normal(0, .3, (8, H)),
+                           p + "attn_v.weight": r.normal(0, .3, (8, H)), p + "attn_output.weight": r.normal(0, .3, (H, 16)),
+                           p + "ffn_gate.weight": r.normal(0, .3, (I, H)), p + "ffn_up.weight": r.normal(0, .3, (I, H)),
+                           p + "ffn_down.weight": r.normal(0, .3, (H, I)), p + "attn_norm.weight": 1 + r.normal(0, .1, H),
+                           p + "ffn_norm.weight": 1 + r.normal(0, .1, H), p + "attn_q_norm.weight": 1 + r.normal(0, .1, hd),
+                           p + "attn_k_norm.weight": 1 + r.normal(0, .1, hd)})
+
+    def get(self, n):
+        return np.asarray(self.w[n], np.float64).astype(np.float32)
+
+
+def perdida(P, datos, aa, bs):
+    """Pérdida media con B fijas (para comparar con el gradiente analítico)."""
+    cfg = P.cfg
+    nl, capas, s = cfg["num_hidden_layers"], LORA["capas"], LORA["scale"]
+    emb = P.get("token_embd.weight")
+    tot = 0.0
+    for t, ini in datos:
+        x = emb[np.asarray(t[:-1])].astype(np.float64)
+        cos, sin = N.rope_tablas(len(t) - 1, cfg["head_dim"], cfg["rope_theta"])
+        for i in range(nl):
+            lo = None
+            if i >= nl - capas:
+                lo = {"s": s, "q": (aa[f"blk.{i}.attn_q.weight"], bs[f"blk.{i}.attn_q.weight.lora_b"]),
+                      "v": (aa[f"blk.{i}.attn_v.weight"], bs[f"blk.{i}.attn_v.weight.lora_b"])}
+            x = N.Capa(P, i, cfg, lo).adelante(x, cos, sin)
+        h, _ = N.rms(x, P.get("output_norm.weight"), cfg["rms_norm_eps"])
+        tg = np.asarray(t[1:]); pos = np.arange(ini - 1, len(tg))
+        lg = h[pos] @ emb.T.astype(np.float64)
+        lg = lg - lg.max(-1, keepdims=True)
+        tot += float(-(lg[np.arange(len(pos)), tg[pos]] - np.log(np.exp(lg).sum(-1))).mean())
+    return tot / len(datos)
+
+
+class Gradiente(unittest.TestCase):
+    def test_gradiente_de_b_igual_que_diferencias_finitas(self):
+        P = PesosAzar()
+        fm = F.formas(CFG, LORA)
+        aa = F.matrices_a(7, fm, 2)
+        datos = [([1, 5, 7, 2, 9, 11, 3], 3)]
+        r = np.random.default_rng(1)
+        bs = {n + ".lora_b": r.normal(0, .2, (s[0], 2)).astype(np.float64) for n, s in fm.items()}
+        # gradiente analítico con una pasada adelante/atrás (lo que hace entrenar())
+        cfg, nl = P.cfg, 3
+        emb = P.get("token_embd.weight").astype(np.float64)
+        t, ini = datos[0]
+        cos, sin = N.rope_tablas(len(t) - 1, 4, 10000.0)
+        x = emb[np.asarray(t[:-1])]
+        cs = []
+        for i in range(nl):
+            lo = None
+            if i >= nl - 2:
+                lo = {"s": 2.0, "q": (aa[f"blk.{i}.attn_q.weight"], bs[f"blk.{i}.attn_q.weight.lora_b"]),
+                      "v": (aa[f"blk.{i}.attn_v.weight"], bs[f"blk.{i}.attn_v.weight.lora_b"])}
+            c = N.Capa(P, i, cfg, lo); cs.append(c)
+            x = c.adelante(x, cos, sin, guardar=True)
+        h, ch = N.rms(x, P.get("output_norm.weight"), 1e-6)
+        tg = np.asarray(t[1:]); pos = np.arange(ini - 1, len(tg))
+        lg = h[pos] @ emb.T
+        pr = np.exp(lg - lg.max(-1, keepdims=True)); pr /= pr.sum(-1, keepdims=True)
+        pr[np.arange(len(pos)), tg[pos]] -= 1; pr /= len(pos)
+        dh = np.zeros_like(h); dh[pos] = pr @ emb
+        dx = N.rms_atras(dh, ch)
+        for c in reversed(cs):
+            dx = c.atras(dx, cos, sin)
+        an = cs[-1].dB["q"]
+        # numérico sobre unas cuantas coordenadas de B de q en la última capa
+        k = "blk.2.attn_q.weight.lora_b"
+        for (a, b) in ((0, 0), (3, 1), (10, 0)):
+            e = 1e-5
+            bp = {kk: v.copy() for kk, v in bs.items()}; bp[k][a, b] += e
+            bm = {kk: v.copy() for kk, v in bs.items()}; bm[k][a, b] -= e
+            num = (perdida(P, datos, aa, bp) - perdida(P, datos, aa, bm)) / (2 * e)
+            self.assertAlmostEqual(num, float(an[a, b]), delta=1e-3 * max(1, abs(num)))
+
+    def test_entrenar_baja_la_perdida(self):
+        P = PesosAzar()
+        fm = F.formas(CFG, LORA)
+        datos = [([1, 5, 7, 2, 9, 11, 3], 3), ([4, 6, 8, 2, 9, 12, 3, 5], 4)]
+        lora = dict(LORA, lr=0.05, pasadas=20, max_iters=40)
+        bs, info = N.entrenar(P, datos, lora, F.matrices_a(3, fm, 2), registro=lambda *_: None)
+        self.assertLess(info["perdida_ultima_pasada"], info["perdida_1a_pasada"])
+        self.assertEqual(set(bs), {n + ".lora_b" for n in fm})
+
+
+class GGUF(unittest.TestCase):
+    def test_escribir_y_leer_lora(self):
+        d = Path(tempfile.mkdtemp())
+        t = {"blk.1.attn_q.weight.lora_a": np.arange(32, dtype=np.float32).reshape(2, 16),
+             "blk.1.attn_q.weight.lora_b": np.ones((16, 2), np.float32)}
+        G.escribir_lora(d / "a.gguf", "qwen3", 4.0, t)
+        r = G.Lector(d / "a.gguf")
+        self.assertEqual((r.kv["general.type"], r.kv["adapter.type"], r.kv["adapter.lora.alpha"]), ("adapter", "lora", 4.0))
+        for k, v in t.items():
+            self.assertTrue(np.array_equal(r.get(k), v))
+        G.escribir_lora(d / "b.gguf", "qwen3", 4.0, dict(reversed(list(t.items()))))
+        self.assertEqual((d / "a.gguf").read_bytes(), (d / "b.gguf").read_bytes())    # salida reproducible
+
+
+class Ronda(unittest.TestCase):
+    def delta(self, fm, nodo, x, sem, **m):
+        meta = dict({"nodo": nodo, "semilla_a": sem, "datos_sha256": "d", "base": "b"}, **m)
+        return (nodo, meta, {n + ".lora_b": np.full((s[0], 2), x, np.float32) for n, s in fm.items()})
+
+    def test_combinar_mediana_entera_y_rechazos(self):
+        fm = F.formas(CFG, LORA)
+        sem = F.semilla("faro", "b", "lora-a")
+        ds = [self.delta(fm, "a", .1, sem), self.delta(fm, "b", .2, sem), self.delta(fm, "c", .4, sem),
+              self.delta(fm, "d", 50., sem), self.delta(fm, "e", .3, 1)]
+        bs, inf = F.combinar(ds, fm, LORA, "faro", "b", "d")
+        mot = {i["nodo"]: i["motivo"] for i in inf}
+        self.assertEqual(mot["d"], "norma desproporcionada"); self.assertIn("semilla", mot["e"])
+        self.assertAlmostEqual(float(next(iter(bs.values()))[0, 0]), 0.2, 5)
+        self.assertEqual(F.combinar(ds[:1], fm, LORA, "faro", "b", "d")[0], {})       # mínimo 2
+
+    def test_reparto_y_validar(self):
+        r1, r2 = F.reparto_nodo(30, [0, 5], "a", "f"), F.reparto_nodo(30, [0, 5], "b", "f")
+        self.assertEqual(r1["indices"], r2["indices"]); self.assertNotEqual(r1["orden"], r2["orden"])
+        ok = lambda f, k: f.get("firma") == "buena"
+        fila = {"tipo": "delta_rsi", "clave_publica": "k", "ronda": 3, "delta": base64.b64encode(b"abc").decode(),
+                "delta_sha256": hashlib.sha256(b"abc").hexdigest(), "firma": "buena"}
+        self.assertEqual(F.validar_delta(fila, {"ronda": 3}, {"k"}, ok), (None, b"abc"))
+        for mal in ({"ronda": 2}, {"firma": "mala"}, {"delta_sha256": "0"}, {"clave_publica": "x"}):
+            self.assertIsNotNone(F.validar_delta(dict(fila, **mal), {"ronda": 3}, {"k"}, ok)[0])
+        d = Path(tempfile.mkdtemp())
+        self.assertTrue(F.guardar_delta(d, {"ronda": 3}, "k" * 64, b"x"))
+        self.assertFalse(F.guardar_delta(d, {"ronda": 3}, "k" * 64, b"y"))           # uno por nodo y ronda
+
+
+class Tarea(unittest.TestCase):
+    def nodo(self, **cfg):
+        import nint_entrena as E
+        from nint_nodo import crear_clave
+        d = Path(tempfile.mkdtemp())
+        (d / "datos").mkdir()
+        (d / "nodo.json").write_text(json.dumps(dict({"dir": "datos"}, **cfg)))
+        crear_clave(d / "datos" / "clave.pem")
+        return E, E.Tarea(d / "nodo.json", "http://127.0.0.1:9")
+
+    def test_encendido_por_defecto_y_se_apaga(self):
+        E, t = self.nodo()
+        with mock.patch.object(E, "ram_total_gb", return_value=16):
+            self.assertIsNone(t.apagado())
+        E, t = self.nodo(entrenar=False)
+        self.assertIn("apagado", t.apagado())
+
+    def test_sin_numpy_o_poca_memoria_no_entrena(self):
+        E, t = self.nodo()
+        with mock.patch.object(E.importlib.util, "find_spec", return_value=None):
+            self.assertIn("numpy", t.apagado())
+        with mock.patch.object(E, "ram_total_gb", return_value=4):
+            self.assertIn("4 GB", t.apagado())
+
+    def test_pausa_espera(self):
+        E, t = self.nodo()
+        (t.datos / "pausa").write_text("")
+        self.assertIn("pausa", E.motivo_equipo(t.datos))
+
+    def test_paso_nunca_lanza(self):
+        import nint_entrena as E
+        r = E.paso(Path("/no/existe/nodo.json"), "http://127.0.0.1:9")
+        self.assertFalse(r["entrena"]); self.assertIn("error", r)
+
+
+if __name__ == "__main__":
+    unittest.main()
