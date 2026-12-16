@@ -12,13 +12,18 @@ Tras la revisión final del 16 dic 2026. Se ensayan con `ensayo_lanzamiento.py` 
 | `min_inviter_epochs` | 0 (o sin poner) | con 168 se perderían las invitaciones de la primera semana |
 | `max_referral_depth` | 2 | invitaciones a 2 niveles |
 | `open_validators` | true | validadores abiertos tras el génesis |
+| `validator_reward_bps` | 500 | el 5 % de cada época a los validadores que firman ≥90 % de los bloques (PR 53) |
+| `genesis_validator_nodes` | lo pone crear_red_definitiva.py con el "nodo" de cada identidad | donde cobra cada validador del génesis |
 | `genesis_referrals` | de `genesis_desde_piloto.py --buzon`, regenerado ese día | sin el nodo de prueba 7e5d1fef |
 | `test_balances` | NO | saldos a cero |
 
 `nodes`: solo el servidor de NINT. Los fundadores cobran en su cuenta de nodo (la que luego reclaman) y sus
 invitaciones del piloto apuntan a esa misma cuenta, así el 5 % nunca cae en una cuenta sin llave.
 
-`nintred`: `{url, sha256}` de un nintred compilado desde main con los PR 40 (gas) y 43 (garantía automática).
+`nintred`: `{url, sha256}` de un nintred compilado desde main con los PR 40 (gas), 43 (garantía automática) y 53 (pago a validadores).
+
+A cada persona que lleve un validador hay que pedirle también la clave de su nodo de la app y añadirla
+como "nodo" a su identidad.json antes de crear red-definitiva.json; si no, su validador no cobra.
 
 Después del génesis este fichero NO se toca: un validador que se reinicie con otro `nodes` o `accounts`
 calcularía otro estado.

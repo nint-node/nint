@@ -6,7 +6,8 @@ Uso:
 
 - plantilla.json: lo común (chain_id, network, committee = claves del servidor de NINT, nodes, accounts, policy, nintred).
 - identidadN.json: lo que publica cada servidor del kit en http://IP/identidad.json
-  (pub_key, node_id, ip, firmante). Cada uno pasa a "validators" con poder 10 y a "peers" (node_id@ip:26656).
+  (pub_key, node_id, ip, firmante), más "nodo": la clave del nodo de la app de quien lo lleva (la
+  añadimos a mano), donde cobra el pago de validador (policy.validator_reward_bps). Cada uno pasa a "validators" con poder 10 y a "peers" (node_id@ip:26656).
   Su "firmante" (clave del firmante automático del kit) entra en el comité que certifica las épocas,
   junto a las claves de la plantilla (el servidor de NINT). El umbral es la mayoría del comité: nadie
   certifica solo y ningún equipo concreto (ni el Mac de nadie) hace falta para cerrar una época.
@@ -61,6 +62,11 @@ def crear(plantilla, identidades, hora, minimo=4, puerto=PUERTO_P2P):
             errores.append(f"{nombre}: firmante repetido")
         else:
             comite.append(fir)
+        nodo = d.get("nodo", "")  # clave del nodo de la app de quien lleva el validador: ahí cobra su 5 %
+        if nodo and re.fullmatch(r"[0-9a-f]{64}", nodo) and ok:
+            red.setdefault("policy", {}).setdefault("genesis_validator_nodes", {})[base64.b64decode(pub).hex()] = nodo
+        elif nodo:
+            errores.append(f"{nombre}: clave de nodo inválida")
         vals.append({"name": nombre, "pub_key": pub, "power": PODER})
         peers.append(f"{nid}@{ip}:{puerto}")
     if len(vals) < minimo:

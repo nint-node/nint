@@ -7,6 +7,7 @@ Usa la misma política que red-definitiva.json (ver politica_definitiva()):
   - saldos a cero, tesorería 7 % gobernada por cuenta, fondo puente 70.000 NINT, depósito 1.500, 29 %;
   - auto_deposit: la cadena da el depósito sola a cada nodo (PR 43);
   - min_inviter_epochs 0: las invitaciones de la primera semana valen;
+  - validator_reward_bps 500: el 5 % de cada época, a partes iguales, a los validadores que firman;
   - en "nodes" solo el servidor de NINT; los fundadores cobran en su cuenta de nodo y sus invitaciones
     del piloto van por esa misma cuenta (genesis_referrals), así el 5 % nunca cae en una cuenta sin llave.
 Comprueba:
@@ -73,7 +74,7 @@ class Llave:
 def politica_definitiva(tesoreria: str, referidos: dict) -> dict:
     return {"treasury_bps": 700, "treasury_account": tesoreria, "bridge_debt_unint": 70_000 * NINT,
             "bridge_fund_unint": 70_000 * NINT, "loan_unint": 1_500 * NINT, "phi_bps": 2900,
-            "auto_deposit": True, "open_validators": True, "min_inviter_epochs": 0, "max_referral_depth": 2,
+            "auto_deposit": True, "open_validators": True, "validator_reward_bps": 500, "min_inviter_epochs": 0, "max_referral_depth": 2,
             "genesis_referrals": referidos}
 
 
@@ -81,14 +82,15 @@ def main():
     nintred = os.path.abspath(sys.argv[1])
     base = os.path.abspath(sys.argv[2] if len(sys.argv) > 2 else "/tmp/nint-ensayo-lanzamiento")
     shutil.rmtree(base, ignore_errors=True)
-    ids, firmantes = [], []
+    ids, firmantes, nodos_val = [], [], []
     for i in range(N):
         h = f"{base}/v{i}"
         os.makedirs(h)
         d = json.loads(subprocess.check_output([nintred, "identidad", "--home", h]))
         f = Llave()
         firmantes.append(f)
-        d.update(ip="127.0.0.1", nombre=f"val{i}", firmante=f.pub)
+        nodos_val.append(Llave())
+        d.update(ip="127.0.0.1", nombre=f"val{i}", firmante=f.pub, nodo=nodos_val[i].pub)
         ids.append(d)
     servidor_comite, servidor_nodo = Llave(), Llave()
     comite = {servidor_comite.pub: servidor_comite, **{f.pub: f for f in firmantes}}
@@ -165,6 +167,7 @@ def main():
             fallos.append(nombre)
 
     def neto(c, a_invitador=False):
+        c = c - c * 500 // 10000  # el 5 % de la época va a los validadores
         tras_tesoreria = c - c * 700 // 10000
         invitador = tras_tesoreria * 500 // 10000
         propio = tras_tesoreria - invitador
@@ -187,13 +190,18 @@ def main():
         comprobar("B cobra con el 29 % apartado (depósito automático)",
                   saldo(cuenta_nodo(B.pub)) == neto(cb), (saldo(cuenta_nodo(B.pub)), neto(cb)))
         # A aún no ha trabajado en la red nueva (sin depósito): su 5 % le llega entero.
-        cinco = (cb - cb * 700 // 10000) * 500 // 10000
+        cb5 = cb - cb * 500 // 10000
+        cinco = (cb5 - cb5 * 700 // 10000) * 500 // 10000
         comprobar("A recibe el 5 % de B en su cuenta de nodo (invitación del piloto)",
                   saldo(cuenta_nodo(A.pub)) == cinco, (saldo(cuenta_nodo(A.pub)), cinco))
-        t = cs - cs * 700 // 10000
+        cs5 = cs - cs * 500 // 10000
+        t = cs5 - cs5 * 700 // 10000
         comprobar("el servidor cobra en su cuenta con el 29 % apartado", saldo(cuentas["servidor"]) == t - t * 2900 // 10000,
                   (saldo(cuentas["servidor"]), t - t * 2900 // 10000))
         comprobar("la tesorería no se acuña mientras hay deuda del fondo", saldo(tesoreria) == 0, saldo(tesoreria))
+        pago_val = [saldo(cuenta_nodo(v.pub)) for v in nodos_val]
+        comprobar("los 4 validadores cobran su parte del 5 % en su nodo", all(isinstance(x, int) and x > 0 for x in pago_val)
+                  and max(pago_val) - min(pago_val) <= 1, pago_val)
 
         # Época 2: C se apunta en la app como invitado de B (B lleva 1 hora: con min_inviter_epochs 0 vale);
         # D reclama su cartera W; 1 validador apagado.
