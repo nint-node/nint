@@ -210,7 +210,7 @@ class Ollama:
         self.descargar_modelo(modelo)
         return self.llamar("/api/generate", {
             "model": modelo, "prompt": prompt, "stream": False, "logprobs": True, "keep_alive": 0,
-            "options": {"temperature": 0, "seed": 0, "num_predict": num_predict, "top_k": 1}})
+            "options": {"temperature": 0, "seed": 0, "num_predict": num_predict, "top_k": 1}}, timeout=600)
 
     def en_gpu(self, modelo: str):
         """¿Calcula este modelo en la tarjeta gráfica? Lo carga un momento y mira /api/ps (size_vram).
@@ -228,7 +228,7 @@ class Ollama:
         r = self.llamar("/api/generate", {
             "model": modelo, "prompt": texto_crudo, "raw": True, "stream": False, "logprobs": True,
             "top_logprobs": 10, "keep_alive": "2m",
-            "options": {"temperature": 0, "seed": 0, "num_predict": 1, "top_k": 1}}, timeout=600)
+            "options": {"temperature": 0, "seed": 0, "num_predict": 1, "top_k": 1}}, timeout=300)
         return (r.get("logprobs") or [{}])[0].get("top_logprobs", [])
 
 
@@ -265,10 +265,23 @@ def clase_base(c) -> str:
 
 # ---------- verificación token a token ----------
 
-def verificar_tokens(ollama: Ollama, modelo: str, plantilla: str, prompt: str, tokens: list) -> dict:
+SEGUNDOS_RESPUESTA = 600   # tope para revisar una respuesta ajena: si se pasa, se salta y se sigue con otra
+
+
+class FueraDePlazo(Exception):
+    """Revisar una respuesta tardó más de su tope (equipo dormido, sin memoria, motor colgado)."""
+
+
+def _a_tiempo(plazo):
+    if plazo is not None and time.time() > plazo:
+        raise FueraDePlazo
+
+
+def verificar_tokens(ollama: Ollama, modelo: str, plantilla: str, prompt: str, tokens: list, plazo=None) -> dict:
     """Misma regla que la fase 1 (verificacion/verificar.py, verificar_tokens)."""
     base, hecho, gaps, sin_encaje = plantilla.format(p=prompt).encode(), b"", [], 0
     for t in tokens:
+        _a_tiempo(plazo)
         b = t.encode()
         cs = ollama.top(modelo, (base + hecho).decode("utf-8", "replace"))
         m = cs[0]["logprob"] if cs else 0
@@ -286,12 +299,13 @@ def verificar_tokens(ollama: Ollama, modelo: str, plantilla: str, prompt: str, t
     return {"max_gap": round(max(gaps or [0.0]), 4), "sin_encaje": sin_encaje, "pasos": len(tokens)}
 
 
-def termina_bien(ollama: Ollama, modelo: str, plantilla: str, prompt: str, tokens: list, num_predict: int) -> bool:
+def termina_bien(ollama: Ollama, modelo: str, plantilla: str, prompt: str, tokens: list, num_predict: int, plazo=None) -> bool:
     """Una respuesta debe llegar a num_predict tokens o parar donde el modelo quiere terminar.
     Sin esto, un tramposo corta la respuesta justo antes de la palabra que la delataría.
     Ollama señala "el más probable es fin de turno" devolviendo la lista de candidatos vacía."""
     if len(tokens) >= num_predict:
         return True
+    _a_tiempo(plazo)
     return not ollama.top(modelo, plantilla.format(p=prompt) + "".join(tokens))
 
 
@@ -511,6 +525,7 @@ class Nodo:
         """Re-ejecuta y comprueba una respuesta ajena. None si este nodo no tiene ese modelo exacto."""
         huella = sha(canon(fila))
         t0 = time.time()
+        plazo = t0 + float(self.cfg.get("segundos_respuesta", SEGUNDOS_RESPUESTA))   # si no, FueraDePlazo
         motivos = []
         firma_ok = fila.get("clave_publica") == pub and firma_valida(fila, pub)
         if not firma_ok:
@@ -538,20 +553,21 @@ class Nodo:
         veredicto_ok = regla == fila.get("veredicto")
         if not veredicto_ok:
             motivos.append("veredicto distinto al de la regla v2")
-        medida = verificar_tokens(self.ollama, m["nombre"], m["plantilla"], fila["prompt"], fila["tokens"]) \
+        medida = verificar_tokens(self.ollama, m["nombre"], m["plantilla"], fila["prompt"], fila["tokens"], plazo) \
             if firma_ok and tokens_ok else {"max_gap": None, "sin_encaje": None, "pasos": 0}
         if medida["max_gap"] is not None and (medida["sin_encaje"] or medida["max_gap"] > umbral):
             motivos.append(f"texto improbable para el modelo (distancia {medida['max_gap']})")
         num_predict = m.get("num_predict", 48)
         termina_ok = None
         if firma_ok and tokens_ok:
-            termina_ok = termina_bien(self.ollama, m["nombre"], m["plantilla"], fila["prompt"], fila["tokens"], num_predict)
+            termina_ok = termina_bien(self.ollama, m["nombre"], m["plantilla"], fila["prompt"], fila["tokens"], num_predict, plazo)
             if not termina_ok:
                 motivos.append("respuesta cortada antes de tiempo")
         # Defensa 2: el verificador genera su propia respuesta y compara el veredicto.
         # Si difiere, no se decide aquí: se repite exacto en un nodo de la misma clase de hardware.
         propio_veredicto = None
         if not motivos:
+            _a_tiempo(plazo)
             propia = self.ollama.generar(m["nombre"], fila["prompt"], num_predict)["response"]
             propio_veredicto = verify_case_v2(epoch=0, index=0, node_id=self.nombre, rule_id=RULE_ID,
                                               prompt=fila["prompt"], response=propia, marker=fila["marcador"],
@@ -608,7 +624,15 @@ class Nodo:
             huella = sha(canon(fila))
             if huella in hechas_set:
                 continue
-            salida = self.revisar(fila, clave, pub, por_nombre, umbral, ov, clase)
+            try:
+                salida = self.revisar(fila, clave, pub, por_nombre, umbral, ov, clase)
+            except FueraDePlazo:   # se salta (la revisa otro nodo) y cuenta como una de esta ronda
+                self.registrar(f"revisión de {fila.get('nodo')} ({fila.get('modelo')}) saltada: pasó de su tope de tiempo")
+                hechas_set.add(huella)
+                self.estado["verificadas"] = sorted(hechas_set)
+                hechas += 1
+                self.guardar_estado()
+                continue
             if salida is None:
                 hechas_set.add(huella)
                 continue
@@ -646,7 +670,11 @@ class Nodo:
                 rid = sha(canon(fila))
                 if rid not in pendientes:
                     continue
-                salida = self.revisar(fila, clave, pendientes[rid]["productor"], por_nombre, umbral, ov, clase)
+                try:
+                    salida = self.revisar(fila, clave, pendientes[rid]["productor"], por_nombre, umbral, ov, clase)
+                except FueraDePlazo:
+                    self.registrar(f"voto de escalada {rid[:12]} saltado: pasó de su tope de tiempo")
+                    salida = None   # sin voto; se marca para no repetirlo en cada ronda
                 del pendientes[rid]
                 votadas.add(rid)
                 if salida is None:   # sin el modelo exacto no se puede votar
