@@ -120,7 +120,8 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
                 and len(motor["huella"]) == 64):
             raise ValueError("motor de la época no válido")
         extra_motor = {"motor": {"version": motor["version"], "huella": motor["huella"]}}
-        registros = [r for r in registros if sha(s.canon(r)) in abiertas or motor_admitido(r, motor, epocas_prev)]
+        mods0 = {m["nombre"]: m for m in modelos["modelos"]}
+        registros = [r for r in registros if sha(s.canon(r)) in abiertas or motor_admitido(r, motor, epocas_prev, mods0)]
     mods = {m["nombre"]: m for m in modelos["modelos"]}
     if trabajos is not None:   # modelos de laboratorio con trabajo abierto: se auditan como los demás
         import nint_clientes as cl
@@ -245,12 +246,17 @@ def para_liquidar(export: dict) -> dict:
             "result": {"chain_tip": export["result"]["chain_tip"], "epochs": export["result"]["epochs"][-1:]}}
 
 
-def motor_admitido(r: dict, motor: dict, epocas_prev: list) -> bool:
+def motor_admitido(r: dict, motor: dict, epocas_prev: list, modelos: dict | None = None) -> bool:
     """Un registro cuenta si se hizo con el motor de la época o con el de la época anterior (gracia de
     una época para lo que llega tarde). Si la anterior no fijaba motor, valen también los registros sin
-    motor (los de antes del cambio)."""
+    motor (los de antes del cambio).
+    El modelo partido corre con llama.cpp repartido, no con el motor de la época: si su entrada de modelos.json
+    trae "motor_partido": {"version", "huella"}, sus respuestas partidas cuentan con esa huella (y solo con esa)."""
     if r.get("tipo") not in ("respuesta", "verificacion"):
         return True
+    mp = ((modelos or {}).get(r.get("modelo")) or {}).get("motor_partido")
+    if r.get("tipo") == "respuesta" and r.get("partido") is True and isinstance(mp, dict) and isinstance(mp.get("huella"), str):
+        return r.get("motor_huella") == mp["huella"]
     previo = (epocas_prev[-1]["manifest"].get("motor") if epocas_prev else None)
     validas = {motor["huella"]} | ({previo["huella"]} if previo else set())
     h = r.get("motor_huella")

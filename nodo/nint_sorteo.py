@@ -189,15 +189,20 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
         autor, m = r["clave_publica"], modelos[r["modelo"]]
         u = unidades(m["config"], p_tokens_de(r, m["plantilla"]), len(r.get("tokens", [])))
         completo = bool(nodos[autor].get("prestado"))
+        # Red definitiva: una respuesta del modelo partido se comprueba siempre antes de pagarse (muestreo completo). Espera
+        # sin plazo hasta que otro grupo partido la compruebe: nunca se pierde. No retiene el resto del trabajo.
+        partido = prestamos is not None and r.get("partido") is True
         clase = clase_base(r.get("clase_hw"))
         if v043 and duenos is not None:   # quórum por dueños distintos, no por nodos
             quorum = len({dueno(k) for k in clases.get(clase, ())} | {dueno(autor)}) >= min_clase
         else:
             quorum = len(clases.get(clase, ())) >= min_clase if v043 else True
-        muestra = completo or rid in forzadas or en_muestra(faro, rid) or not quorum
+        muestra = completo or partido or rid in forzadas or en_muestra(faro, rid) or not quorum
         if rid in retenidas:   # ya decidida válida en su época: solo espera a que se libere el nodo
             muestra = False
         decision, verificador = "valida", None
+        if partido and muestra:
+            origen.setdefault(rid, [epoca, faro])
         vs = [v for v in verifs.get(rid, []) if v.get("clave_publica") != autor and v.get("clave_publica") in nodos
               and dueno(v.get("clave_publica")) != dueno(autor)]
         misma = [v for v in vs if clase_base(v.get("clase_hw")) == clase]
@@ -265,7 +270,8 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
         else:
             disputa = muestra and any(v.get("resultado") != "ACEPTADA" for v in verifs.get(rid, [])
                                       if v.get("clave_publica") != autor and dueno(v.get("clave_publica")) != dueno(autor))
-        estado[rid] = {"autor": autor, "u": u, "muestra": muestra, "completo": completo, "decision": decision, "disputa": disputa}
+        estado[rid] = {"autor": autor, "u": u, "muestra": muestra, "completo": completo, "decision": decision, "disputa": disputa,
+                       **({"partido": True} if partido else {})}
         if verificador:
             estado[rid]["verificador"] = verificador
         if prestamos is not None:
@@ -274,7 +280,7 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
             if w:
                 estado[rid]["reparto"] = w
     if v043:   # retención: un nodo con muestra pendiente no cobra nada hasta que se decida
-        con_pendiente = {e["autor"] for e in estado.values() if e["decision"] == "pendiente" and e["muestra"]}
+        con_pendiente = {e["autor"] for e in estado.values() if e["decision"] == "pendiente" and e["muestra"] and not e.get("partido")}
         for e in estado.values():
             if e["decision"] == "valida" and e["autor"] in con_pendiente:
                 e["decision"] = "retenida"
