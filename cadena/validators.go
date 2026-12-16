@@ -175,9 +175,10 @@ func (e Engine) initValidators(ctx sdk.Context, vals []abci.ValidatorUpdate) {
 		return
 	}
 	store := ctx.KVStore(e.Store)
+	nodes := e.policy(ctx).GenesisValidatorNodes
 	for _, v := range vals {
 		if pub := v.PubKey.GetEd25519(); len(pub) == ed25519.PublicKeySize && v.Power > 0 {
-			addActive(store, pub, validatorRecord{Genesis: true}, 0)
+			addActive(store, pub, validatorRecord{Genesis: true, Node: nodes[hex.EncodeToString(pub)]}, 0)
 		}
 	}
 }
@@ -323,10 +324,12 @@ func (e Engine) beginBlockValidators(ctx sdk.Context) {
 				continue
 			}
 			missed, seen, start := getMiss(store, pub)
-			if v.GetBlockIDFlag() != comet.BlockIDFlagCommit {
+			signed := v.GetBlockIDFlag() == comet.BlockIDFlagCommit
+			if !signed {
 				missed++
 			}
 			store.Set(valMissKey(pub), make16(missed, seen+1, start))
+			countEpochSignature(store, pub, signed) // para el pago de la época (validator_rewards.go)
 		}
 	}
 	if ev := info.GetEvidence(); ev != nil {

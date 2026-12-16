@@ -51,6 +51,10 @@ type GenesisPolicy struct {
 	AutoDeposit bool `json:"auto_deposit,omitempty"`
 	// Validadores abiertos después del génesis (validators.go). Falso en el piloto.
 	OpenValidators bool `json:"open_validators,omitempty"`
+	// Pago a los validadores (validator_rewards.go): parte de cada época en puntos básicos (500 = 5 %),
+	// y el nodo de cada validador del génesis (clave de consenso en hex -> clave del nodo) para cobrarlo.
+	ValidatorRewardBps    int64             `json:"validator_reward_bps,omitempty"`
+	GenesisValidatorNodes map[string]string `json:"genesis_validator_nodes,omitempty"`
 }
 type CertifierSig struct {
 	Signer    string `json:"signer"`
@@ -75,6 +79,14 @@ func (e Engine) initPolicy(ctx sdk.Context, p GenesisPolicy) error {
 	for k, v := range p.Operators {
 		if !validPublic(k) || v == "" || len(e.Accounts[k]) == 0 {
 			return errors.New("invalid operator registry")
+		}
+	}
+	if p.ValidatorRewardBps < 0 || p.ValidatorRewardBps > 2000 || (p.ValidatorRewardBps > 0 && !p.OpenValidators) {
+		return errors.New("invalid validator reward policy")
+	}
+	for cons, node := range p.GenesisValidatorNodes {
+		if !validPublic(cons) || !validPublic(node) {
+			return errors.New("invalid genesis validator node")
 		}
 	}
 	if p.AutoDeposit && (p.LoanUnint <= 0 || p.PhiBps <= 0) {

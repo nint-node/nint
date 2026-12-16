@@ -271,6 +271,9 @@ func (e Engine) Apply(ctx sdk.Context, packet CertifiedExport) error {
 				sdk.NewAttribute("node", r.Node), sdk.NewAttribute("inviter", r.Inviter)))
 		}
 	}
+	// Pago a los validadores (validator_rewards.go): sale de los créditos de la época, sin acuñar más.
+	credits := summary.Credits
+	credits, names = e.validatorRewards(cache, credits)
 	// Depósito de arranque automático (bridge_fund.go): a cada nodo de la época que aún no lo tenga,
 	// antes del pago para que ya se le aparte el 29 % de lo de esta época.
 	admitted := append([]string(nil), names...)
@@ -281,7 +284,7 @@ func (e Engine) Apply(ctx sdk.Context, packet CertifiedExport) error {
 		admitted = append(admitted, node)
 	}
 	e.autoDeposits(cache, admitted)
-	if err := e.payRewards(cache, names, summary.Credits); err != nil {
+	if err := e.payRewards(cache, names, credits); err != nil {
 		return err
 	}
 	if err := e.applyFaults(cache, summary.Fines, summary.Idle); err != nil {
