@@ -25,12 +25,17 @@ import nint_ventana as V                                # noqa: E402
 PLATAFORMA = "mac"
 DATA = Path(os.environ.get("NINT_DATOS") or Path.home() / "Library/Application Support/NINT")
 C, CONF, DATOS = DATA / "codigo", DATA / "nodo.json", DATA / "datos"
+DIR_NODO = DATA                        # nodo.json: su "idioma" elige el idioma de los hallazgos
 ESTADO, AJUSTES = DATA / "estado-app.json", DATA / "ajustes.json"
 PAUSA, SOLO_ENCHUFADO = DATA / "pausa", DATA / "solo-enchufado"
 # Prestar memoria: encendido por defecto; «no-prestar» (lo miran nint_presta y vigia.sh) lo apaga.
 # La ventana lo avisa una vez, con botón para apagarlo.
 NO_PRESTAR = DATA / "no-prestar"
 PUEDE_PRESTAR = True
+# «Revisar los cambios antes de actualizar» (0.8, nint_novedades.py): apagado por defecto (se actualiza solo).
+PAUSA_ACT = DATA / "pausa-actualizacion"                # lo deja ciclo.sh si venció el plazo sin aceptar
+import nint_novedades as NOV                            # noqa: E402
+PLAZO_DIAS = NOV.PLAZO_DIAS
 LOG = DATOS / "ciclo.log"
 PY = sys.executable
 URL = next((p.read_text().strip() for p in (DATA / "url", R / "url") if p.exists()), "https://nint.ch")
@@ -86,6 +91,7 @@ def ajustes() -> dict:
         a["idioma"] = idioma_sistema()
     a["solo_enchufado"] = SOLO_ENCHUFADO.exists()       # el ajuste es el fichero que lee ciclo.sh
     a["prestar"] = not NO_PRESTAR.exists()
+    a["revisar"] = (DATA / NOV.REVISAR).exists()
     return a
 
 
@@ -105,14 +111,39 @@ def poner_ajuste(**k):
                 _py("nint_presta.py", "parar", "--config", str(CONF), timeout=60)
             except Exception:
                 pass
+    if "revisar" in k:
+        si = bool(k.pop("revisar"))
+        NOV.poner_revisar(DATA, si)
+        log(f"revisar los cambios antes de actualizar: {'sí' if si else 'no'}")
+        if not si and ((DATA / NOV.PENDIENTE).exists() or (DATA / NOV.APP_PENDIENTE).exists()):
+            (DATA / "actualizacion" / "ultima").unlink(missing_ok=True)
+            ciclo_ya()                                  # lo apartado se instala ya, sin esperar al siguiente ciclo
     if k:
         a = leer_json(AJUSTES, {}); a.update(k); escribir_json(AJUSTES, a)
+
+
+def actualizacion() -> dict:
+    """Lo pendiente de aceptar (ver nint_novedades.estado), en el idioma de la ventana."""
+    return NOV.estado(DATA, C, ajustes()["idioma"])
+
+
+def aceptar_actualizacion():
+    hecho = NOV.aceptar(DATA)
+    log(f"actualización aceptada desde la ventana: {hecho}")
+    (DATA / "actualizacion" / "ultima").unlink(missing_ok=True)    # la app nueva (si la hay) se mira ya
+    ciclo_ya()
 
 
 # ---------------------------------------------------------------- pausa
 
 def pausado() -> bool:
     return PAUSA.exists()
+
+
+def ciclo_ya():
+    """Que el ciclo corra ahora (p. ej. al llegar la llave del nodo con Copia y traspaso)."""
+    if not PRUEBA:
+        subprocess.run(["launchctl", "kickstart", f"gui/{os.getuid()}/org.nint.nodo"], capture_output=True, timeout=10)
 
 
 def alternar_pausa():
@@ -210,8 +241,12 @@ def leer_estado() -> dict:
             pass
     cola = _cola(LOG, 30)
     en_bat, pct = _bateria()
-    if not CONF.exists() or not e.get("clave"):
+    if not (DATOS / "clave.pem").exists() and (DATOS / "esperando-nodo").exists():
+        fase = "waiting_node"                       # «Ya tengo un nodo»: espera su llave (Copia y traspaso)
+    elif not CONF.exists() or not e.get("clave"):
         fase = "preparing"
+    elif PAUSA_ACT.exists():
+        fase = "paused_update"                      # venció el plazo de la versión anterior sin aceptar
     elif en_bat and (SOLO_ENCHUFADO.exists() or (pct is not None and pct < BATERIA_MIN)):
         fase = "paused_battery"
     elif _ciclo_en_marcha():
@@ -261,7 +296,7 @@ def preguntar_red():
         try:
             e = leer_json(ESTADO, {})
             cambios = {}
-            if not e.get("clave") and CONF.exists():
+            if not e.get("clave") and CONF.exists() and (DATOS / "clave.pem").exists():   # nunca la crea la ventana
                 r = subprocess.run([PY, str(C / "nint_nodo.py"), "--config", str(CONF), "clave"], cwd=str(DATA),
                                    capture_output=True, text=True, timeout=60)
                 if r.returncode == 0 and len(r.stdout.strip()) == 64:
@@ -315,7 +350,8 @@ def diagnostico() -> str:
     mac = subprocess.run(["sw_vers", "-productVersion"], capture_output=True, text=True).stdout.strip()
     lineas = [f"NINT {VERSION} (Mac {mac}, {os.uname().machine}, motor {'llama.cpp' if (R / 'motor_local').exists() else 'Ollama'})",
               f"fase: {e.get('fase')}  alta: {e.get('alta')}  clave: {(e.get('clave') or '')[:16]}",
-              f"último ciclo: {e.get('ultimo_ciclo')}  pausa: {pausado()}  solo enchufado: {SOLO_ENCHUFADO.exists()}",
+              f"último ciclo: {e.get('ultimo_ciclo')}  pausa: {pausado()}  solo enchufado: {SOLO_ENCHUFADO.exists()}  "
+              f"revisar actualizaciones: {(DATA / NOV.REVISAR).exists()}  pausa por actualización: {PAUSA_ACT.exists()}",
               "--- ciclo.log"] + _cola(LOG, 40)
     return "\n".join(lineas)
 

@@ -41,12 +41,17 @@ echo "$APP" > "$DATA/app"; echo "$URL" > "$DATA/url"
 [ -f "$DATA/codigo/SHA256SUMS" ] || cp "$R/nodo/"* "$DATA/codigo/"
 C="$DATA/codigo"
 [ -f "$C/nint_app.py" ] || cp "$R/nodo/nint_app.py" "$C/" 2>/dev/null   # instalaciones anteriores a la 0.3
-if [ ! -f "$DATA/nodo.json" ]; then
-  cat > "$DATA/nodo.json" <<J
+[ -f "$DATA/nodo.json" ] || cat > "$DATA/nodo.json" <<J
 {"nodo": "nuevo", "dir": "datos", "casos": "codigo/casos.json", "modelos": "codigo/modelos.json",
  "por_ciclo": 2, "verificar_por_ciclo": 4, "umbral": 1.2, "pares_archivo": "pares.json",
  "ollama": "http://127.0.0.1:11435"}
 J
+# Equipo sin nodo: se crea el nodo al momento, sin preguntar (16 dic, Sebastian: la pregunta «¿nuevo o ya
+# tengo uno?» frenaba a casi todos y dejaba sin nodo a quien elegía «Ya tengo» sin copia). Quien tenga una
+# copia la trae después con Detalles → Copia y traspaso: su llave sustituye a esta, que queda guardada al lado.
+# Una marca vieja de «Ya tengo un nodo» (0.7.2-0.7.x) se borra y se crea el nodo igual.
+if [ ! -f "$DATA/datos/clave.pem" ]; then
+  rm -f "$DATA/datos/esperando-nodo"
   PUB="$("$PY" "$C/nint_nodo.py" --config "$DATA/nodo.json" clave)" || { aviso "No se pudo crear la clave del nodo."; exit 1; }
   "$PY" - "$DATA/nodo.json" "$PUB" <<'P'
 import json, sys
@@ -79,6 +84,18 @@ p = sys.argv[1]; c = json.load(open(p))
 c.update(motor_local="llamacpp", llama_exe=sys.argv[2], llama_version=sys.argv[3], dir_pesos=sys.argv[4])
 open(p, "w").write(json.dumps(c, indent=1))' "$DATA/nodo.json" "$R/motor/$MA/llama-server" "$(cat "$R/motor_local")" "$DATA/modelos/blobs"
 fi
+# Préstamo de memoria (0.5.1): el trozo y llama-server que trae la app (llama.cpp oficial, firmados con
+# ella). nint_presta.py los usa en vez de bajarlos. Se reescribe en cada apertura por si la app cambió de sitio.
+MA="$([ "$(uname -m)" = arm64 ] && echo arm64 || echo x86_64)"
+for d in "$R/motor/$MA" "$R/motor/llama/$MA"; do
+  [ -x "$d/ggml-rpc-server" ] && [ -x "$d/llama-server" ] || continue
+  "$PY" -c 'import json, sys
+p = sys.argv[1]; c = json.load(open(p))
+c.update(rpc_exe=sys.argv[2] + "/ggml-rpc-server", llama_exe=sys.argv[2] + "/llama-server")
+open(p, "w").write(json.dumps(c, indent=1))' "$DATA/nodo.json" "$d"
+  break
+done
+[ -f "$C/nint_presta.py" ] || cp "$R/nodo/nint_presta.py" "$C/" 2>/dev/null   # instalaciones anteriores a la 0.5.1
 # Tareas en segundo plano (se reescriben cada vez por si la app cambió de sitio).
 if [ -z "${NINT_SIN_PROGRAMAR:-}" ]; then
   LA="$HOME/Library/LaunchAgents"; mkdir -p "$LA"; U="gui/$(id -u)"
@@ -115,7 +132,37 @@ P
   <key>StandardErrorPath</key><string>$DATA/datos/ciclo.log</string>
 </dict></plist>
 P
-  for l in motor nodo; do [ -f "$LA/org.nint.$l.plist" ] || continue
+  # Consulta de la orden de préstamo cada minuto (0.5.1): casi nada de trabajo si la orden no cambia.
+  cat > "$LA/org.nint.presta-vigia.plist" <<P
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>org.nint.presta-vigia</string>
+  <key>ProgramArguments</key><array><string>/usr/sbin/taskpolicy</string><string>-b</string><string>/bin/bash</string><string>$R/vigia.sh</string></array>
+  <key>StartInterval</key><integer>60</integer><key>RunAtLoad</key><true/>
+  <key>ProcessType</key><string>Background</string><key>LowPriorityIO</key><true/><key>Nice</key><integer>10</integer>
+  <key>StandardOutPath</key><string>/dev/null</string>
+  <key>StandardErrorPath</key><string>$DATA/datos/vigia.log</string>
+</dict></plist>
+P
+  # Firmante del comité cada 4 minutos (0.7.1), aparte del ciclo; si la llave no está en el comité no hace nada.
+  FP="$LA/org.nint.firmante.plist"; FN="$DATA/org.nint.firmante.plist.nuevo"
+  cat > "$FN" <<P
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>org.nint.firmante</string>
+  <key>ProgramArguments</key><array><string>/bin/bash</string><string>$R/firmante.sh</string></array>
+  <key>StartInterval</key><integer>240</integer><key>RunAtLoad</key><true/>
+  <key>Nice</key><integer>5</integer>
+  <key>StandardOutPath</key><string>$DATA/datos/firmante-tarea.log</string>
+  <key>StandardErrorPath</key><string>$DATA/datos/firmante-tarea.log</string>
+</dict></plist>
+P
+  # Si ya está puesta igual, no se recarga: cortaría una firma a medias.
+  if cmp -s "$FN" "$FP" && launchctl print "$U/org.nint.firmante" >/dev/null 2>&1; then rm -f "$FN"
+  else mv "$FN" "$FP"; launchctl bootout "$U/org.nint.firmante" 2>/dev/null; launchctl bootstrap "$U" "$FP"; fi
+  for l in motor nodo presta-vigia; do [ -f "$LA/org.nint.$l.plist" ] || continue
     # Desde la actualización automática, la tarea del ciclo es la que está corriendo: no se recarga.
     [ "$l" = nodo ] && [ -n "${NINT_DESDE_CICLO:-}" ] && continue
     launchctl bootout "$U/org.nint.$l" 2>/dev/null; launchctl bootstrap "$U" "$LA/org.nint.$l.plist"; done
@@ -162,9 +209,11 @@ P
 # Con ventana: se abre y se queda abierta hasta que la persona la cierre (el nodo sigue en segundo plano).
 # Si la ventana falla al arrancar (sale con error), siguen los diálogos.
 if [ -n "$VENTANA" ]; then
-  "$PY" "$R/nint_ventana_mac.py" 2>> "$DATA/datos/ventana.log" && exit 0
+  # exec (0.7.3): la ventana pasa a ser el proceso de la app, así le llegan los enlaces nint:// (botón de la FAQ).
+  exec "$PY" "$R/nint_ventana_mac.py" 2>> "$DATA/datos/ventana.log"
   echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) la ventana no se pudo abrir: se usan los diálogos" >> "$DATA/datos/ciclo.log"
 fi
+[ -f "$DATA/datos/clave.pem" ] || exit 0
 PUB="$("$PY" "$C/nint_nodo.py" --config "$DATA/nodo.json" clave 2>/dev/null)"
 if [ -n "${NUEVO:-}" ]; then
   aviso "Tu nodo NINT está instalado y ya trabaja solo en segundo plano. La primera vez descarga el modelo (unos 1 GB); el alta entra en la red en unos 20 a 40 minutos.\n\nClave pública del nodo:\n$PUB\n\nNo hace falta volver a abrir la app: arranca sola al encender el equipo."

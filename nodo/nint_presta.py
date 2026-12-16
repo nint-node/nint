@@ -26,8 +26,18 @@ las capas según la memoria que presta cada uno (-ts). Las preguntas de auditor�
   estado    qué está haciendo
   parar     apaga el préstamo
 """
-import argparse, base64, json, os, platform, shutil, signal, socket, subprocess, sys, time, urllib.error, urllib.request
+import argparse, base64, hashlib, json, os, platform, shutil, signal, socket, subprocess, sys, time, urllib.error, urllib.request
 from pathlib import Path
+
+if sys.platform == "win32":
+    # Nunca ventanas de consola en Windows. Este proceso corre sin consola (DETACHED), así que cada programa de
+    # consola que lanza (ggml-rpc-server, llama-server, ssh, python de la auditoría, tasklist...) abriría una
+    # ventana negra propia. CREATE_NO_WINDOW en TODOS los lanzamientos (también subprocess.run, que usa Popen).
+    class _PopenSinVentana(subprocess.Popen):
+        def __init__(self, *a, **k):
+            k["creationflags"] = (k.get("creationflags") or 0) | 0x08000000      # CREATE_NO_WINDOW
+            super().__init__(*a, **k)
+    subprocess.Popen = _PopenSinVentana
 
 AQUI = Path(__file__).resolve().parent
 sys.path.insert(0, str(AQUI))
@@ -187,6 +197,57 @@ def trozos_de(orden: dict) -> list:
     return out if 0 < len(out) <= 64 else []
 
 
+def capas_de(x) -> list | None:
+    """[ini, fin) de capas de una orden por trozos; None si no trae o no es válido."""
+    try:
+        c = x.get("capas")
+        if (isinstance(c, list) and len(c) == 2 and all(isinstance(i, int) and not isinstance(i, bool) for i in c)
+                and 0 <= c[0] <= c[1] <= 4096):
+            return c
+    except AttributeError:
+        pass
+    return None
+
+
+def por_trozos(orden: dict | None) -> bool:
+    """¿La orden es del modo «cada nodo baja solo su trozo» (nint_trozos.py)?"""
+    m = isinstance(orden, dict) and orden.get("manifiesto")
+    return bool(isinstance(m, dict) and isinstance(m.get("sha256"), str) and len(m["sha256"]) == 64
+                and isinstance(m.get("url"), str) and capas_de(orden) is not None)
+
+
+def leer_manifiesto(orden: dict, d: Path, abrir=None) -> dict:
+    """Baja (una vez) el manifiesto de trozos que fija la orden y lo comprueba: sha256 fijado por la red,
+    formato válido y GGUF solo de Hugging Face u Ollama. Se guarda en datos/presta/trozos/<sha256>.json."""
+    from urllib.parse import urlparse
+    import nint_trozos as nt
+    ref = orden["manifiesto"]
+    f = d / "trozos" / f"{ref['sha256']}.json"
+    if f.exists() and hashlib.sha256(f.read_bytes()).hexdigest() == ref["sha256"]:
+        datos = f.read_bytes()
+    else:
+        u = urlparse(ref["url"])
+        if u.scheme != "https":
+            raise RuntimeError("el manifiesto de trozos tiene que venir por https")
+        req = urllib.request.Request(ref["url"], headers={"User-Agent": "nint-nodo"})
+        with (abrir or urllib.request.urlopen)(req, timeout=60) as r:
+            datos = r.read(64 * 2 ** 20)
+        if hashlib.sha256(datos).hexdigest() != ref["sha256"]:
+            raise RuntimeError("el manifiesto de trozos no cuadra con el sha256 de la orden")
+        f.parent.mkdir(exist_ok=True)
+        f.write_bytes(datos)
+    man = json.loads(datos)
+    if not nt.manifiesto_valido(man):
+        raise RuntimeError("manifiesto de trozos no válido")
+    for p in man["partes"]:
+        u = urlparse(p["gguf_url"])
+        if u.scheme != "https" or u.hostname not in HOSTS_MODELO:
+            raise RuntimeError("el manifiesto apunta a un GGUF fuera de Hugging Face/Ollama")
+    if capas_de(orden)[1] > man["capas"]:
+        raise RuntimeError("la orden pide capas que el modelo no tiene")
+    return man
+
+
 def disco_libre_gb(carpeta: Path) -> float:
     return shutil.disk_usage(str(carpeta)).free / 2 ** 30
 
@@ -240,14 +301,53 @@ def motivo_bateria(d: Path) -> str | None:
     return None
 
 
-def memoria_apretada() -> bool:
-    """True si el dueño necesita la memoria (el sistema está justo): entonces el préstamo se apaga."""
+def memoria_propia(pids) -> int:
+    """Bytes de memoria física que ocupan NUESTROS procesos (rpc-server, llama-server). No es uso del dueño:
+    si se contara, cargar un modelo grande apagaría el préstamo él solo (Windows de 32 GB, 12 dic: 94 %)."""
+    total = 0
+    for pid in {int(p) for p in pids if p}:
+        try:
+            if sys.platform == "win32":
+                import ctypes
+                from ctypes import wintypes
+                class PMC(ctypes.Structure):
+                    _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD)] + \
+                               [(n, ctypes.c_size_t) for n in ("PeakWorkingSetSize", "WorkingSetSize",
+                                "QuotaPeakPagedPoolUsage", "QuotaPagedPoolUsage", "QuotaPeakNonPagedPoolUsage",
+                                "QuotaNonPagedPoolUsage", "PagefileUsage", "PeakPagefileUsage")]
+                k = ctypes.windll.kernel32
+                k.OpenProcess.restype = wintypes.HANDLE
+                h = k.OpenProcess(0x1000 | 0x0010, False, pid)    # QUERY_LIMITED_INFORMATION | VM_READ
+                if not h:
+                    continue
+                try:
+                    c = PMC(); c.cb = ctypes.sizeof(PMC)
+                    if k.K32GetProcessMemoryInfo(h, ctypes.byref(c), c.cb):
+                        total += int(c.WorkingSetSize)
+                finally:
+                    k.CloseHandle(h)
+            elif sys.platform.startswith("linux"):
+                with open(f"/proc/{pid}/statm") as f:
+                    total += int(f.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+            else:
+                r = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True, timeout=10)
+                total += int(r.stdout.strip() or 0) * 1024
+        except Exception:
+            continue
+    return total
+
+
+def memoria_apretada(pids=()) -> bool:
+    """True si el dueño necesita la memoria (el sistema está justo): entonces el préstamo se apaga.
+    pids: nuestros procesos en marcha; su memoria se cuenta como libre para el dueño (no es uso suyo)."""
     s = sys.platform
     try:
+        propia = memoria_propia(pids) if pids else 0
         if s == "darwin":   # % de memoria libre según el propio macOS (presión de memoria)
             lvl = int(subprocess.run(["sysctl", "-n", "kern.memorystatus_level"], capture_output=True,
                                      text=True, timeout=10).stdout.strip())
-            return lvl < 12
+            tot = (ram_total_gb() or 0) * 1024 ** 3
+            return lvl + (100 * propia / tot if tot else 0) < 12
         if s == "win32":
             import ctypes
             class M(ctypes.Structure):
@@ -258,13 +358,20 @@ def memoria_apretada() -> bool:
                             ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
             m = M(); m.dwLength = ctypes.sizeof(M)
             ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
-            return m.dwMemoryLoad >= 93
+            if not m.ullTotalPhys:
+                return m.dwMemoryLoad >= 93
+            libre = min(m.ullTotalPhys, m.ullAvailPhys + propia)       # lo que el dueño podría usar
+            return 100 * (1 - libre / m.ullTotalPhys) >= 93
         for l in open("/proc/meminfo"):
             if l.startswith("MemAvailable:"):
-                return int(l.split()[1]) < 1024 * 1024
+                return int(l.split()[1]) * 1024 + propia < 1024 ** 3
     except Exception:
         pass
     return False
+
+
+def _pids(procs: dict) -> list:
+    return [p.pid for p in procs.values() if getattr(p, "pid", None) and p.poll() is None]
 
 
 def puede_prestar(config: Path, o: dict, orden: dict) -> str | None:
@@ -281,6 +388,18 @@ def puede_prestar(config: Path, o: dict, orden: dict) -> str | None:
     minimo = float(orden.get("min_ram_gb", o.get("min_ram_gb", 8)))
     if ram is None or round(ram) < minimo:
         return f"equipo con {round(ram or 0)} GB, la red pide {minimo:g} GB para prestar"
+    if por_trozos(orden):
+        try:
+            import nint_trozos as nt
+            man = leer_manifiesto(orden, _d(config))
+            cache = _d(config) / "cache" / "rpc"
+            ya = set(p.name for p in cache.iterdir()) if cache.exists() else set()
+            falta = sum(t["b"] for h, t in nt.esperados(man, capas_de(orden)).items() if h not in ya) / 2 ** 30
+            libre = disco_libre_gb(_d(config))
+            if libre < falta + MARGEN_DISCO_GB:
+                return f"disco: {libre:.0f} GB libres, su trozo pide {falta + MARGEN_DISCO_GB:.0f} GB (con {MARGEN_DISCO_GB} de margen)"
+        except Exception as exc:
+            return f"no se pudo leer el manifiesto de trozos: {exc}"
     b = motivo_bateria(d)
     if b:
         return b
@@ -303,7 +422,17 @@ def puede_coordinar(config: Path, o: dict, orden: dict) -> str | None:
     m = orden["modelo"]
     md = _d(config) / "modelos"
     md.mkdir(exist_ok=True)
-    pendientes = [(p, final, parte) for p, final, parte in rutas_modelo(m, md) if not final.exists()]
+    pendientes = [] if por_trozos(orden) else [(p, final, parte) for p, final, parte in rutas_modelo(m, md) if not final.exists()]
+    if por_trozos(orden):   # solo la cabecera, los pesos generales y sus capas
+        try:
+            import nint_trozos as nt
+            man = leer_manifiesto(orden, _d(config))
+            falta = nt.bytes_coordinador(man, capas_de(orden)) / 2 ** 30 + MARGEN_DISCO_GB
+            libre = disco_libre_gb(md)
+            if libre < falta:
+                return f"disco: {libre:.0f} GB libres, su parte del modelo pide {falta:.0f} GB (con {MARGEN_DISCO_GB} de margen)"
+        except Exception as exc:
+            return f"no se pudo leer el manifiesto de trozos: {exc}"
     if pendientes:
         ya = sum(parte.stat().st_size for _, _, parte in pendientes if parte.exists())
         falta = (sum(p["tamaño"] for p, _, _ in pendientes) - ya) / 2 ** 30 + MARGEN_DISCO_GB
@@ -450,6 +579,9 @@ def revisar(config: Path, url_ordenes: str = URL_ORDENES):
             # App de la tienda sin llama.cpp: ni lee presta.json; solo deja el motivo.
             poner_estado(d, prestando=False, motivo="esta app no trae el trozo de llama.cpp (llegará con una versión de la tienda)")
             return
+        if (_dir(config) / "trasladado.json").exists():   # el nodo funciona ahora en otro equipo (nint_copia)
+            parar(config, "trasladado a otro equipo")
+            return
         o = leer_ordenes(url_ordenes)
         from nint_nodo import cargar_clave, publica
         pub = publica(cargar_clave(_dir(config) / "clave.pem"))
@@ -498,6 +630,9 @@ def vigia(config: Path, url_ordenes: str = URL_ORDENES, abrir=None) -> str:
     try:
         config = Path(config)
         d = _d(config)
+        if (_dir(config) / "trasladado.json").exists():
+            parar(config, "trasladado a otro equipo")
+            return "trasladado"
         f = d / "vigia.json"
         try:
             v = json.loads(f.read_text())
@@ -669,7 +804,29 @@ def servir(config: Path, url_ordenes: str = URL_ORDENES):
         nombre = s["host"] if hp == 22 else f"[{s['host']}]:{hp}"
         kh.write_text(f"{nombre} {s['clave_host']}\n")
         cache = d / "cache"; (cache / "rpc").mkdir(parents=True, exist_ok=True)
-        podar_cache(cache / "rpc", float(o.get("cache_max_gb", 30)))
+        man = None
+        if por_trozos(orden):
+            # Modo por trozos: antes de abrir el túnel, este equipo baja SOLO los pesos de sus capas (con
+            # sha256 cada uno) a la caché del trozo de llama.cpp. Así quien dirige nunca le manda ceros.
+            import nint_trozos as nt
+            man, capas = leer_manifiesto(orden, d), capas_de(orden)
+            raros = nt.limpiar_cache(man, capas, cache / "rpc")
+            if raros:
+                registrar(d, f"caché: borrados {len(raros)} ficheros que no son de este trozo")
+            poner_estado(d, prestando=False, motivo=f"bajando su trozo del modelo (capas {capas[0]}-{capas[1] - 1})")
+
+            def seguir_bajada():
+                if fin["ya"]:
+                    raise RuntimeError("apagado")
+                b = motivo_bateria(_dir(config))
+                if b or (_dir(config) / "pausa").exists():
+                    raise RuntimeError(b or "en pausa")
+            t0 = ahora()
+            n = nt.preparar_cache(man, capas, cache / "rpc", seguir=seguir_bajada,
+                                  aviso=lambda s: poner_estado(d, motivo=f"bajando su trozo: {s}"))
+            registrar(d, f"trozo listo: capas {capas[0]}-{capas[1] - 1}, {n / 2 ** 30:.2f} GB bajados en {ahora() - t0:.0f} s")
+        else:
+            podar_cache(cache / "rpc", float(o.get("cache_max_gb", 30)))
         local = puerto_libre()
         env = dict(os.environ, LLAMA_CACHE=str(cache))
         fallos, ultima_lectura, papel_desde = 0, ahora(), 0
@@ -703,8 +860,13 @@ def servir(config: Path, url_ordenes: str = URL_ORDENES):
                     break
                 time.sleep(2)
             b = motivo_bateria(_dir(config))
-            if memoria_apretada() or b:
+            if memoria_apretada(_pids(procs)) or b:
                 registrar(d, f"el dueño necesita el equipo ({b or 'memoria'}): préstamo apagado"); break
+            if man is not None:
+                raros = nt.limpiar_cache(man, capas, cache / "rpc")
+                if raros:   # llama.cpp guardó pesos que no tenía: le llegaron ceros, la carga no vale
+                    registrar(d, f"fallo de caché ({len(raros)} pesos que no eran de este trozo): se apaga para que quien dirige no use ceros")
+                    break
             if ahora() - ultima_lectura > REVISAR_CADA:
                 ultima_lectura = ahora()
                 o2 = leer_ordenes(url_ordenes)
@@ -852,6 +1014,41 @@ def reparto_capas(devs: list, rpc_mem: dict, local_gb: float) -> tuple[list, lis
     return nombres, partes
 
 
+def args_trozos(llama: Path, orden: dict, locales: dict, vivos: list, trozos: list, n_capas: int) -> tuple[list, list, list]:
+    """Modo por trozos: cada capa va SOLO al trozo que la tiene en su caché (-ot de llama.cpp); no se puede
+    sustituir un trozo caído por otro, así que tienen que responder todos. Las capas propias van a la GPU
+    de este equipo si la tiene, si no a su procesador. Devuelve (args, dispositivos, capas por dispositivo)."""
+    import nint_trozos as nt
+    if len(vivos) != len(trozos):
+        raise RuntimeError(f"solo responden {len(vivos)} de {len(trozos)} trozos (cada uno guarda capas distintas)")
+    capas_trozo = {}
+    for x in orden.get("trozos") or []:
+        c = capas_de(x) if isinstance(x, dict) else None
+        if c is None:
+            raise RuntimeError("orden por trozos sin capas para algún trozo")
+        capas_trozo[int(x["puerto"])] = c
+    asig = {"coordinador": capas_de(orden)}
+    rpc = [f"127.0.0.1:{locales[p]}" for p, _ in trozos]
+    disp = {}
+    for p, _ in trozos:
+        asig[p] = capas_trozo[p]
+        disp[p] = f"RPC0[127.0.0.1:{locales[p]}]"   # nombre del tipo de memoria del trozo en llama.cpp
+    devs = dispositivos(llama, rpc)
+    gpu = [n for n, _ in devs if n.rstrip("0123456789") in ("MTL", "CUDA", "Vulkan", "ROCm", "SYCL")]
+    disp["coordinador"] = gpu[0] if gpu else "CPU"
+    nombres = gpu[:1] + [n for n, _ in devs if n.startswith("RPC")]
+    cubiertas = sorted(tuple(c) for c in asig.values() if c[1] > c[0])
+    fin = 0
+    for a, b in cubiertas:
+        if a != fin:
+            raise RuntimeError("la orden por trozos deja capas sin dueño")
+        fin = b
+    if fin != n_capas:
+        raise RuntimeError("la orden por trozos deja capas sin dueño")
+    return (["--rpc", ",".join(rpc), "-dev", ",".join(nombres)] + nt.args_ot(asig, disp),
+            nombres, [asig["coordinador"]] + [asig[p] for p, _ in trozos])
+
+
 def coordinar(config: Path, url_ordenes: str = URL_ORDENES, orden_fija: dict | None = None):
     """Proceso de fondo del coordinador: modelo bajado y comprobado, túnel -L a los trozos, y llama-server
     con --rpc escuchando solo en 127.0.0.1. Deja en estado.json "listo" y "url" para «probar».
@@ -902,15 +1099,34 @@ def coordinar(config: Path, url_ordenes: str = URL_ORDENES, orden_fija: dict | N
             return motivo_bateria(_dir(config)) or (("en pausa" if (_dir(config) / "pausa").exists() else None))
         md = d / "modelos"; md.mkdir(exist_ok=True)
         t0 = ahora()
-        gguf = bajar_modelo(m, md, seguir, max_mbps=float(orden.get("max_mbps", 0)))
-        if not (md / f"{id_modelo(m)}.ok").exists():   # los ficheros pueden venir de antes: se comprueban una vez
+        man = None
+        if por_trozos(orden):
+            # Solo cabecera, pesos generales y sus capas; los pesos de los demás son huecos (no ocupan disco).
+            import nint_trozos as nt
+            man = leer_manifiesto(orden, d)
+            sh = [p["sha256"] for p in partes_modelo(m)]
+            if man["pesos_sha256"] != (sh[0] if len(sh) == 1 else hashlib.sha256(":".join(sh).encode()).hexdigest()):
+                raise RuntimeError("el manifiesto de trozos es de otro modelo")
+
+            def seguir_bajada():
+                r = seguir()
+                if r:
+                    raise RuntimeError(r)
+            gguf = nt.preparar_hueco(man, capas_de(orden), md / "trozos", seguir=seguir_bajada,
+                                     aviso=lambda s: poner_estado(d, motivo=f"bajando su parte del modelo: {s}"))
+            registrar(d, f"modelo {m['nombre']} por trozos: {nt.bytes_coordinador(man, capas_de(orden)) / 2 ** 30:.1f} GB en este equipo "
+                         f"de {tamaño_modelo(m) / 2 ** 30:.1f} GB ({ahora() - t0:.0f} s)")
+        else:
+            gguf = bajar_modelo(m, md, seguir, max_mbps=float(orden.get("max_mbps", 0)))
+        if man is None and not (md / f"{id_modelo(m)}.ok").exists():   # los ficheros pueden venir de antes: se comprueban una vez
             for p, final, _ in rutas_modelo(m, md):
                 if final.stat().st_size != p["tamaño"] or sha256_fichero(final) != p["sha256"]:
                     final.unlink(missing_ok=True)
                     raise RuntimeError("el modelo guardado no cuadra con su sha256: se borra")
             (md / f"{id_modelo(m)}.ok").write_text(str(int(ahora())))
-        registrar(d, f"modelo {m['nombre']} listo en disco ({tamaño_modelo(m) / 2 ** 30:.1f} GB, "
-                     f"{len(partes_modelo(m))} fichero(s), {ahora() - t0:.0f} s)")
+        if man is None:
+            registrar(d, f"modelo {m['nombre']} listo en disco ({tamaño_modelo(m) / 2 ** 30:.1f} GB, "
+                         f"{len(partes_modelo(m))} fichero(s), {ahora() - t0:.0f} s)")
         llama = buscar_llama(config, o)
         trozos = trozos_de(orden)
 
@@ -945,16 +1161,21 @@ def coordinar(config: Path, url_ordenes: str = URL_ORDENES, orden_fija: dict | N
             if len(vivos) == len(trozos) or ahora() > limite or fin["ya"]:
                 break
             time.sleep(5)
+        if man is not None:
+            args, nombres, partes = args_trozos(llama, orden, locales, vivos, trozos, man["capas"])
+            puerto = puerto_libre()
+            args = [str(llama), "-m", str(gguf), "--host", "127.0.0.1", "--port", str(puerto),
+                    "-c", str(int(orden.get("contexto", 4096))), "-np", "1", "--no-webui", "-ngl", "999"] + args
         local_gb = float(orden.get("memoria_local_gb", 0))
         rpc_mem = {f"127.0.0.1:{locales[p]}": mem for p, mem in vivos}
         total = sum(rpc_mem.values()) + local_gb
         necesita = tamaño_modelo(m) / 2 ** 30 * 1.1
-        if total < necesita:
+        if man is None and total < necesita:
             raise RuntimeError(f"solo responden {len(vivos)} de {len(trozos)} trozos ({total:.0f} GB; el modelo pide ~{necesita:.0f} GB)")
         rpc = list(rpc_mem)
-        devs = dispositivos(llama, rpc)
+        devs = dispositivos(llama, rpc) if man is None else []
         sin_gpu_local = not any(n.rstrip("0123456789") in ("MTL", "CUDA", "Vulkan", "ROCm", "SYCL") for n, _ in devs)
-        if sin_gpu_local and local_gb > 0:
+        if man is None and sin_gpu_local and local_gb > 0:
             # Sin GPU, la parte de este equipo va a un trozo propio en 127.0.0.1 (mismo binario que los prestamistas).
             rpc_exe = buscar_rpc(config, o)
             lp = puerto_libre()
@@ -967,13 +1188,14 @@ def coordinar(config: Path, url_ordenes: str = URL_ORDENES, orden_fija: dict | N
                 time.sleep(1)
             rpc_mem[f"127.0.0.1:{lp}"] = local_gb; rpc = list(rpc_mem); local_gb = 0
             devs = dispositivos(llama, rpc)
-        nombres, partes = reparto_capas(devs, rpc_mem, local_gb)
-        if not nombres:
-            raise RuntimeError(f"llama-server no ve los trozos: {devs}")
-        puerto = puerto_libre()
-        args = [str(llama), "-m", str(gguf), "--host", "127.0.0.1", "--port", str(puerto),
-                "-c", str(int(orden.get("contexto", 4096))), "-np", "1", "--no-webui",
-                "-ngl", "999", "--rpc", ",".join(rpc), "-dev", ",".join(nombres), "-ts", ",".join(f"{x:g}" for x in partes)]
+        if man is None:
+            nombres, partes = reparto_capas(devs, rpc_mem, local_gb)
+            if not nombres:
+                raise RuntimeError(f"llama-server no ve los trozos: {devs}")
+            puerto = puerto_libre()
+            args = [str(llama), "-m", str(gguf), "--host", "127.0.0.1", "--port", str(puerto),
+                    "-c", str(int(orden.get("contexto", 4096))), "-np", "1", "--no-webui",
+                    "-ngl", "999", "--rpc", ",".join(rpc), "-dev", ",".join(nombres), "-ts", ",".join(f"{x:g}" for x in partes)]
         registrar(d, "llama-server partido: " + " ".join(args[3:]))
         procs["llama"] = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=open(d / "coordinador.log", "ab"),
                                           stderr=subprocess.STDOUT, cwd=str(d))
@@ -1017,7 +1239,7 @@ def coordinar(config: Path, url_ordenes: str = URL_ORDENES, orden_fija: dict | N
             if caidos:
                 registrar(d, f"se cayó {', '.join(caidos)}: el coordinador se apaga y vuelve a arrancar en el próximo ciclo"); break
             b = motivo_bateria(_dir(config))
-            if b or memoria_apretada():
+            if b or memoria_apretada(_pids(procs)):
                 registrar(d, f"el dueño necesita el equipo ({b or 'memoria'}): coordinador apagado"); break
             if not orden_fija and ahora() - ultima > REVISAR_CADA:
                 ultima = ahora()

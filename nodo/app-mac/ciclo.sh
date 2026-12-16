@@ -23,27 +23,65 @@ fi
 # 0b. ¿Hay una versión nueva de la app? (como mucho una vez cada 6 horas; ver actualizar.sh)
 [ -f "$R/actualizar.sh" ] && bash "$R/actualizar.sh"
 
-# 1. Código al día: se baja a una carpeta aparte y solo se cambia si la lista de huellas va FIRMADA con la
+# 1. Código al día: se baja a una carpeta aparte y solo se acepta si la lista de huellas va FIRMADA con la
 # llave de código de NINT (0.6; la llave no está en el servidor, la parte pública va en esta app firmada por
 # Apple: $R/nint_codigo_firmado.py) y todas las huellas cuadran. Sin firma válida se sigue con lo que había.
+# 0.8, «Revisar los cambios antes de actualizar» (nint_novedades.py): la versión comprobada queda apartada en
+# codigo.pendiente/ y solo se instala en modo automático (lo normal) o cuando la persona la acepta en la ventana.
 FICHEROS="$(cat "$R/ficheros")"
+P="$DATA/codigo.pendiente"; NOV="$R/nint_novedades.py"
 N="$DATA/codigo.nuevo"; rm -rf "$N"; mkdir -p "$N"
+cp "$DATA/codigo-serie" "$N/.serie" 2>/dev/null || true      # vuelta atrás comprobada sin tocar la serie aceptada
 if curl -fsSL --proto =https -o "$N/SHA256SUMS" "$URL/archivos/SHA256SUMS" 2>/dev/null \
-   && ! cmp -s "$N/SHA256SUMS" "$C/SHA256SUMS" \
+   && ! cmp -s "$N/SHA256SUMS" "$C/SHA256SUMS" && ! cmp -s "$N/SHA256SUMS" "$P/SHA256SUMS" \
    && { curl -fsSL --proto =https -o "$N/SHA256SUMS.firma" "$URL/archivos/SHA256SUMS.firma" 2>/dev/null \
-        && "$PY" "$R/nint_codigo_firmado.py" verificar "$N/SHA256SUMS" "$N/SHA256SUMS.firma" --estado "$DATA/codigo-serie" >/dev/null \
+        && "$PY" "$R/nint_codigo_firmado.py" verificar "$N/SHA256SUMS" "$N/SHA256SUMS.firma" --estado "$N/.serie" >/dev/null \
         || { log "lista de huellas sin firma válida: el código no se actualiza"; false; }; }; then
-  # Los módulos nuevos del nodo (nint_*.py) que publique la red también se bajan, con su huella.
-  FICHEROS="$(printf '%s\n' $FICHEROS $(awk '$2 ~ /^nint_[a-z0-9_]+\.py$/ {print $2}' "$N/SHA256SUMS") | sort -u)"
+  # Los módulos nuevos del nodo (nint_*.py) que publique la red también se bajan, con su huella, y el resumen
+  # de la versión (NOVEDADES.json, dentro de la lista firmada).
+  FICHEROS="$(printf '%s\n' $FICHEROS NOVEDADES.json $(awk '$2 ~ /^nint_[a-z0-9_]+\.py$/ {print $2}' "$N/SHA256SUMS") | sort -u)"
   ok=1
   for f in $FICHEROS; do
+    # Un fichero de la app que la red aún no publica (no está en la lista FIRMADA) se queda como vino en la app.
+    awk -v f="$f" '$2==f {s=1} END {exit !s}' "$N/SHA256SUMS" || continue
     curl -fsSL --proto =https -o "$N/$f" "$URL/archivos/$f" 2>/dev/null || { ok=0; break; }
     e="$(awk -v f="$f" '$2==f {print $1}' "$N/SHA256SUMS")"; r="$(shasum -a 256 "$N/$f" | awk '{print $1}')"
     [ -n "$e" ] && [ "$e" = "$r" ] || { ok=0; log "huella distinta en $f: no se actualiza"; break; }
   done
-  [ $ok = 1 ] && { cp "$N/"* "$C/"; log "código del nodo actualizado"; }
+  [ $ok = 1 ] && { rm -rf "$P"; mv "$N" "$P"; log "versión nueva del código comprobada"; }
 fi
 rm -rf "$N"
+if [ -f "$P/SHA256SUMS" ]; then
+  RC=0; [ -f "$NOV" ] && { "$PY" "$NOV" decidir --datos "$DATA" --codigo "$C"; RC=$?; }
+  if [ $RC = 0 ]; then
+    # Modo automático o aceptada: se instala (la serie aceptada solo se guarda ahora, al instalar).
+    if "$PY" "$R/nint_codigo_firmado.py" verificar "$P/SHA256SUMS" "$P/SHA256SUMS.firma" --estado "$DATA/codigo-serie" >/dev/null; then
+      rm -f "$P/.serie"; cp "$P/"* "$C/"; rm -rf "$P" "$DATA/pausa-actualizacion"; log "código del nodo actualizado"
+    else
+      rm -rf "$P"; log "la versión apartada ya no vale (más vieja que la instalada): se descarta"
+    fi
+  else
+    IDI="$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1])).get("idioma",""))' "$DATA/ajustes.json" 2>/dev/null)"
+    [ -n "$IDI" ] || IDI="$(defaults read -g AppleLanguages 2>/dev/null | tr -d ' "(),\n' | cut -c1-2)"
+    MSG="$("$PY" "$NOV" aviso --datos "$DATA" --codigo "$C" --idioma "$IDI" 2>/dev/null | tr -d '"\\')"
+    [ -n "$MSG" ] && osascript -e "display notification \"$MSG\" with title \"NINT\"" >/dev/null 2>&1
+    if [ $RC = 2 ]; then
+      touch "$DATA/pausa-actualizacion"
+      log "en pausa: el plazo de la versión anterior terminó y falta aceptar la actualización (Ajustes o la ventana de NINT)"
+      exit 0
+    fi
+    rm -f "$DATA/pausa-actualizacion"
+    log "actualización esperando permiso (Revisar los cambios antes de actualizar): sigue con la versión actual"
+  fi
+else
+  rm -f "$DATA/pausa-actualizacion"
+fi
+for f in $(cat "$R/ficheros"); do [ -f "$C/$f" ] || cp "$R/nodo/$f" "$C/" 2>/dev/null; done   # ficheros nuevos de esta versión
+
+# 1b. Nodo pasado a otro equipo (Copia y traspaso, nint_copia.py): este equipo ya no trabaja para él.
+if [ -f "$DATA/datos/trasladado.json" ]; then log "este nodo funciona ahora en otro equipo: este ciclo no trabaja"; exit 0; fi
+# «Ya tengo un nodo» (0.7.2): hasta que llegue su llave por copia o código, no se trabaja ni se crea otra.
+[ -f "$DATA/datos/clave.pem" ] || { log "esperando la llave del nodo (Detalles → Copia y traspaso)"; exit 0; }
 
 # 2. Motor: si no responde, se relanza; modelo de la red descargado si falta.
 # (Variante llama.cpp: no hay Ollama; nint_nodo.py arranca llama-server y baja el modelo él mismo.)
@@ -70,24 +108,9 @@ if [ -f "$C/nint_app.py" ] && { [ ! -f "$F" ] || [ -n "$(find "$F" -mmin +55 2>/
   grep -q '"orden"' "$F.tmp" && mv "$F.tmp" "$F" || rm -f "$F.tmp"
 fi
 
-# 5. Firmante del comité (0.4), como en la app de Windows: solo si la llave de este nodo está en el comité
-# de la red (red.json del buzón). Usa la llave del nodo; su código vive en firmante/codigo y se pone al
-# 0.6: su código es el del nodo, ya comprobado con firma en el paso 1 (se copia en cada ciclo y el firmante
-# no se pone al día por su cuenta). Si no está en el comité, no hace nada (ni baja épocas).
-F="$DATA/firmante"; RN="$R/nodo"
-MIA="$("$PY" "$C/nint_nodo.py" --config "$DATA/nodo.json" clave 2>/dev/null)"
-if [ ${#MIA} = 64 ] && [ -f "$RN/nint_firmante_red.py" ] \
-   && curl -fsS --proto =https --max-time 60 "$URL/archivos/red.json" 2>/dev/null \
-      | "$PY" -c 'import json,sys; sys.exit(0 if sys.argv[1] in json.load(sys.stdin).get("committee", []) else 1)' "$MIA"; then
-  mkdir -p "$F/codigo"; chmod 700 "$F"
-  [ -f "$F/clave.pem" ] || { cp "$DATA/datos/clave.pem" "$F/clave.pem"; chmod 600 "$F/clave.pem"; log "firmante: esta llave está en el comité; empieza a firmar"; }
-  for f in nint_epoca.py nint_sorteo.py nint_emision.py nint_escalada.py nint_tesoreria.py nint_clientes.py nint_generador.py \
-           nint_generador_ia.py nint_nodo.py nint_policy_v2.py nint_firmante.py nint_firmante_red.py nint_codigo_firmado.py modelos.json; do
-    cp "$C/$f" "$F/codigo/" 2>/dev/null || cp "$RN/$f" "$F/codigo/" 2>/dev/null
-  done
-  cp "$R/nint_codigo_firmado.py" "$F/codigo/"         # la comprobación de firma siempre la de la app
-  "$PY" "$F/codigo/nint_firmante_red.py" --dir "$F" --url "$URL" --log "$F/firmante.log" --sin-actualizar-codigo || log "firmante: ciclo con error (ver firmante/firmante.log)"
-fi
+# 5. Firmante del comité: desde la 0.7.1 va en su propia tarea (firmante.sh, cada 4 minutos) para no llegar
+# tarde mientras el nodo audita. Aquí solo por si esa tarea no está puesta; su cerrojo evita que haya dos.
+[ -f "$R/firmante.sh" ] && bash "$R/firmante.sh"
 
 # 6. Votaciones nuevas (0.5): una notificación del sistema por votación, solo si no votó ni delega.
 # Al abrir NINT después, la ventana va directa a Votar (fichero «abrir-votar»).

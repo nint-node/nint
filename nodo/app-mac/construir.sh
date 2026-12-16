@@ -66,12 +66,14 @@ done
 # clase por acelerador y _presta, nint_presta con la consulta de cada minuto); lo demás, de la carpeta del nodo.
 for f in $(cat "$AQUI/ficheros"); do if [ -f "$AQUI/nodo-051/$f" ]; then cp -X "$AQUI/nodo-051/$f" "$R/nodo/"; else cp -X "$NODO/$f" "$R/nodo/"; fi; done
 # Firmante del comité (0.4): su código va también en la app; solo trabaja si la llave del nodo está en el comité.
-for f in nint_epoca.py nint_sorteo.py nint_emision.py nint_clientes.py nint_firmante.py nint_firmante_red.py nint_codigo_firmado.py; do cp -X "$NODO/$f" "$R/nodo/"; done
+for f in nint_epoca.py nint_sorteo.py nint_emision.py nint_clientes.py nint_prestamo.py nint_firmante.py nint_firmante_red.py nint_codigo_firmado.py; do cp -X "$NODO/$f" "$R/nodo/"; done
 ( cd "$R/nodo" && shasum -a 256 $(cat "$AQUI/ficheros") > SHA256SUMS.app )
-cp -X "$AQUI/NINT" "$APP/Contents/MacOS/NINT"; cp -X "$AQUI/actualizar.sh" "$AQUI/ciclo.sh" "$AQUI/vigia.sh" "$AQUI/ficheros" "$AQUI/desinstalar.sh" "$AQUI/comprobar-app.sh" "$R/"
-chmod 755 "$APP/Contents/MacOS/NINT" "$R/actualizar.sh" "$R/ciclo.sh" "$R/vigia.sh" "$R/desinstalar.sh" "$R/comprobar-app.sh"
+cp -X "$AQUI/NINT" "$APP/Contents/MacOS/NINT"; cp -X "$AQUI/actualizar.sh" "$AQUI/ciclo.sh" "$AQUI/vigia.sh" "$AQUI/firmante.sh" "$AQUI/ficheros" "$AQUI/desinstalar.sh" "$AQUI/comprobar-app.sh" "$R/"
+chmod 755 "$APP/Contents/MacOS/NINT" "$R/actualizar.sh" "$R/ciclo.sh" "$R/vigia.sh" "$R/firmante.sh" "$R/desinstalar.sh" "$R/comprobar-app.sh"
 # Ventana (0.4): la común (nint_ventana.py), su capa Mac y el logotipo dorado de la app de Windows.
-cp -X "$NODO/nint_ventana.py" "$AQUI/nint_ventana_mac.py" "$NODO/nint_codigo_firmado.py" "$R/"; cp -X "$NODO/app-store/assets/icono-ventana.png" "$R/"
+# 0.7: nint_copia.py (Copia y traspaso del nodo) va con la ventana.
+# 0.7.2: nint_pantalla.py (la ventana cabe en pantallas pequeñas: tamaño según pantalla + barra).
+cp -X "$NODO/nint_ventana.py" "$AQUI/nint_ventana_mac.py" "$NODO/nint_codigo_firmado.py" "$NODO/nint_copia.py" "$NODO/nint_pantalla.py" "$NODO/nint_novedades.py" "$R/"; cp -X "$NODO/app-store/assets/icono-ventana.png" "$R/"
 echo "$URL" > "$R/url"
 [ -f /Applications/Ollama.app/Contents/Resources/icon.icns ] || true
 cat > "$APP/Contents/Info.plist" <<P
@@ -87,6 +89,10 @@ cat > "$APP/Contents/Info.plist" <<P
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSMinimumSystemVersion</key><string>$([ "$MOTOR" = llamacpp ] && echo 13.3 || echo 14.0)</string>
   <key>LSUIElement</key><true/>
+  <key>CFBundleURLTypes</key><array><dict>
+    <key>CFBundleURLName</key><string>org.nint.nodo</string>
+    <key>CFBundleURLSchemes</key><array><string>nint</string></array>
+  </dict></array>
 </dict></plist>
 P
 # Firma. Con la identidad Developer ID en el llavero: firma real (runtime endurecido + sello de tiempo),

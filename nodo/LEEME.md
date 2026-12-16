@@ -42,3 +42,26 @@ El instalador (`instalar-nodo.sh`) instala Ollama si falta, baja el modelo fijad
 ## Faro de las épocas
 
 Desde la época 3 de `nint-nodos-test`, el número que decide qué trabajo se revisa sale de un retardo verificable (VDF Wesolowski, chiavdf, `vdf_T` = 20.000.000 pasos ≈ 4,6 min en el servidor) sobre los registros de la época y un secreto que el coordinador comprometió en la época anterior. Cada firmante comprueba el compromiso, la prueba del retardo y el faro antes de firmar.
+
+## Actualizaciones: automáticas o con permiso
+
+Por defecto el nodo se pone al día solo, y solo con código firmado por la llave de código de NINT (`nint_codigo_firmado.py`).
+Quien prefiera revisar cada cambio marca en la app **Ajustes → «Revisar los cambios antes de actualizar»** (en Linux:
+`python nint_novedades.py revisar --datos datos si`). Desde entonces:
+
+- La versión nueva se baja y se comprueba, pero se queda apartada sin usarse.
+- Llega un aviso del sistema y en **Ajustes** (nunca en la pantalla principal) se ve qué cambia en palabras sencillas,
+  el enlace a GitHub y el botón **Aceptar** (en Linux: `python nint_novedades.py estado --datos datos --codigo .` y `… aceptar --datos datos`).
+- Mientras no acepta, el nodo sigue trabajando y cobrando con su versión durante **14 días** desde que se publicó la
+  nueva (**3 días** si cierra un agujero de seguridad; el aviso lo dice). Pasado el plazo se pone en pausa: no trabaja
+  ni cobra, pero no pierde nada ni recibe multas. Al aceptar vuelve a trabajar en el siguiente ciclo. Nunca se instala
+  nada a la fuerza.
+- La app de Windows no baja código: cambia solo con la Microsoft Store, y allí decide la persona (actualizaciones
+  automáticas de la Store). Con la misma casilla en Ajustes, la app avisa de cada versión nueva y enseña en Ajustes
+  el resumen, el enlace a GitHub y un botón para abrir la Store. Sin la casilla no se enseña nada.
+
+El resumen va en `NOVEDADES.json`, dentro de `SHA256SUMS`, así que lo cubre la misma firma que el código: un servidor
+tomado no puede enseñar un resumen falso. **Regla para publicar**: toda versión lleva su entrada
+(`python nint_novedades.py nueva NOVEDADES.json --es "…" --en "…" --enlace https://github.com/nint-node/nint/pull/N`),
+y antes de firmar `python nint_novedades.py comprobar SHA256SUMS SHA256SUMS.firma-anterior` tiene que decir `ok`.
+Por eso la red admite la versión anterior al menos 14 días después de cada cambio (dos versiones a la vez).

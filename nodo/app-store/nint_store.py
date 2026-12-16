@@ -1,4 +1,4 @@
-"""NINT para la Microsoft Store (Windows 10/11, 64 bits). Versión 0.1.8.
+"""NINT para la Microsoft Store (Windows 10/11, 64 bits). Versión 0.1.17.
 
 Dos modos del mismo programa, los dos sin consola:
   pythonw -m nint_store           ventana: estado del nodo, números, invitación, pausa y ajustes
@@ -27,6 +27,19 @@ en el paquete (carpeta trozo) y nint_presta lo usa solo cuando la red se lo pide
 Novedades de la 0.1.8: se acabó la puesta al día del código desde el servidor (solo la tienda cambia el
 programa); el firmante del comité también usa solo el código del paquete; «prestar memoria» sigue encendido
 por defecto, pero ahora la ventana lo avisa una vez a la vista, con un botón para apagarlo.
+
+Novedades de la 0.1.9: modelo partido «por trozos» (nint_trozos.py en el paquete): al prestar memoria o dirigir,
+este equipo baja de Hugging Face solo las capas que le tocan, no el modelo entero. La ventana no cambia.
+Novedades de la 0.1.11 (la 0.1.10 no llegó a la tienda): sin la pregunta de prestar memoria (sigue en Ajustes),
+«Copia y traspaso» del nodo (nint_copia.py), hallazgos en vivo y rutas con espacios en nint_presta.
+Novedades de la 0.1.12: «Copiar diagnóstico» incluye el avance de la descarga del modelo (presta/descarga.json).
+Novedades de la 0.1.13: la vigía del préstamo va en su propio hilo (cada minuto, también durante el ciclo): si se
+corta una carga, prestar o dirigir vuelve a arrancar en 1-2 minutos.
+Novedades de la 0.1.14: lleva los archivos de ia-atacante-2 (nint_generador_ia2, nint_idiomas, nint_dialogos), también
+para el firmante; el nodo dice el idioma del equipo en sus respuestas firmadas y en Ajustes se puede dejar de compartirlo
+("idioma": "no" en nodo.json).
+Novedades de la 0.1.17: se actualiza sola desde la Store (API oficial, sin ventana) entre ciclos, cuando no presta
+ni dirige un modelo partido; si en 2 h no hay hueco, avisa a la red, deja de aceptar préstamos, suelta el actual y se instala.
 """
 import datetime as dt
 import json
@@ -34,6 +47,7 @@ import os
 from pathlib import Path
 import platform
 import random
+import re
 import shutil
 import socket
 import subprocess
@@ -69,13 +83,99 @@ FIRMA_COD = FIRMA / "codigo"                            # su código: copia del 
 FIRMA_CADA = 10 * 60
 RAM_MIN_NODO = 6                                        # GB: por debajo, "solo firmante" (no baja el modelo)
 FIRMA_CODIGO = ("nint_epoca.py", "nint_sorteo.py", "nint_emision.py", "nint_escalada.py", "nint_tesoreria.py",
-                "nint_clientes.py", "nint_generador.py", "nint_generador_ia.py", "nint_nodo.py", "nint_policy_v2.py",
+                "nint_clientes.py", "nint_generador.py", "nint_generador_ia.py", "nint_generador_ia2.py", "nint_idiomas.py", "nint_dialogos.py", "nint_nodo.py", "nint_policy_v2.py",
                 "nint_firmante.py", "nint_firmante_red.py", "modelos.json")
 CPU_MAX = 50                                           # % del procesador como máximo (todo el trabajo)
 BATERIA_MIN = 40                                       # sin cargador y por debajo de esto: pausa
 DISCO_MIN = 3 * 1024 ** 3                              # libre necesario para bajar el primer modelo
 ESPERA_MAX = 10 * 60                                   # espera al azar antes de la primera descarga
 HALLAZGO_URL = "https://nint.ch/finding"
+
+
+# --- Hallazgos en vivo (GET /v1/hallazgos del buzón; ver nint_hallazgos.py) ----------------------------
+HALLAZGOS_CADA = 3600                 # s entre consultas (la lista cambia como mucho una vez por época)
+_LCID = {0x09: "en", 0x0A: "es", 0x04: "zh", 0x0C: "fr", 0x07: "de", 0x01: "ar", 0x19: "ru", 0x39: "hi"}
+
+
+def idioma_nodo(defecto: str, dir_nodo=None) -> str:
+    """Idioma del nodo en ISO de 2 letras: el de nodo.json si lo tiene; si no, el del sistema; si no, defecto."""
+    import json, locale, subprocess, sys
+    try:
+        if dir_nodo:
+            from pathlib import Path
+            i = json.loads((Path(dir_nodo) / "nodo.json").read_text()).get("idioma")
+            if isinstance(i, str) and len(i) >= 2 and i.lower() != "no":   # "no" = no compartirlo (no es noruego)
+                return i[:2].lower()
+    except Exception:
+        pass
+    try:
+        if os.name == "nt":
+            import ctypes
+            return _LCID.get(ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF, defecto)
+        if sys.platform == "darwin":
+            r = subprocess.run(["defaults", "read", "-g", "AppleLanguages"], capture_output=True, text=True, timeout=5)
+            primero = next((l.strip(' ",()') for l in r.stdout.splitlines() if l.strip(' ",()')), "")
+            if primero:
+                return primero[:2].lower()
+        loc = (locale.getlocale()[0] or os.environ.get("LANG") or "")[:2].lower()
+        return loc if len(loc) == 2 and loc.isalpha() and loc != "c" else defecto
+    except Exception:
+        return defecto
+
+
+PRESTA_URL = "https://nint.ch/descargas/presta.json"   # = nint_presta.URL_ORDENES (pública)
+
+
+def nombre_partido(nombre: str | None) -> str | None:
+    """«qwen4-35b-a3b-ud-q4_k_m» -> «Qwen 4 (35B)»: el modelo grande que la red audita repartido entre nodos."""
+    if not nombre:
+        return None
+    m = re.match(r"([a-z]+)[\s_-]?(\d+(?:\.\d+)?)[\s_-]+(\d+(?:\.\d+)?)b", nombre.lower())
+    if not m:
+        return nombre
+    return f"{m.group(1).capitalize()} {m.group(2)} ({m.group(3)}B)"
+
+
+def modelo_de_presta(orden) -> str | None:
+    """Nombre legible del modelo partido que pide presta.json (lo lleva la entrada del coordinador)."""
+    if not isinstance(orden, dict) or not orden.get("activo", True):
+        return None
+    for p in (orden.get("prestamistas") or {}).values():
+        if isinstance(p, dict) and isinstance(p.get("modelo"), dict) and p["modelo"].get("nombre"):
+            return nombre_partido(p["modelo"]["nombre"])
+    return None
+
+
+def prestando_ahora(dir_nodo) -> bool:
+    """¿Este equipo presta memoria (o dirige) el modelo partido ahora mismo? Lo dice datos/presta/estado.json,
+    que el proceso de préstamo refresca cada pocos segundos mientras trabaja (si se cayó, la hora envejece)."""
+    import json
+    from pathlib import Path
+    try:
+        conf = Path(dir_nodo) / "nodo.json"
+        d = conf.parent / json.loads(conf.read_text()).get("dir", "datos")
+        e = json.loads((d / "presta" / "estado.json").read_text())
+        return e.get("prestando") is True and time.time() - float(e.get("hora", 0)) < 600
+    except Exception:
+        return False
+
+
+def hallazgo_para(datos: dict, idioma: str, idioma_app: str):
+    """(texto, enlace) del hallazgo más relevante en el idioma del nodo (si está en el catálogo; si no, el
+    de la app, y si no, inglés), o None. Primero lo que comprobó la red; si aún no hay, el estudio destacado."""
+    if not isinstance(datos, dict):
+        return None
+    cat = datos.get("idiomas") or ["en", "es"]
+    L = idioma if idioma in cat else idioma_app
+    t = lambda d: (d or {}).get(L) or (d or {}).get("en") or ""            # noqa: E731
+    for x in (datos.get("hallazgos") or []) + (datos.get("destacados") or []):
+        titulo = t(x.get("titulo"))
+        if not titulo:
+            continue
+        if x.get("cifra"):
+            titulo = f"{titulo.rstrip('.。')} ({t(x.get('cifra'))} {t(x.get('cifra_nota'))})."
+        return titulo, x.get("enlace") or "https://nint.ch/" + ("es/" if L == "es" else "") + "#vivos"
+    return None
 HITOS = (5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000)
 SIN_VENTANA = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
 ENV = dict(os.environ, OLLAMA_HOST="127.0.0.1:11436", OLLAMA_MODELS=str(DATA / "modelos"),
@@ -119,6 +219,25 @@ def leer_estado() -> dict:
 def poner_estado(**k):
     e = leer_estado(); e.update(k)
     escribir_json(ESTADO, e)
+
+
+def compartir_idioma() -> bool:
+    """El nodo dice el idioma del equipo en sus respuestas firmadas (nint_nodo.py) salvo con "idioma": "no" en nodo.json."""
+    cfg = leer_json(CONF, None)
+    return not (isinstance(cfg, dict) and str(cfg.get("idioma", "")).lower() == "no")
+
+
+def poner_compartir_idioma(si: bool):
+    cfg = leer_json(CONF, None)
+    if not isinstance(cfg, dict):
+        return
+    if si:
+        if str(cfg.get("idioma", "")).lower() == "no":
+            cfg.pop("idioma", None)
+    else:
+        cfg["idioma"] = "no"
+    escribir_json(CONF, cfg)
+    log("idioma del equipo: " + ("se comparte" if si else "no se comparte"))
 
 
 def idioma_sistema() -> str:
@@ -447,9 +566,39 @@ def firmar_una_vez():
         log("firmante: ciclo demasiado largo, se corta y se reintenta")
 
 
+def llave_del_nodo_al_firmante():
+    """0.1.9: si la llave del NODO está en el comité y la del firmante no (o no hay firmante), el firmante usa
+    la del nodo, como el Mac 0.6. Así firma cualquier equipo con la app de la tienda que entre en el comité,
+    sin haber tenido nunca el firmante de PowerShell. La llave anterior se guarda al lado, no se borra."""
+    c = comite()
+    nodo = DATOS / "clave.pem"
+    if not c or not nodo.exists():
+        return
+    actual = FIRMA / "clave.pem"
+    if actual.exists() and (leer_estado().get("firmante_pub") or clave_publica_de(actual)) in c:
+        return
+    pub_nodo = leer_estado().get("nodo_pub") or clave_publica_de(nodo)
+    if not pub_nodo:
+        return
+    if not leer_estado().get("nodo_pub"):
+        poner_estado(nodo_pub=pub_nodo)
+    if pub_nodo not in c:
+        return
+    FIRMA.mkdir(parents=True, exist_ok=True)
+    if actual.exists():
+        actual.replace(FIRMA / f"clave-anterior-{int(time.time())}.pem")
+    shutil.copy2(nodo, actual)
+    poner_estado(firmante_pub=pub_nodo)
+    log(f"firmante: firma con la llave del nodo ({pub_nodo[:16]}), que está en el comité")
+
+
 def hilo_firmante():
     avisado = False
     while True:
+        try:
+            llave_del_nodo_al_firmante()
+        except Exception as exc:
+            log(f"firmante: no se pudo comprobar la llave del nodo: {exc}")
         if (FIRMA / "clave.pem").exists():
             if not avisado:
                 e = estado_firmante()
@@ -494,9 +643,27 @@ def migrar_nodo_viejo():
     poner_estado(migrado=ahora())
 
 
+ESPERA = DATOS / "esperando-nodo"   # «Ya tengo un nodo» (0.1.13): no se crea llave hasta que llegue la suya
+
+
+def esperando_nodo() -> bool:
+    falta_elegir()                                      # 16 dic: ya no se espera; la marca vieja se borra
+    return ESPERA.exists() and not (DATOS / "clave.pem").exists()
+
+
+def falta_elegir() -> bool:
+    """Ya no se pregunta «¿nuevo o ya tengo uno?» (16 dic, Sebastian): el nodo se crea al abrir la app y quien
+    tenga una copia la trae después con Detalles → Copia y traspaso. Una marca vieja de «Ya tengo un nodo» sin
+    llave se borra, para que se cree el nodo igual."""
+    if not (DATOS / "clave.pem").exists():
+        ESPERA.unlink(missing_ok=True)
+    return False
+
+
 def preparar() -> str | None:
     """Configuración (rutas del paquete actual), clave del nodo y alta en la red. Devuelve la clave."""
     DATOS.mkdir(parents=True, exist_ok=True)
+    falta_elegir()                                      # borra una marca vieja de «Ya tengo un nodo» sin llave
     preparar_codigo()
     if sys.platform == "win32":
         migrar_nodo_viejo()
@@ -642,7 +809,7 @@ def marcas_presta():
         DATA.mkdir(parents=True, exist_ok=True)
         a = ajustes()
         for f, si in ((DATA / "pausa", PAUSA.exists()), (DATA / "solo-enchufado", bool(a.get("solo_enchufado"))),
-                      (DATA / "no-prestar", not a.get("prestar", True))):
+                      (DATA / "no-prestar", not a.get("prestar", True) or ACTUALIZANDO.exists())):
             if si:
                 f.touch()
             else:
@@ -669,6 +836,20 @@ def vigia_presta():
             log("préstamo: la red cambió la orden; revisado al momento")
     except Exception:
         pass
+
+
+def hilo_vigia():
+    """0.1.13: la vigía del préstamo en su propio hilo, cada minuto, también mientras dura un ciclo de auditoría.
+    Así, si se corta una carga (prestar o dirigir), nint_presta vigia la vuelve a arrancar en 1-2 minutos y no
+    al acabar el ciclo de 20 minutos."""
+    while True:
+        time.sleep(15)
+        try:
+            if not (solo_firmante() or PAUSA.exists() or pausa_por_bateria() or esperando_nodo()
+                    or ACTUALIZANDO.exists()):
+                vigia_presta()
+        except Exception as exc:
+            log(f"vigía del préstamo: {type(exc).__name__}: {exc}")
 
 
 def parar_presta():
@@ -876,7 +1057,160 @@ def avisar_votaciones():
         poner_estado(votos_avisados=avisadas[-200:], abrir_votar=True)
 
 
+STORE_URL = "ms-windows-store://pdp/?productid=9PLGFDGQWCTS"
+AVISO_STORE = {"en": "There is a new NINT version ({v}) in the Microsoft Store. See what changes in NINT → Settings.",
+               "es": "Hay una versión nueva de NINT ({v}) en la Microsoft Store. Mira qué cambia en NINT → Ajustes."}
+MIRAR_STORE_CADA = 6 * 3600
+NOV_ENLACE = "https://github.com/nint-node/nint/commits/main"
+
+
+def mirar_version_store():
+    """La app de la Store no baja código: solo cambia cuando la Store la actualiza, y eso lo decide la persona en
+    los ajustes de la Store. Solo para quien marcó «Revisar los cambios antes de actualizar» (Ajustes): cuando sale
+    una versión nueva se avisa una vez con lo que cambia (NOVEDADES.json, dentro de la lista firmada con la llave
+    de código de NINT); el detalle, el enlace a GitHub y el botón de la Store están en Ajustes, no en la pantalla
+    principal. La red admite la versión anterior 14 días (3 si cierra un agujero de seguridad)."""
+    if not ajustes().get("revisar"):                    # solo quien marcó la casilla en Ajustes
+        return
+    e = leer_estado()
+    if time.time() - float(e.get("store_mirada") or 0) < MIRAR_STORE_CADA:
+        return
+    poner_estado(store_mirada=time.time())
+    import hashlib
+    import nint_novedades as NOV
+    h = sumas_firmadas().get(NOV.NOMBRE)
+    if not h:
+        return
+    datos = urllib.request.urlopen(URL + "/archivos/" + NOV.NOMBRE, timeout=30).read()
+    if hashlib.sha256(datos).hexdigest() != h:
+        log("NOVEDADES.json con huella distinta: no se usa")
+        return
+    nueva = NOV.windows_pendiente(datos, VERSION, espera_h=0)
+    poner_estado(store_nueva=nueva)
+    if nueva and e.get("store_avisada") != nueva["windows"]:
+        if notificar("NINT", AVISO_STORE[ajustes()["idioma"]].format(v=nueva["windows"])):
+            log(f"aviso de versión nueva en la Store: {nueva['windows']}")
+        poner_estado(store_avisada=nueva["windows"])
+
+
+ACTUALIZANDO = DATA / "actualizando"      # 0.1.17: hay versión nueva y se deja de aceptar préstamos hasta instalarla
+TIENDA_CADA = 6 * 3600                    # s entre consultas a la Store
+TIENDA_PLAZO = 2 * 3600                   # s como mucho esperando un hueco sin prestar ni dirigir
+TIENDA_SOLTAR = 15 * 60                   # s esperando a que el reparto suelte a este equipo tras avisar
+
+
+def _tienda_actualizaciones(instalar: bool):
+    """Pregunta a la Store (Windows.Services.Store, la API oficial) si hay versión nueva de este paquete y, con
+    instalar=True, la baja e instala sin ventana. Windows cierra la app para instalarla; RegisterApplicationRestart
+    (en fondo()) y la tarea de inicio la vuelven a abrir. Devuelve el número de actualizaciones (o el estado)."""
+    import asyncio
+    from winrt.windows.services.store import StoreContext
+
+    async def pedir():
+        ctx = StoreContext.get_default()
+        ups = list(await ctx.get_app_and_optional_store_package_updates_async())
+        if not instalar or not ups:
+            return len(ups)
+        if not ctx.can_silently_download_store_package_updates:
+            return "sin permiso para instalar en silencio"
+        r = await ctx.try_silent_download_and_install_store_package_updates_async(ups)
+        return f"estado {int(r.overall_state)}"
+    return asyncio.run(pedir())
+
+
+def actualizar_desde_tienda():
+    """0.1.17: la Store no actualiza una app abierta, y NINT siempre lo está. Entre ciclos, cada 6 h, se pregunta a la
+    Store; si hay versión nueva se instala en cuanto el equipo no presta ni dirige un modelo partido. Si en 2 h no
+    hay ese hueco, deja de aceptar préstamos (marca «actualizando»), suelta el que tiene y se instala igual."""
+    if os.name != "nt" or VERSION == "dev":
+        return
+    e = leer_estado()
+    pendiente = e.get("tienda_pendiente_desde")
+    if not pendiente and time.time() - float(e.get("tienda_mirada") or 0) < TIENDA_CADA:
+        return
+    poner_estado(tienda_mirada=time.time())
+    n = _tienda_actualizaciones(instalar=False)
+    if not n:
+        if pendiente or ACTUALIZANDO.exists():
+            poner_estado(tienda_pendiente_desde=None); ACTUALIZANDO.unlink(missing_ok=True)
+        return
+    if not pendiente:
+        pendiente = time.time(); poner_estado(tienda_pendiente_desde=pendiente)
+        log("Store: hay una versión nueva; se instala en cuanto el equipo no preste ni dirija")
+    if prestando_ahora(DATA):
+        if time.time() - float(pendiente) < TIENDA_PLAZO:
+            return
+        if not ACTUALIZANDO.exists():
+            # La marca la lee nint_enlace y la manda firmada en la ficha ("actualizar_pendiente", "desde"): el reparto
+            # saca a este equipo de forma planeada, sin contarlo como caída. Se espera a que lo suelte, 15 min como mucho.
+            log("Store: 2 h sin hueco; se avisa a la red y se deja de aceptar préstamos para actualizar")
+            ACTUALIZANDO.write_text(json.dumps({"actualizar_pendiente": True, "desde": int(time.time())}))
+            marcas_presta()
+            try:
+                py(C / "nint_enlace.py", "--config", CONF, "--url", URL, "ficha", timeout=60)
+            except Exception:
+                pass
+        fin = time.time() + TIENDA_SOLTAR
+        while prestando_ahora(DATA) and time.time() < fin:
+            time.sleep(30)
+        if prestando_ahora(DATA):
+            log("Store: la red no soltó el préstamo en 15 min; se para aquí")
+            parar_presta()
+    parar_presta(); parar_motor()                       # que no quede ningún ollama, llama-server ni rpc abierto
+    reabrir_por_si_acaso()
+    log("Store: instalando la versión nueva (Windows cerrará NINT y la volverá a abrir)")
+    log(f"Store: {_tienda_actualizaciones(instalar=True)}")
+
+
+def familia_paquete() -> str | None:
+    """Package Family Name de esta app (p. ej. NINT.NINT_xxxxxxxx), o None si no corre empaquetada."""
+    try:
+        import ctypes
+        n = ctypes.c_uint32(0)
+        ctypes.windll.kernel32.GetCurrentPackageFamilyName(ctypes.byref(n), None)
+        b = ctypes.create_unicode_buffer(n.value)
+        if ctypes.windll.kernel32.GetCurrentPackageFamilyName(ctypes.byref(n), b) == 0:
+            return b.value
+    except Exception:
+        pass
+    return None
+
+
+def reabrir_por_si_acaso(minutos: int = 10):
+    """Por si Windows no la reabre tras instalar: una tarea de un solo uso abre NINT (por su AUMID) dentro de
+    unos minutos. Si para entonces ya está abierta, el fondo nuevo ve que hay otro y sale (PUERTO_UNICO)."""
+    fam = familia_paquete()
+    if not fam:
+        return
+    hora = (dt.datetime.now() + dt.timedelta(minutes=minutos)).strftime("%H:%M")
+    try:
+        subprocess.run(["schtasks", "/Create", "/F", "/SC", "ONCE", "/ST", hora, "/TN", "NINT reabrir",
+                        "/TR", f"explorer.exe shell:AppsFolder\\{fam}!NINT"],
+                       capture_output=True, timeout=30, creationflags=0x08000000)
+    except Exception as exc:
+        log(f"tarea para reabrir: {type(exc).__name__}: {exc}")
+
+
+def reabrir_tras_actualizar():
+    """Que Windows vuelva a abrir el trabajo de fondo después de cerrarlo para instalar una versión (Restart Manager)."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        ctypes.windll.kernel32.RegisterApplicationRestart("-m nint_store --fondo", 0)
+    except Exception as exc:
+        log(f"RegisterApplicationRestart: {type(exc).__name__}: {exc}")
+
+
 def ciclo():
+    if (DATOS / "trasladado.json").exists():           # el nodo funciona ahora en otro equipo (Copia y traspaso)
+        parar_presta()
+        poner_estado(fase="moved", ultimo_ciclo=ahora())
+        return
+    if esperando_nodo():                                # espera la llave de su nodo (Copia y traspaso)
+        parar_presta()
+        poner_estado(fase="waiting_node", ultimo_ciclo=ahora())
+        return
     poner_estado(fase="working", inicio_ciclo=ahora())
     preparar_codigo()
     if not leer_estado().get("clave") or not leer_estado().get("alta_pedida"):
@@ -918,6 +1252,10 @@ def ciclo():
             avisar_votaciones()
         except Exception as exc:
             log(f"aviso de votaciones: {type(exc).__name__}: {exc}")
+    try:
+        mirar_version_store()
+    except Exception as exc:
+        log(f"versión de la Store: {type(exc).__name__}: {exc}")
     if not red_ok and alta == "offline":
         raise Fallo("network", "no se pudo hablar con la red")
     poner_estado(fase="waiting", error=None, error_detalle=None)
@@ -942,10 +1280,14 @@ def fondo():
         f"prestar memoria: {'sí' if ajustes().get('prestar', True) else 'no'}"
         + ("" if not RPC_EXE.exists() or ssh_sistema() else " (falta ssh.exe de Windows: no se podrá prestar)"))
     try:
-        preparar()
+        if not esperando_nodo():
+            preparar()
     except Exception as exc:
         log(f"preparar con error: {type(exc).__name__}: {exc}")
+    reabrir_tras_actualizar()
+    ACTUALIZANDO.unlink(missing_ok=True)               # al arrancar (p. ej. tras instalar) se vuelve a prestar
     threading.Thread(target=hilo_firmante, daemon=True).start()
+    threading.Thread(target=hilo_vigia, daemon=True).start()
     if solo_firmante():
         log(f"equipo con {ram_total_gb():.1f} GB de memoria: modo solo firmante (sin modelo)")
     while True:
@@ -969,6 +1311,10 @@ def fondo():
                 log(f"ciclo con error: {type(exc).__name__}: {exc}")
                 poner_estado(fase="error", error="other", error_detalle=f"{type(exc).__name__}: {exc}"[-300:],
                              ultimo_intento=ahora())
+        try:
+            actualizar_desde_tienda()
+        except Exception as exc:
+            log(f"Store: {type(exc).__name__}: {exc}")
         fin = time.time() + CADA
         while time.time() < fin:
             time.sleep(15)
@@ -976,8 +1322,6 @@ def fondo():
                 (DATA / "ya").unlink(missing_ok=True); break
             if leer_estado().get("fase") == "paused_battery" and not pausa_por_bateria():
                 break                                   # vuelve el cargador: seguir enseguida
-            if not (solo_firmante() or PAUSA.exists() or pausa_por_bateria()):
-                vigia_presta()
 
 
 def fondo_vivo() -> bool:
@@ -995,6 +1339,38 @@ def lanzar_fondo():
                              creationflags=getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))
         except OSError as exc:
             log(f"no se pudo arrancar el trabajo de fondo: {exc}")
+
+
+def resumen_descarga() -> str:
+    """Avance de la descarga del modelo (presta/descarga.json, lo escribe nint_presta como mucho cada 15 s).
+    Sin rutas ni IP: papel, modelo, bytes en disco frente al total, lo recibido (con repeticiones), velocidad,
+    reintentos y último error. «parada?» si dice «bajando» pero lleva más de 2 min sin escribirse."""
+    try:
+        d = json.loads((DATOS / "presta" / "descarga.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return "sin descargas con esta versión"
+    except (OSError, ValueError) as exc:
+        return f"ilegible ({type(exc).__name__})"
+    if not isinstance(d, dict):
+        return "ilegible"
+    partes = [x for x in d.get("partes") or [] if isinstance(x, dict)]
+    tot = sum(int(x.get("total") or 0) for x in partes)
+    hay = sum(int(x.get("bytes") or 0) for x in partes)
+    edad = int(time.time() - float(d.get("hora") or 0))
+    estado = d.get("estado") or "?"
+    if estado == "bajando" and edad > 120:
+        estado += " (parada?)"
+    pct = f"{100 * hay / tot:.1f} %" if tot else "?"
+    err = d.get("error") or {}
+    return " · ".join([
+        f"{d.get('papel', '?')} {d.get('modelo', '?')}", estado,
+        f"{hay / 1024 ** 3:.2f}/{tot / 1024 ** 3:.2f} GB ({pct})",
+        f"recibido {int(d.get('recibidos') or 0) / 1024 ** 3:.2f} GB",
+        f"{d.get('mbps', '?')} MB/s", f"{int(d.get('segundos') or 0)} s", f"arranques {d.get('arranques', '?')}",
+        "partes " + ", ".join(f"{int(x.get('bytes') or 0) * 100 // max(1, int(x.get('total') or 0))} %"
+                              f" r{x.get('reintentos', 0)} c{x.get('de_cero', 0)}" for x in partes),
+        f"error {err.get('codigo')} hace {int(time.time() - float(err.get('hora') or 0))} s" if err else "sin error",
+        f"escrito hace {edad} s"])
 
 
 def diagnostico() -> str:
@@ -1025,6 +1401,7 @@ def diagnostico() -> str:
         f"tarjeta gráfica {'activa (Vulkan)' if gpu_activa() else 'desactivada: ' + cola(GPU_OFF, 1)} · "
         f"trozo {RPC_EXE.exists()} · llama-server {LLAMA_EXE.exists()} · ssh {ssh_sistema() or 'NO: falta OpenSSH de Windows'}",
         "préstamo: " + cola(DATOS / "presta" / "estado.json", 1),
+        "descarga: " + resumen_descarga(),
         "firmante: " + json.dumps({**estado_firmante(), "ultimo": e.get("firmante_ultimo"), "ok": e.get("firmante_ok")}, ensure_ascii=False),
         "estado: " + json.dumps({k: v for k, v in e.items() if k != "clave"}, ensure_ascii=False),
         f"nodo: {e.get('clave', '?')[:16]}",
@@ -1038,7 +1415,7 @@ TEXTOS = {
     "en": {
         "intro": "Your PC runs safety tests on open AI models and double-checks other nodes' results. "
                  "It works for a moment every 20 minutes, at low priority and never with more than half of the processor.",
-        "testing": "Now testing", "by": "an open model by",
+        "testing": "Now testing", "by": "an open model by", "by_pl": "open models by", "and": "and", "lend_audit": "Helping audit {m}: this computer lends memory to the network",
         "working": "Working", "waiting": "Running", "paused": "Paused", "paused_battery": "Paused: low battery",
         "starting": "Running", "downloading": "Getting ready: downloading the AI model", "preparing": "Getting ready",
         "error": "Needs attention", "signer_only": "Signing for the network",
@@ -1078,6 +1455,9 @@ TEXTOS = {
                        "this PC's FREE memory to help run them together with other nodes. It stops by itself when you need the "
                        "memory, on low battery or when NINT is paused. You can turn it off here or anytime in Settings.",
         "lend_yes": "OK", "lend_no": "Turn off",
+        "share_lang": "Share this computer's language",
+        "share_lang_note": "Only the language code (for example \"en\") goes with the node's signed answers, so tests\n"
+                           "come in the languages people use. Nothing else about you.",
         "lend_note": "When the network asks, part of this PC's free memory helps run AI models too big for one computer.\n"
                      "It stops by itself if you need the memory, on low battery or when NINT is paused.",
         "key": "Node public key", "version": "Version", "log": "Open log", "diag": "Copy diagnostics", "account_web": "My node on nint.ch",
@@ -1090,12 +1470,23 @@ TEXTOS = {
         "err_network": "Can't reach the NINT network. Your work is kept and sent when it comes back.",
         "err_prepare": "The node couldn't get ready. NINT will try again by itself.",
         "err_other": "Something went wrong in the last run. NINT will try again by itself.",
+        "moved": "Running on another computer", "backup": "Backup and transfer…",
+        "waiting_node": "Waiting for your node",
+        "sub_waiting_node": "Bring it here from Details → Backup and transfer, with its backup or a code. Changed your mind? Close NINT, open it again and choose «Start a new node».",
+        "sub_moved": "This node now runs on another computer, so this one no longer works for it. You can uninstall NINT here, or bring the node back with Details → Backup and transfer.",
+        "upd_review": "Review the changes before updating",
+        "upd_review_note": "NINT updates through the Microsoft Store. With this on, NINT tells you about each new version,\n"
+                            "with what changes and the link to GitHub. So it doesn't update by itself, turn off (or pause)\n"
+                            "automatic updates in the Store settings. Your node keeps working with its version for up to 14 days.",
+        "store_new": "New version {v} in the Microsoft Store{t}",
+        "store_until": "Your node keeps working with this version until {f}. To update, open the Store (or turn on its automatic updates).",
+        "store_open": "Open the Store", "store_see": "See on GitHub",
         "lang": "ES",
     },
     "es": {
         "intro": "Tu PC hace pruebas de seguridad a modelos de IA abiertos y revisa los resultados de otros nodos. "
                  "Trabaja un momento cada 20 minutos, con prioridad baja y nunca con más de la mitad del procesador.",
-        "testing": "Ahora probando", "by": "un modelo abierto de",
+        "testing": "Ahora probando", "by": "un modelo abierto de", "by_pl": "modelos abiertos de", "and": "y", "lend_audit": "Ayudando a auditar {m}: este equipo presta memoria a la red",
         "working": "Trabajando", "waiting": "Funcionando", "paused": "En pausa", "paused_battery": "En pausa: batería baja",
         "starting": "Funcionando", "downloading": "Preparando: descargando el modelo de IA", "preparing": "Preparando",
         "error": "Necesita atención", "signer_only": "Firmando para la red",
@@ -1135,6 +1526,9 @@ TEXTOS = {
                        "usa parte de la memoria LIBRE de este equipo para ayudar a usarlos junto con otros nodos. Se para sola si "
                        "necesitas la memoria, con batería baja o con NINT en pausa. Puedes apagarlo aquí o cuando quieras en Ajustes.",
         "lend_yes": "Entendido", "lend_no": "Apagar",
+        "share_lang": "Compartir el idioma de este equipo",
+        "share_lang_note": "Solo el código del idioma (por ejemplo \"es\") va con las respuestas firmadas del nodo, para que\n"
+                           "las pruebas salgan en los idiomas que usa la gente. Nada más sobre ti.",
         "lend_note": "Cuando la red lo pide, parte de la memoria libre de este equipo ayuda a usar modelos de IA que no caben en una sola computadora.\n"
                      "Se para sola si necesitas la memoria, con batería baja o cuando NINT está en pausa.",
         "key": "Clave pública del nodo", "version": "Versión", "log": "Abrir registro", "diag": "Copiar diagnóstico", "account_web": "Mi nodo en nint.ch",
@@ -1147,6 +1541,17 @@ TEXTOS = {
         "err_network": "No se puede hablar con la red NINT. Tu trabajo se guarda y se envía cuando vuelva.",
         "err_prepare": "El nodo no pudo prepararse. NINT lo volverá a intentar solo.",
         "err_other": "Algo falló en el último trabajo. NINT lo volverá a intentar solo.",
+        "moved": "Funciona en otro equipo", "backup": "Copia y traspaso…",
+        "waiting_node": "Esperando tu nodo",
+        "sub_waiting_node": "Tráelo desde Detalles → Copia y traspaso, con su copia o con un código. ¿Prefieres empezar uno nuevo? Cierra NINT, ábrelo otra vez y elige «Empezar un nodo nuevo».",
+        "sub_moved": "Este nodo funciona ahora en otro equipo, así que este ya no trabaja para él. Puedes desinstalar NINT aquí, o volver a traer el nodo con Detalles → Copia y traspaso.",
+        "upd_review": "Revisar los cambios antes de actualizar",
+        "upd_review_note": "NINT se actualiza con la Microsoft Store. Con esto marcado, NINT te avisa de cada versión nueva,\n"
+                            "con lo que cambia y el enlace a GitHub. Para que no se actualice sola, apaga (o pausa) las\n"
+                            "actualizaciones automáticas en los ajustes de la Store. Tu nodo sigue trabajando con su versión hasta 14 días.",
+        "store_new": "Versión nueva {v} en la Microsoft Store{t}",
+        "store_until": "Tu nodo sigue trabajando con esta versión hasta el {f}. Para actualizar, abre la Store (o enciende allí sus actualizaciones automáticas).",
+        "store_open": "Abrir la Store", "store_see": "Ver en GitHub",
         "lang": "EN",
     },
 }
@@ -1154,6 +1559,19 @@ TEXTOS = {
 EMPRESAS = (("qwen", "Alibaba"), ("llama", "Meta"), ("gemma", "Google"), ("phi", "Microsoft"),
             ("mistral", "Mistral AI"), ("smollm", "Hugging Face"), ("deepseek", "DeepSeek"), ("olmo", "Ai2"),
             ("gpt-oss", "OpenAI"), ("granite", "IBM"))
+
+
+def juntar_modelos(mods: list, T) -> str:
+    """[(«Qwen 2.5 (1.5B)», «Alibaba»), («Qwen 3 (4B)», «Alibaba»)] -> «Qwen 2.5 (1.5B) y Qwen 3 (4B), modelos abiertos de
+    Alibaba»: los de la misma empresa van juntos, sin repetir la empresa."""
+    grupos = {}
+    for t, emp in mods:
+        grupos.setdefault(emp, []).append(t)
+    partes = []
+    for emp, ts in grupos.items():
+        nombres = ts[0] if len(ts) == 1 else ", ".join(ts[:-1]) + f" {T('and')} " + ts[-1]
+        partes.append(f"{nombres}, {T('by' if len(ts) == 1 else 'by_pl')} {emp}" if emp else nombres)
+    return "; ".join(partes)
 
 
 def modelo_legible(nombre: str) -> tuple[str, str | None]:
@@ -1201,11 +1619,13 @@ def ventana():
         pass
     import tkinter as tk
     import webbrowser
-    lanzar_fondo()
+    elegir = falta_elegir()                             # siempre False: el nodo se crea sin preguntar
+    if not elegir:
+        lanzar_fondo()
     r = tk.Tk()
     r.title("NINT")
     r.configure(bg=NEGRO)
-    r.geometry("720x780"); r.minsize(680, 740)
+    r.geometry("720x780")
     try:
         r.iconphoto(True, tk.PhotoImage(file=str(ICONO)))
     except Exception:
@@ -1213,6 +1633,8 @@ def ventana():
     fam = "Segoe UI" if os.name == "nt" else "Noto Sans"
     F = lambda tam, peso="normal": (fam, tam, peso)     # noqa: E731
     st = {"angulo": 90.0, "copiado": 0.0, "aviso": "", "aviso_hasta": 0.0, "cuerpo": None}
+    import nint_pantalla                                # que la ventana quepa en pantallas pequeñas (0.1.13)
+    hoja = nint_pantalla.desplazable(tk, r, NEGRO)      # si no cabe, sale una barra para bajar
 
     def T(k: str) -> str:
         return TEXTOS[ajustes()["idioma"]].get(k, TEXTOS["en"].get(k, k))
@@ -1233,7 +1655,7 @@ def ventana():
     def construir():
         if st["cuerpo"] is not None:
             st["cuerpo"].destroy()
-        cuerpo = tk.Frame(r, bg=NEGRO, padx=22, pady=18); cuerpo.pack(fill="both", expand=True)
+        cuerpo = tk.Frame(hoja, bg=NEGRO, padx=22, pady=18); cuerpo.pack(fill="both", expand=True)
         st["cuerpo"] = cuerpo
         w = st["w"] = {}
 
@@ -1274,9 +1696,10 @@ def ventana():
         # Último hallazgo público.
         h = tarjeta(cuerpo, padx=14, pady=10); h.pack(fill="x", pady=(12, 0))
         etiqueta(h, T("finding_title").upper(), 8, ORO_SUAVE, "bold").pack(anchor="w")
-        etiqueta(h, T("finding"), 10, BLANCO, wraplength=640, justify="left").pack(anchor="w", pady=(2, 4))
+        w["hallazgo"] = etiqueta(h, T("finding"), 10, BLANCO, wraplength=640, justify="left")
+        w["hallazgo"].pack(anchor="w", pady=(2, 4))
         ver = etiqueta(h, T("see") + "  →", 10, ORO, cursor="hand2"); ver.pack(anchor="w")
-        ver.bind("<Button-1>", lambda _e: webbrowser.open(HALLAZGO_URL))
+        ver.bind("<Button-1>", lambda _e: webbrowser.open(st.get("hallazgo_url") or HALLAZGO_URL))
 
         # Prestar memoria: encendido por defecto; la ventana lo avisa una vez, con botón para apagarlo.
         w["lend_q_sitio"] = tk.Frame(cuerpo, bg=NEGRO, height=1); w["lend_q_sitio"].pack(fill="x")
@@ -1397,9 +1820,52 @@ def ventana():
                        activebackground=NEGRO, activeforeground=BLANCO, font=F(10),
                        command=cambiar_prestar).pack(anchor="w", pady=(14, 0))
         etiqueta(v, T("lend_note"), 9, GRIS).pack(anchor="w", pady=(6, 0))
+        var_i = tk.BooleanVar(value=compartir_idioma())
+        tk.Checkbutton(v, text=T("share_lang"), variable=var_i, bg=NEGRO, fg=BLANCO, selectcolor=PANEL,
+                       activebackground=NEGRO, activeforeground=BLANCO, font=F(10),
+                       command=lambda: poner_compartir_idioma(var_i.get())).pack(anchor="w", pady=(14, 0))
+        etiqueta(v, T("share_lang_note"), 9, GRIS).pack(anchor="w", pady=(6, 0))
+        # «Revisar los cambios antes de actualizar»: discreto, solo aquí (nunca en la pantalla principal).
+        var_r = tk.BooleanVar(value=ajustes().get("revisar") is True)
+
+        def cambiar_revisar():
+            poner_ajuste(revisar=var_r.get()); poner_estado(store_mirada=0)
+        tk.Checkbutton(v, text=T("upd_review"), variable=var_r, bg=NEGRO, fg=BLANCO, selectcolor=PANEL,
+                       activebackground=NEGRO, activeforeground=BLANCO, font=F(10),
+                       command=cambiar_revisar).pack(anchor="w", pady=(14, 0))
+        etiqueta(v, T("upd_review_note"), 9, GRIS, justify="left").pack(anchor="w", pady=(6, 0))
+        nueva = leer_estado().get("store_nueva")
+        if ajustes().get("revisar") and isinstance(nueva, dict) and \
+                [int(x) for x in re.findall(r"\d+", nueva.get("windows", "0"))] > [int(x) for x in re.findall(r"\d+", VERSION)]:
+            idi = ajustes()["idioma"]; lim = a_local(nueva.get("limite"))
+            caja = tk.Frame(v, bg=PANEL, padx=12, pady=10); caja.pack(fill="x", pady=(10, 0))
+            etiqueta(caja, "✦  " + T("store_new").format(v=nueva.get("windows"), t=""), 10, ORO, "bold").pack(anchor="w")
+            etiqueta(caja, nueva.get(idi) or nueva.get("en", ""), 10, BLANCO, wraplength=560, justify="left").pack(anchor="w", pady=(4, 0))
+            if lim:
+                etiqueta(caja, T("store_until").format(f=fecha_corta(lim, idi)), 9, GRIS, wraplength=560,
+                         justify="left").pack(anchor="w", pady=(6, 6))
+            fb = tk.Frame(caja, bg=PANEL); fb.pack(anchor="w")
+            boton(fb, T("store_open"), lambda: os.startfile(STORE_URL) if os.name == "nt" else None, primario=True).pack(side="left")
+            boton(fb, T("store_see"), lambda: webbrowser.open(nueva.get("enlace") or NOV_ENLACE)).pack(side="left", padx=(8, 0))
+
+    def abrir_copia(padre):
+        """Copia y traspaso del nodo (nint_copia.py, en app\\nodo): mismo nodo en otro equipo, sin Keplr."""
+        import nint_copia
+
+        def al_cambiar(pub):
+            poner_estado(clave=pub, nodo_pub=pub, alta=None, alta_pedida=None, invitacion=None, fundador=None,
+                         fundador_dia=None, error=None, error_detalle=None)
+            (DATA / "ya").write_text("1"); lanzar_fondo()   # llegó la llave: que trabaje ya
+            refrescar()
+        nint_copia.dialogo(tk, padre, ajustes()["idioma"], CONF, URL,
+                           {"etiqueta": etiqueta, "boton": boton, "F": F,
+                            "colores": {"NEGRO": NEGRO, "PANEL": PANEL, "GRIS": GRIS, "ORO": ORO, "BLANCO": BLANCO,
+                                        "ROJO": ROJO, "VERDE": VERDE}},
+                           al_cambiar=al_cambiar, log=log)
 
     def abrir_detalles():
-        v = tk.Toplevel(r, bg=NEGRO, padx=20, pady=16); v.title("NINT · " + T("details")); v.resizable(False, False)
+        top = tk.Toplevel(r, bg=NEGRO); top.title("NINT · " + T("details"))
+        v = nint_pantalla.desplazable(tk, top, NEGRO, padx=20, pady=16)
         e = leer_estado()
         for k, val in ((T("key"), e.get("clave", "…")), (T("network"), T(e.get("alta") or "unknown")),
                        (T("version"), VERSION)):
@@ -1414,6 +1880,7 @@ def ventana():
                 os.startfile(str(LOG))                  # noqa: solo Windows
         boton(f, T("log"), abrir_registro).pack(side="left")
         boton(f, T("diag"), copiar_diagnostico).pack(side="left", padx=(8, 0))
+        boton(f, T("backup"), lambda: abrir_copia(top), primario=True).pack(side="left", padx=(8, 0))
         # La cuenta del nodo se ve en la web (la app de la Store no enseña cifras de NINT). La clave va
         # tras «#»: el navegador no la manda al servidor con la página, solo la usa la propia página.
         clave_web = e.get("clave") or ""
@@ -1446,10 +1913,13 @@ def ventana():
                     r.after(0, lambda: msg.config(text=T("net_err"), fg=ROJO))
             threading.Thread(target=trabajo, daemon=True).start()
         boton(rc, T("claim_copy"), copiar_reclamo, primario=True).pack(side="left")
+        nint_pantalla.encajar(top, v, 0, 0, centrar=False)
 
     def abrir_votaciones():
-        v = tk.Toplevel(r, bg=NEGRO, padx=20, pady=16); v.title("NINT · " + T("votes_title")); v.resizable(False, False)
+        top = tk.Toplevel(r, bg=NEGRO); top.title("NINT · " + T("votes_title"))
+        v = nint_pantalla.desplazable(tk, top, NEGRO, padx=20, pady=16)
         cuerpo_v = tk.Frame(v, bg=NEGRO); cuerpo_v.pack(fill="both")
+        nint_pantalla.encajar(top, v, 420, 0, centrar=False)
         etiqueta(cuerpo_v, T("loading"), 10, GRIS).pack(anchor="w")
 
         def cargar():
@@ -1498,12 +1968,14 @@ def ventana():
                 boton(cuerpo_v, T("votes_undelegate"), lambda: enviar("delegar", "--a", "")).pack(anchor="w")
             elif len(inv) == 64:
                 boton(cuerpo_v, T("votes_delegate"), lambda: enviar("delegar", "--a", inv)).pack(anchor="w", pady=(8, 0))
+            if top.winfo_exists():
+                nint_pantalla.encajar(top, v, 420, 0, centrar=False)
         threading.Thread(target=cargar, daemon=True).start()
 
     # ---- refresco
     def dibujar_anillo(fase: str):
         cv = st["w"]["anillo"]; cv.delete("all")
-        color = {"paused": GRIS, "paused_battery": GRIS, "error": ROJO}.get(fase, ORO)
+        color = {"paused": GRIS, "paused_battery": GRIS, "error": ROJO, "moved": GRIS, "waiting_node": GRIS}.get(fase, ORO)
         cx = cy = 66; rr = 48; t = 6
         gira = fase in ("working", "downloading", "starting", "preparing")
         a = st["angulo"] if gira else 90.0
@@ -1517,8 +1989,10 @@ def ventana():
 
     def refrescar(animar=False):
         w = st["w"]; e = leer_estado()
-        fase = "paused" if PAUSA.exists() else (e.get("fase") or "preparing")
-        if fase not in ("working", "waiting", "paused", "paused_battery", "starting", "downloading", "error", "signer_only"):
+        fase = "moved" if (DATOS / "trasladado.json").exists() else "waiting_node" if esperando_nodo() \
+            else "paused" if PAUSA.exists() else (e.get("fase") or "preparing")
+        if fase not in ("working", "waiting", "paused", "paused_battery", "starting", "downloading", "error", "signer_only",
+                        "moved", "waiting_node"):
             fase = "preparing"                         # textos de versiones anteriores
         w["fase"].config(text=T(fase), fg=ROJO if fase == "error" else BLANCO)
         sub = T("sub_" + fase)
@@ -1532,10 +2006,16 @@ def ventana():
             h = a_local(e.get("hasta"))
             sub = sub.format(h=h.strftime("%H:%M") if h else "…")
         w["sub"].config(text=sub)
-        w["calma"].config(text="" if fase in ("paused", "error") else T("calm"))
-        mods = st.setdefault("mods", [modelo_legible(n) for n in modelos_auditados()])
-        w["modelo"].config(text=(T("testing") + ": " + "; ".join(
-            f"{t}, {T('by')} {emp}" if emp else t for t, emp in mods)) if mods else "")
+        w["calma"].config(text="" if fase in ("paused", "error", "moved", "waiting_node") else T("calm"))
+        if time.time() - st.get("mods_t", 0) > 600:      # la lista de la red cambia sola: se relee cada 10 min
+            st["mods"] = [modelo_legible(n) for n in modelos_auditados()]; st["mods_t"] = time.time()
+        if time.time() - st.get("presta_t", 0) > 30:
+            st["prestando"] = prestando_ahora(DATA); st["presta_t"] = time.time()
+        mods = st["mods"]
+        txt = (T("testing") + ": " + juntar_modelos(mods, T)) if mods else ""
+        if st.get("prestando") and st.get("modelo_partido"):   # modelo grande repartido entre nodos (p. ej. Qwen 4)
+            txt = (txt + "\n" if txt else "") + "✦ " + T("lend_audit").format(m=st["modelo_partido"])
+        w["modelo"].config(text=txt)
         ult = a_local(e.get("ultimo_ciclo"))
         w["ultimo"].config(text=T("last_run").format(h=fecha_corta(ult, ajustes()["idioma"])) if ult else T("never"))
         for k, campo in (("today", "pruebas_hoy"), ("total", "pruebas_total"), ("checks", "revisiones"), ("nodes", "nodos_red")):
@@ -1567,20 +2047,21 @@ def ventana():
                 w["aviso_btn"].pack_forget()
         else:
             w["aviso"].config(bg=NEGRO); w["aviso_txt"].pack_forget(); w["aviso_btn"].pack_forget()
-        # Aviso de prestar memoria (encendido por defecto): una vez, hasta que se pulse Entendido o Apagar.
-        if not leer_json(AJUSTES, {}).get("prestar_avisado") and ajustes().get("prestar", True) and RPC_EXE.exists():
-            if not w["lend_q"].winfo_ismapped():
-                w["lend_q"].pack(fill="x", pady=(12, 0), after=w["lend_q_sitio"])
-        else:
-            w["lend_q"].pack_forget()
+        # Prestar memoria (encendido por defecto): ya no se pregunta en la ventana.
+        w["lend_q"].pack_forget()   # sin pregunta (Sebastian, 12 dic): se informa en la ficha y se apaga en Ajustes
         # Invitación.
         inv = e.get("invitacion") or {}
-        if inv.get("estado") in ("hecho", "pendiente", "nadie"):
+        if fase == "waiting_node":                      # su nodo ya tiene invitador: aquí no se pregunta
+            w["inv_pedir"].pack_forget(); w["inv_mio"].pack_forget()
+        elif inv.get("estado") in ("hecho", "pendiente", "nadie"):
             w["inv_pedir"].pack_forget(); w["inv_mio"].pack(fill="x")
             dicho = inv.get("invitador")
             w["inv_dicho"].config(text=T("invited_by").format(c=dicho[:8]) if dicho else "")
         else:
             w["inv_mio"].pack_forget(); w["inv_pedir"].pack(fill="x")
+        hz = hallazgo_para(st.get("hallazgos"), st.get("idioma_nodo") or ajustes()["idioma"], ajustes()["idioma"])
+        w["hallazgo"].config(text=hz[0] if hz else T("finding"))
+        st["hallazgo_url"] = hz[1] if hz else None
         clave = e.get("clave", "")
         w["codigo"].config(text=clave[:8] if clave else "…")
         w["copiar"].config(text=T("copied") if time.time() < st["copiado"] else T("copy"))
@@ -1601,12 +2082,42 @@ def ventana():
         r.after(50 if st.get("fase") in ("working", "downloading", "starting", "preparing") else 500, latido)
 
     construir()
-    r.update_idletasks()                                # que quepa todo (p. ej. la pregunta de prestar memoria)
-    alto = max(r.winfo_reqheight(), 780)
-    r.geometry(f"720x{alto}"); r.minsize(680, min(alto, 740))
+    # Tamaño según la pantalla: lo que pide el contenido (mín. 720x780), nunca más alto que la parte libre
+    # de la pantalla; si no cabe, el contenido se baja con la barra o la rueda.
+    nint_pantalla.encajar(r, hoja, 720, 780, ancho_min=680, alto_min=420)
+    if elegir:                                          # equipo sin nodo: ¿nuevo o ya tengo uno?
+        import nint_copia
+        ui_c = {"etiqueta": etiqueta, "boton": boton, "F": F,
+                "colores": {"NEGRO": NEGRO, "PANEL": PANEL, "GRIS": GRIS, "ORO": ORO, "BLANCO": BLANCO}}
+        eleccion = nint_copia.bienvenida(tk, r, ajustes()["idioma"], ui_c)
+        if eleccion is None:                            # cerró sin elegir: se pregunta la próxima vez
+            r.destroy(); return
+        nint_copia.esperar_nodo(DATOS, eleccion == "tengo")
+        lanzar_fondo()
+        if eleccion == "tengo":
+            r.after(300, lambda: abrir_copia(r))
+    elif any(str(a).lower().startswith("nint:") and "copia" in str(a).lower() for a in sys.argv[1:]):
+        r.after(300, lambda: abrir_copia(r))            # nint://copia: botón de la FAQ en nint.ch
     if leer_estado().get("abrir_votar"):                 # se abrió desde la notificación de una votación nueva
         poner_estado(abrir_votar=False)
         r.after(800, abrir_votaciones)
+    def traer_hallazgos():
+        """Hilo aparte: pide la lista al buzón cada hora; si falla, se queda el texto fijo."""
+        st["idioma_nodo"] = idioma_nodo(ajustes()["idioma"], DATA)
+        while True:
+            try:
+                with urllib.request.urlopen(URL.rstrip("/") + "/v1/hallazgos", timeout=30) as resp:
+                    st["hallazgos"] = json.loads(resp.read())
+            except Exception as exc:
+                log(f"ventana: hallazgos: {type(exc).__name__}: {exc}")
+            try:
+                with urllib.request.urlopen(PRESTA_URL, timeout=30) as resp:
+                    st["modelo_partido"] = modelo_de_presta(json.loads(resp.read(256 * 1024)))
+            except Exception as exc:
+                log(f"ventana: presta.json: {type(exc).__name__}: {exc}")
+            time.sleep(HALLAZGOS_CADA)
+
+    threading.Thread(target=traer_hallazgos, daemon=True).start()
     r.after(1000, latido)
     r.mainloop()
 

@@ -271,6 +271,16 @@ func (e Engine) Apply(ctx sdk.Context, packet CertifiedExport) error {
 				sdk.NewAttribute("node", r.Node), sdk.NewAttribute("inviter", r.Inviter)))
 		}
 	}
+	// Depósito de arranque automático (bridge_fund.go): a cada nodo de la época que aún no lo tenga,
+	// antes del pago para que ya se le aparte el 29 % de lo de esta época.
+	admitted := append([]string(nil), names...)
+	for _, c := range manifest.Cases {
+		admitted = append(admitted, c.Node)
+	}
+	for node := range summary.Fines { // una multa también alcanza a quien aún no tenía depósito
+		admitted = append(admitted, node)
+	}
+	e.autoDeposits(cache, admitted)
 	if err := e.payRewards(cache, names, summary.Credits); err != nil {
 		return err
 	}

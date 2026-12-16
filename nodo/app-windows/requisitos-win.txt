@@ -3,3 +3,7 @@ cffi==2.1.1 --hash=sha256:f53e442b08449d42821fa4a4fba000095af9f62742a500f978a9f5
 cryptography==51.0.1 --hash=sha256:4cff43c6fde29acf0466adca952a9be5832e08fc4486d2e2bc500578b15c4854
 pycparser==3.12 --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e
 chiavdf==1.2.3 --hash=sha256:e63bd20c6f9a73eb6e3f81e66a50008e09d9364d4c46c4e72cd286306b835559
+winrt-runtime==4.2.1 --hash=sha256:c4c82b8aace86435f833059d583679e5dfb55260328609ddb8a8ba26bd79036c
+winrt-Windows.Foundation==4!10.0.28000.3231 --hash=sha256:6ea26d3eba0a2ca7652f7aabb86d4d6887506a5ea2daad9c5784ee0359d4097d
+winrt-Windows.Foundation.Collections==4!10.0.28000.3231 --hash=sha256:a4bf6ec4f714c7feb00edb2bb3bd04231828eb81ae7a21ae50c19e3ad703f5a7
+winrt-Windows.Services.Store==4!10.0.28000.3231 --hash=sha256:757c8a409c812febb61bf6e70d034d9bed8dbd80f59cd092905072d9f75c4799

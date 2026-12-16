@@ -47,6 +47,8 @@ type GenesisPolicy struct {
 	EngineHash    string `json:"engine_hash,omitempty"`
 	// Retirada del depósito propio (withdrawals.go): épocas de espera. 0 = 168 (7 días).
 	DepositWaitEpochs int64 `json:"deposit_wait_epochs,omitempty"`
+	// Depósito de arranque automático al entrar cada nodo (bridge_fund.go). Falso en el piloto.
+	AutoDeposit bool `json:"auto_deposit,omitempty"`
 	// Validadores abiertos después del génesis (validators.go). Falso en el piloto.
 	OpenValidators bool `json:"open_validators,omitempty"`
 }
@@ -74,6 +76,9 @@ func (e Engine) initPolicy(ctx sdk.Context, p GenesisPolicy) error {
 		if !validPublic(k) || v == "" || len(e.Accounts[k]) == 0 {
 			return errors.New("invalid operator registry")
 		}
+	}
+	if p.AutoDeposit && (p.LoanUnint <= 0 || p.PhiBps <= 0) {
+		return errors.New("auto deposit requires loan_unint and phi_bps")
 	}
 	if p.BridgeFund < 0 || p.LoanUnint < 0 || p.PhiBps < 0 || p.PhiBps > 10000 || ((p.BridgeFund > 0 || p.LoanUnint > 0) && (p.LoanUnint == 0 || p.PhiBps == 0)) {
 		return errors.New("invalid bridge fund policy")
@@ -123,6 +128,24 @@ func (e Engine) initPolicy(ctx sdk.Context, p GenesisPolicy) error {
 		store.Set(referralKey(2, sdk.MustAccAddressFromBech32(inv)), sdk.MustAccAddressFromBech32(by))
 	}
 	initBridgeFund(store, p)
+	// Depósito de arranque automático también para los nodos del génesis con cuenta propia.
+	if p.AutoDeposit && p.LoanUnint > 0 && p.PhiBps > 0 {
+		nodes := make([]string, 0, len(e.Accounts))
+		for node := range e.Accounts {
+			if validPublic(node) {
+				nodes = append(nodes, node)
+			}
+		}
+		e.autoDeposits(ctx, nodes)
+		// Y a los operadores invitados del génesis aunque no tengan nodo con cuenta propia: su préstamo
+		// da peso de voto desde el primer bloque.
+		for _, g := range p.GenesisBorrowers {
+			if a, err := sdk.AccAddressFromBech32(g); err == nil {
+				autoDeposit(store, p, a)
+			}
+		}
+		e.checkBridge(store)
+	}
 	if p.BridgeDebt > 0 {
 		store.Set(bridgeDebtKey, binary.BigEndian.AppendUint64(nil, uint64(p.BridgeDebt)))
 	}
