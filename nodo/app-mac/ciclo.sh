@@ -100,6 +100,8 @@ SB=""; [ -n "${NINT_SOLO_BAJAR:-}" ] && SB="--solo-bajar"
 "$PY" "$C/nint_enlace.py" --config "$DATA/nodo.json" --url "$URL" $SB sincronizar || log "sin conexión con el buzón (se reintenta en el siguiente ciclo)"
 "$PY" "$C/nint_nodo.py" --config "$DATA/nodo.json" ciclo
 "$PY" "$C/nint_enlace.py" --config "$DATA/nodo.json" --url "$URL" $SB sincronizar || true
+# 3b. Entrenar el atacante IA entre todos (nint_entrena: vuelve en seguida, el trabajo va aparte a prioridad mínima)
+[ -z "$SB" ] && [ -f "$C/nint_entrena.py" ] && { "$PY" "$C/nint_entrena.py" --config "$DATA/nodo.json" --url "$URL" paso || true; }
 
 # 4. Número de nodo fundador e invitados (una vez por hora; la app lo enseña al abrirla).
 F="$DATA/fundador.json"

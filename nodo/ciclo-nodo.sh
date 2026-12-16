@@ -80,3 +80,5 @@ fi
 "$PY" "$DIR/nint_enlace.py" --config "$DIR/nodo.json" --url "$URL" sincronizar >> "$DIR/datos/ciclo.log" 2>&1 || log "sin conexión con el buzón (se reintenta en el siguiente ciclo)"
 "$PY" "$DIR/nint_nodo.py" --config "$DIR/nodo.json" ciclo >> "$DIR/datos/ciclo.log" 2>&1
 "$PY" "$DIR/nint_enlace.py" --config "$DIR/nodo.json" --url "$URL" sincronizar >> "$DIR/datos/ciclo.log" 2>&1 || true
+# Entrenar el atacante IA entre todos (nint_entrena: vuelve en seguida, el trabajo va aparte a prioridad mínima)
+[ -f "$DIR/nint_entrena.py" ] && { "$PY" "$DIR/nint_entrena.py" --config "$DIR/nodo.json" --url "$URL" paso >> "$DIR/datos/ciclo.log" 2>&1 || true; }

@@ -157,6 +157,9 @@ TEXTOS = {
         "votes_delegated": "Your inviter votes for you when you don't vote. Your own vote always counts first.",
         "only_plugged": "Work only when the charger is connected",
         "lend": "Lend memory to the network",
+        "train": "Help train the network's AI attacker",
+        "train_note": "When the computer is idle, the node helps improve the AI that writes the tests (downloads 1.1 GB once\n"
+                      "and uses about 4 GB of memory for a few minutes). It follows the same battery and pause rules.",
         "share_lang": "Share this computer's language",
         "share_lang_note": "Only the language code (for example \"en\") goes with the node's signed answers, so tests\n"
                            "come in the languages people use. Nothing else about you.",
@@ -246,6 +249,9 @@ TEXTOS = {
         "votes_delegated": "Quien te invitó vota por ti cuando tú no votas. Tu propio voto siempre cuenta primero.",
         "only_plugged": "Trabajar solo con el cargador conectado",
         "lend": "Prestar memoria a la red",
+        "train": "Ayudar a entrenar al atacante IA de la red",
+        "train_note": "Cuando el equipo está libre, el nodo ayuda a mejorar la IA que escribe las pruebas (baja 1,1 GB una vez\n"
+                      "y usa unos 4 GB de memoria unos minutos). Sigue las mismas reglas de batería y pausa.",
         "share_lang": "Compartir el idioma de este equipo",
         "share_lang_note": "Solo el código del idioma (por ejemplo \"es\") va con las respuestas firmadas del nodo, para que\n"
                            "las pruebas salgan en los idiomas que usa la gente. Nada más sobre ti.",
@@ -601,6 +607,22 @@ def ventana(P):
                            activebackground=NEGRO, activeforeground=BLANCO, font=F(10),
                            command=lambda: poner_idioma(var_i.get())).pack(anchor="w", pady=(14, 0))
             etiqueta(v, T("share_lang_note"), 9, GRIS).pack(anchor="w", pady=(6, 0))
+
+            def poner_entrenar(si: bool):               # entrenar el atacante IA entre todos (nint_entrena.py)
+                c = P.leer_json(conf, None)
+                if not isinstance(c, dict):
+                    return
+                if si:
+                    c.pop("entrenar", None)
+                else:
+                    c["entrenar"] = False
+                P.escribir_json(conf, c)
+            c0 = P.leer_json(conf, None)
+            var_e = tk.BooleanVar(value=not (isinstance(c0, dict) and c0.get("entrenar") is False))
+            tk.Checkbutton(v, text=T("train"), variable=var_e, bg=NEGRO, fg=BLANCO, selectcolor=PANEL,
+                           activebackground=NEGRO, activeforeground=BLANCO, font=F(10),
+                           command=lambda: poner_entrenar(var_e.get())).pack(anchor="w", pady=(14, 0))
+            etiqueta(v, T("train_note"), 9, GRIS).pack(anchor="w", pady=(6, 0))
         if hasattr(P, "actualizacion"):
             var_r = tk.BooleanVar(value=P.ajustes().get("revisar") is True)
             tk.Checkbutton(v, text=T("upd_review"), variable=var_r, bg=NEGRO, fg=BLANCO, selectcolor=PANEL,

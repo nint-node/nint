@@ -7,3 +7,4 @@ winrt-runtime==4.2.1 --hash=sha256:c4c82b8aace86435f833059d583679e5dfb5526032860
 winrt-Windows.Foundation==4!10.0.28000.3231 --hash=sha256:6ea26d3eba0a2ca7652f7aabb86d4d6887506a5ea2daad9c5784ee0359d4097d
 winrt-Windows.Foundation.Collections==4!10.0.28000.3231 --hash=sha256:a4bf6ec4f714c7feb00edb2bb3bd04231828eb81ae7a21ae50c19e3ad703f5a7
 winrt-Windows.Services.Store==4!10.0.28000.3231 --hash=sha256:757c8a409c812febb61bf6e70d034d9bed8dbd80f59cd092905072d9f75c4799
+numpy==2.5.5 --hash=sha256:919eb420662b0b4ba34889df503f3d5329775b0c1d5f7e5f5af4fba8315b1e30
