@@ -46,17 +46,11 @@ C="$DATA/codigo"
  "por_ciclo": 2, "verificar_por_ciclo": 4, "umbral": 1.2, "pares_archivo": "pares.json",
  "ollama": "http://127.0.0.1:11435"}
 J
-# Equipo sin nodo (0.7.2): antes de crear una llave, se pregunta si ya tiene uno en otro equipo. «Ya tengo
-# un nodo» deja datos/esperando-nodo: no se crea llave ni se pide alta (nada de nodo provisional) y la
-# ventana abre «Copia y traspaso…». Mientras no llegue su llave, se vuelve a preguntar al abrir la app.
-ELEGIR=nuevo
-if [ ! -f "$DATA/datos/clave.pem" ] && [ -n "$VENTANA" ] && [ -z "${NINT_SIN_ALTA:-}" ]; then
-  Q="$(osascript -e 'button returned of (display dialog "¿Es tu primer nodo, o ya tienes uno en otro equipo?\n\nSi ya tienes un nodo, tráelo con su copia o con un código: seguirás siendo el mismo nodo, con tus NINT y tus invitados." with title "NINT" buttons {"Ya tengo un nodo", "Empezar un nodo nuevo"} default button 2)' 2>/dev/null)"
-  [ "$Q" = "Ya tengo un nodo" ] && ELEGIR=tengo
-fi
-if [ "$ELEGIR" = tengo ]; then
-  date -u +%Y-%m-%dT%H:%M:%SZ > "$DATA/datos/esperando-nodo"
-elif [ ! -f "$DATA/datos/clave.pem" ]; then
+# Equipo sin nodo: se crea el nodo al momento, sin preguntar (16 dic, Sebastian: la pregunta «¿nuevo o ya
+# tengo uno?» frenaba a casi todos y dejaba sin nodo a quien elegía «Ya tengo» sin copia). Quien tenga una
+# copia la trae después con Detalles → Copia y traspaso: su llave sustituye a esta, que queda guardada al lado.
+# Una marca vieja de «Ya tengo un nodo» (0.7.2-0.7.x) se borra y se crea el nodo igual.
+if [ ! -f "$DATA/datos/clave.pem" ]; then
   rm -f "$DATA/datos/esperando-nodo"
   PUB="$("$PY" "$C/nint_nodo.py" --config "$DATA/nodo.json" clave)" || { aviso "No se pudo crear la clave del nodo."; exit 1; }
   "$PY" - "$DATA/nodo.json" "$PUB" <<'P'

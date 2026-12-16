@@ -645,18 +645,23 @@ ESPERA = DATOS / "esperando-nodo"   # «Ya tengo un nodo» (0.1.13): no se crea 
 
 
 def esperando_nodo() -> bool:
+    falta_elegir()                                      # 16 dic: ya no se espera; la marca vieja se borra
     return ESPERA.exists() and not (DATOS / "clave.pem").exists()
 
 
 def falta_elegir() -> bool:
-    """Primera apertura sin nodo: ni llave propia ni nodo PowerShell viejo que migrar → se pregunta antes de crearla."""
-    viejo = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "NINT-nodo" / "datos" / "clave.pem"
-    return not (DATOS / "clave.pem").exists() and not viejo.exists()
+    """Ya no se pregunta «¿nuevo o ya tengo uno?» (16 dic, Sebastian): el nodo se crea al abrir la app y quien
+    tenga una copia la trae después con Detalles → Copia y traspaso. Una marca vieja de «Ya tengo un nodo» sin
+    llave se borra, para que se cree el nodo igual."""
+    if not (DATOS / "clave.pem").exists():
+        ESPERA.unlink(missing_ok=True)
+    return False
 
 
 def preparar() -> str | None:
     """Configuración (rutas del paquete actual), clave del nodo y alta en la red. Devuelve la clave."""
     DATOS.mkdir(parents=True, exist_ok=True)
+    falta_elegir()                                      # borra una marca vieja de «Ya tengo un nodo» sin llave
     preparar_codigo()
     if sys.platform == "win32":
         migrar_nodo_viejo()
@@ -1496,7 +1501,7 @@ def ventana():
         pass
     import tkinter as tk
     import webbrowser
-    elegir = falta_elegir()                             # equipo sin nodo: primero se pregunta (abajo)
+    elegir = falta_elegir()                             # siempre False: el nodo se crea sin preguntar
     if not elegir:
         lanzar_fondo()
     r = tk.Tk()
