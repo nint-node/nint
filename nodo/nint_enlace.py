@@ -17,6 +17,7 @@ sys.path.insert(0, str(HERE))
 from nint_nodo import cargar_clave, firmar, publica, firma_valida   # noqa: E402
 
 
+AJENOS_DIAS = 3   # días de trabajo ajeno que baja un nodo nuevo (las revisiones son de las últimas épocas)
 CTX = None   # con https: solo se confía en el certificado del buzón que trajo el instalador (buzon.pem)
 
 
@@ -31,6 +32,12 @@ def pedir(url, datos: bytes | None = None, tipo="application/json", timeout=60, 
             if e.code != 429 or intento == 4:
                 raise
             time.sleep(15 * (intento + 1))   # el buzón pide calma: esperar y reintentar
+        except (urllib.error.URLError, ConnectionError, TimeoutError, OSError):
+            # Conexión cortada o lenta (p. ej. WinError 10054 en conexiones domésticas inestables): solo las
+            # lecturas se reintentan solas; un envío podría haber llegado y no se repite a ciegas.
+            if datos is not None or intento >= 2:
+                raise
+            time.sleep(10 * (intento + 1))
 
 
 # ---- un solo equipo por nodo (nint_copia.py hace la copia y el traspaso; esto es lo que hace cada ciclo)
@@ -251,19 +258,37 @@ def main():
     (d / "pares.json").write_text(json.dumps(pares, indent=1))
     est_p = d / "enlace.json"
     est = json.loads(est_p.read_text()) if est_p.exists() else {"subido": {}}
-    traidos = 0
+    traidos, cortes = 0, 0
+    # Un nodo nuevo no necesita el historial entero de los demás: solo se revisa trabajo reciente. Lo de
+    # hace más de AJENOS_DIAS días se da por visto la primera vez (antes, el primer ciclo bajaba todo el
+    # historial de la red y en conexiones inestables se cortaba siempre a medias, sin hacer ninguna prueba).
+    hoy = dt.datetime.now(dt.timezone.utc).date()
     for nombre, k in sorted(pares.items()):
         try:
             lista = json.loads(pedir(url + f"/v1/registros/{nombre}/"))
         except Exception:
+            cortes += 1
             continue
         dest = d / "ajenos" / nombre
         dest.mkdir(parents=True, exist_ok=True)
         for fichero, tam in sorted(lista.items()):
-            pos = est.setdefault("traido", {}).get(f"{nombre}/{fichero}", 0)
+            clave_t = f"{nombre}/{fichero}"
+            traido = est.setdefault("traido", {})
+            if clave_t not in traido:
+                try:
+                    viejo = (hoy - dt.date.fromisoformat(fichero.split(".")[0])).days > AJENOS_DIAS
+                except ValueError:
+                    viejo = False
+                if viejo:
+                    traido[clave_t] = tam
+            pos = traido.get(clave_t, 0)
             if tam <= pos:
                 continue
-            trozo = pedir(url + f"/v1/registros/{nombre}/{fichero}?desde={pos}", timeout=300)
+            try:
+                trozo = pedir(url + f"/v1/registros/{nombre}/{fichero}?desde={pos}", timeout=300)
+            except Exception:
+                cortes += 1        # se sigue con lo demás; lo que falte se baja en el próximo ciclo
+                break
             # Solo líneas completas y firmadas por la clave de ese nodo (el buzón no es de fiar).
             corte = trozo.rfind(b"\n") + 1
             buenas = []
@@ -277,8 +302,9 @@ def main():
             if buenas:
                 with (dest / fichero).open("a", encoding="utf-8") as fh:
                     fh.write("\n".join(buenas) + "\n")
-            est["traido"][f"{nombre}/{fichero}"] = pos + corte
+            est["traido"][clave_t] = pos + corte
             traidos += len(buenas)
+            est_p.write_text(json.dumps(est))   # lo ya bajado no se pierde si la conexión se corta después
     # Modelos de laboratorios con trabajo abierto: el nodo los descarga y los audita como los demás.
     (d / "modelos-laboratorio.json").write_text(json.dumps({"modelos": red.get("modelos_laboratorio", [])}))
     # Estado del generador de pruebas (las pruebas de cada época salen de aquí, no de casos fijos).
@@ -331,7 +357,8 @@ def main():
     subidos = 0
     if a.solo_bajar or mia not in red["nodos"]:   # aún sin aprobar: no se sube nada (se subirá todo al aprobarse)
         est_p.write_text(json.dumps(est))
-        print(json.dumps({"pares": len(pares), "lineas_traidas": traidos, "subidos": 0, "aprobado": mia in red["nodos"]}))
+        print(json.dumps({"pares": len(pares), "lineas_traidas": traidos, "subidos": 0, "aprobado": mia in red["nodos"],
+                          "cortes": cortes}))
         return
     for sub in ("propios", "verificaciones"):
         for f in sorted((d / sub).glob("*.jsonl")):
@@ -359,7 +386,7 @@ def main():
                 ya = fin
             est["subido"][clave_est] = corte
     est_p.write_text(json.dumps(est))
-    print(json.dumps({"pares": len(pares), "lineas_traidas": traidos, "subidos": subidos}))
+    print(json.dumps({"pares": len(pares), "lineas_traidas": traidos, "subidos": subidos, "cortes": cortes}))
 
 
 if __name__ == "__main__":

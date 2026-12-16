@@ -1251,8 +1251,9 @@ def ciclo():
     poner_estado(fase="working")
     red_ok = True
     with LOG.open("a", encoding="utf-8") as f:
-        for args in (("nint_enlace.py", "--url", URL, "sincronizar"), ("nint_nodo.py", "ciclo"),
-                     ("nint_enlace.py", "--url", URL, "sincronizar")):
+        for paso, args in (("sync", ("nint_enlace.py", "--url", URL, "sincronizar")), ("tests", ("nint_nodo.py", "ciclo")),
+                           ("upload", ("nint_enlace.py", "--url", URL, "sincronizar"))):
+            poner_estado(paso=paso, paso_desde=ahora())  # la ventana dice qué está haciendo de verdad
             r = py(C / args[0], "--config", CONF, *args[1:], salida=f)
             if args[0] == "nint_nodo.py" and gpu_activa():   # ¿la tarjeta gráfica da errores aquí?
                 n = 0 if r.returncode == 0 else int(leer_estado().get("gpu_fallos") or 0) + 1
@@ -1291,9 +1292,10 @@ def ciclo():
         mirar_version_store()
     except Exception as exc:
         log(f"versión de la Store: {type(exc).__name__}: {exc}")
+    poner_estado(paso=None)
     if not red_ok and alta == "offline":
         raise Fallo("network", "no se pudo hablar con la red")
-    poner_estado(fase="waiting", error=None, error_detalle=None)
+    poner_estado(fase="waiting", error=None, error_detalle=None, ciclo_ok=ahora())
 
 
 def fondo():
@@ -1454,7 +1456,10 @@ TEXTOS = {
         "working": "Working", "waiting": "Running", "paused": "Paused", "paused_battery": "Paused: low battery",
         "starting": "Running", "downloading": "Getting ready: downloading the AI model", "preparing": "Getting ready",
         "error": "Needs attention", "signer_only": "Signing for the network",
-        "sub_working": "Running tests right now", "sub_waiting": "Next test in {m} min. It works for a moment every 20 minutes so your computer stays free.",
+        "sub_working": "Running tests right now", "first_run": "Getting ready: first round",
+        "step_sync": "Downloading other nodes' recent work to check it ({m} min so far)",
+        "step_tests": "Running tests with the AI models ({m} min so far; {n} done this round)",
+        "step_upload": "Sending the results to the network ({m} min so far)", "sub_waiting": "Next test in {m} min. It works for a moment every 20 minutes so your computer stays free.",
         "sub_waiting_now": "Next test in a moment.", "sub_paused": "Press Resume to continue",
         "sub_paused_battery": "To look after your battery. It continues by itself when you plug in the charger.",
         "sub_starting": "The first download starts by itself at {h}. Start times are spread out so the network isn't flooded.", "sub_joining": "Your node is joining the network, usually 20-40 minutes. Then it works by itself.", "calm": "You don't need to do anything: your node works by itself, even if you close this window.", "sub_downloading": "Only once, about 1 GB. Then it starts by itself.",
@@ -1528,7 +1533,10 @@ TEXTOS = {
         "working": "Trabajando", "waiting": "Funcionando", "paused": "En pausa", "paused_battery": "En pausa: batería baja",
         "starting": "Funcionando", "downloading": "Preparando: descargando el modelo de IA", "preparing": "Preparando",
         "error": "Necesita atención", "signer_only": "Firmando para la red",
-        "sub_working": "Haciendo pruebas ahora mismo", "sub_waiting": "Próxima prueba en {m} min. Trabaja un momento cada 20 minutos para no cargar tu equipo.",
+        "sub_working": "Haciendo pruebas ahora mismo", "first_run": "Preparando: primera ronda",
+        "step_sync": "Bajando el trabajo reciente de otros nodos para revisarlo (lleva {m} min)",
+        "step_tests": "Haciendo pruebas con los modelos de IA (lleva {m} min; {n} hechas en esta ronda)",
+        "step_upload": "Enviando los resultados a la red (lleva {m} min)", "sub_waiting": "Próxima prueba en {m} min. Trabaja un momento cada 20 minutos para no cargar tu equipo.",
         "sub_waiting_now": "Próxima prueba en un momento.", "sub_paused": "Pulsa Reanudar para seguir",
         "sub_paused_battery": "Para cuidar tu batería. Sigue sola cuando conectes el cargador.",
         "sub_starting": "La primera descarga empieza sola a las {h}. Los nodos nuevos se reparten en el tiempo para no saturar la red.", "sub_joining": "Tu nodo está entrando en la red; suele tardar 20-40 minutos. Después trabaja solo.", "calm": "No tienes que hacer nada: tu nodo trabaja solo, aunque cierres esta ventana.", "sub_downloading": "Solo una vez, alrededor de 1 GB. Después empieza solo.",
@@ -2050,8 +2058,22 @@ def ventana():
         if fase not in ("working", "waiting", "paused", "paused_battery", "starting", "downloading", "error", "signer_only",
                         "moved", "waiting_node"):
             fase = "preparing"                         # textos de versiones anteriores
-        w["fase"].config(text=T(fase), fg=ROJO if fase == "error" else BLANCO)
+        titulo = T(fase)
+        if fase == "working" and not e.get("ciclo_ok") and not e.get("pruebas_total"):
+            titulo = T("first_run")                    # nunca terminó una ronda: no se dice «Trabajando»
+        w["fase"].config(text=titulo, fg=ROJO if fase == "error" else BLANCO)
         sub = T("sub_" + fase)
+        if fase == "working" and e.get("paso") in ("sync", "tests", "upload"):
+            desde = a_local(e.get("paso_desde"))
+            mins = max(0, int((dt.datetime.now().astimezone() - desde).total_seconds() // 60)) if desde else 0
+            hechas = 0
+            if e.get("paso") == "tests" and desde and time.time() - st.get("vivas_t", 0) > 10:
+                ahora_n = contar_lineas(DATOS / "propios")  # pruebas de esta ronda, contadas en vivo
+                if st.get("vivas_paso") != e.get("paso_desde"):
+                    st["vivas_paso"], st["vivas_base"] = e.get("paso_desde"), ahora_n
+                st["vivas"], st["vivas_t"] = ahora_n - st["vivas_base"], time.time()
+            hechas = max(0, st.get("vivas", 0)) if e.get("paso") == "tests" else 0
+            sub = T("step_" + e["paso"]).format(m=mins, n=hechas)
         if fase == "waiting":
             ult = a_local(e.get("ultimo_ciclo"))
             faltan = int(((ult + dt.timedelta(seconds=CADA)) - dt.datetime.now().astimezone()).total_seconds() // 60) if ult else -1
