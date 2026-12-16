@@ -390,13 +390,39 @@ class Fallo(Exception):
 
 # ---------------------------------------------------------------- trabajo de fondo
 
+MODELOS_RED = DATA / "modelos-red.json"                 # lista de la red sin filtrar (para filtrar en cada ronda)
 MODELOS = DATA / "modelos.json"                         # lista de modelos de la red, filtrada por la memoria del equipo
 
 
 def cabe(m: dict) -> bool:
     """¿Cabe este modelo en el equipo? 'min_ram_gb' en modelos.json (0 si falta). Se redondea la memoria
-    total, porque Windows enseña 7,7 GB en un equipo de 8."""
-    return round(ram_total_gb()) >= float(m.get("min_ram_gb") or 0)
+    total, porque Windows enseña 7,7 GB en un equipo de 8.
+    En equipos justos (menos de 12 GB) un modelo con mínimo de memoria pide además memoria LIBRE de verdad
+    ('min_libre_gb', o el 45 % de su mínimo): con 8 GB y el navegador abierto, el 4B no cabe, Windows tira del
+    disco y la ronda no termina nunca. Entonces esa ronda solo hace el modelo pequeño."""
+    minimo = float(m.get("min_ram_gb") or 0)
+    if round(ram_total_gb()) < minimo:
+        return False
+    if minimo and ram_total_gb() < RAM_JUSTA:
+        libre = ram_libre_gb()
+        if libre is not None and libre < float(m.get("min_libre_gb") or 0.45 * minimo):
+            return False
+    return True
+
+
+def ram_libre_gb() -> float | None:
+    """Memoria que Windows tiene libre para usar ya (sin tirar del disco), en GB. None si no se puede saber."""
+    try:
+        import ctypes
+
+        class MEM(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong)] + \
+                       [(n, ctypes.c_ulonglong) for n in ("tot", "avail", "pf", "apf", "virt", "avirt", "ext")]
+        m = MEM(); m.dwLength = ctypes.sizeof(MEM)
+        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+        return m.avail / 1024 ** 3 if m.tot else None
+    except Exception:
+        return None
 
 
 def sumas_firmadas() -> dict:
@@ -421,10 +447,16 @@ def poner_al_dia_modelos():
             lista = json.loads(datos)
     except Exception as exc:
         log(f"lista de modelos sin cambios: {type(exc).__name__}: {exc}")
-    if lista is None:
-        if MODELOS.exists():
-            return
-        lista = json.loads((C_PAQUETE / "modelos.json").read_text(encoding="utf-8"))
+    if lista is None:                                   # sin lista nueva: la última buena de la red o la del paquete
+        try:
+            lista = json.loads(MODELOS_RED.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            if MODELOS.exists() and not MODELOS_RED.exists():
+                return                                  # versión anterior: solo había la lista ya filtrada
+            lista = json.loads((C_PAQUETE / "modelos.json").read_text(encoding="utf-8"))
+    else:
+        MODELOS_RED.write_text(json.dumps(lista, indent=1), encoding="utf-8")
+    lista = dict(lista)                                 # se filtra en cada ronda: la memoria libre cambia
     lista["modelos"] = [m for m in lista.get("modelos", []) if cabe(m)]
     tmp = MODELOS.with_suffix(".nuevo"); tmp.write_text(json.dumps(lista, indent=1), encoding="utf-8"); tmp.replace(MODELOS)
 
