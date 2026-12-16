@@ -72,7 +72,10 @@ def crear(plantilla, identidades, hora, minimo=4, puerto=PUERTO_P2P, solo_valida
         elif nodo:
             errores.append(f"{nombre}: clave de nodo inválida")
         vals.append({"name": nombre, "pub_key": pub, "power": PODER})
-        peers.append(f"{nid}@{ip}:{puerto}")
+        pto = d.get("puerto", puerto)  # el validador del servidor de NINT usa otro puerto (el piloto ocupa 26656)
+        if not isinstance(pto, int) or not 1024 <= pto <= 65535:
+            errores.append(f"{nombre}: puerto inválido")
+        peers.append(f"{nid}@{ip}:{pto}")
     if len(vals) < minimo:
         errores.append(f"hacen falta al menos {minimo} validadores (hay {len(vals)})")
     if len(vals) < 4:
