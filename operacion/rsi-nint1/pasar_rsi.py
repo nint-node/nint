@@ -85,7 +85,7 @@ def hacer():
     resp = Path(f"/root/respaldo-rsi-nint1-{hora}")
     sh("systemctl", "stop", TIMER)
     for _ in range(120):
-        if sh("systemctl", "is-active", SERV, check=False) != "active":
+        if sh("systemctl", "is-active", SERV, check=False) not in ("active", "activating"):
             break
         time.sleep(5)
     else:
