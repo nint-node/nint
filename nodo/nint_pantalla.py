@@ -56,9 +56,12 @@ def barra_fina(tk, ventana, fondo: str, orden):
     return cv
 
 
+PASO = 20                                                     # píxeles por paso de la hoja
+
+
 def desplazable(tk, ventana, fondo: str, padx: int = 0, pady: int = 0):
     """Lienzo con barra vertical (solo si hace falta) que ocupa toda la ventana; devuelve el marco de dentro."""
-    lienzo = tk.Canvas(ventana, bg=fondo, highlightthickness=0, bd=0, yscrollincrement=20)
+    lienzo = tk.Canvas(ventana, bg=fondo, highlightthickness=0, bd=0, yscrollincrement=PASO)
     barra = barra_fina(tk, ventana, fondo, lienzo.yview)
     dentro = tk.Frame(lienzo, bg=fondo, padx=padx, pady=pady)
     item = lienzo.create_window((0, 0), window=dentro, anchor="nw")
@@ -74,16 +77,34 @@ def desplazable(tk, ventana, fondo: str, padx: int = 0, pady: int = 0):
         elif not cabe and not barra.winfo_ismapped():
             barra.pack(side="right", fill="y", before=lienzo)
 
-    def rueda(e):
+    resto = [0.0]                                             # píxeles del panel táctil aún sin mover
+
+    def mover(px):
+        """Baja (px > 0) o sube la hoja px píxeles; lo que no llega a un paso se guarda para el siguiente."""
         if not barra.winfo_ismapped():
             return
+        resto[0] += px
+        pasos = int(resto[0] / PASO)
+        if pasos:
+            resto[0] -= pasos * PASO
+            lienzo.yview_scroll(pasos, "units")
+
+    def rueda(e):
         if getattr(e, "num", None) in (4, 5):                 # Linux
-            paso = -1 if e.num == 4 else 1
-        elif sys.platform == "darwin":                        # Mac: deltas pequeños y suaves
-            paso = -e.delta
-        else:                                                 # Windows: múltiplos de 120
-            paso = -3 * (int(e.delta / 120) or (1 if e.delta > 0 else -1))
-        lienzo.yview_scroll(paso, "units")
+            mover((-1 if e.num == 4 else 1) * 3 * PASO)
+            return
+        d = int(getattr(e, "delta", 0) or 0)
+        if abs(d) >= 120 or os.name == "nt":                  # Tk 9 y Windows: múltiplos de 120 por muesca
+            mover(-d / 120 * 3 * PASO)
+        else:                                                 # Tk 8.6 en Mac: deltas pequeños
+            mover(-d * PASO)
+
+    def tactil(e):
+        """<TouchpadScroll> de Tk 9 (dos dedos en el panel táctil del Mac): %D lleva dx y dy en píxeles."""
+        d = int(getattr(e, "delta", 0) or 0)
+        dy = d & 0xFFFF
+        dy = dy - 0x10000 if dy >= 0x8000 else dy
+        mover(-dy)
 
     dentro.bind("<Configure>", ajustar)
     lienzo.bind("<Configure>", ajustar)
@@ -92,6 +113,10 @@ def desplazable(tk, ventana, fondo: str, padx: int = 0, pady: int = 0):
     top = ventana.winfo_toplevel()
     for ev in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
         top.bind(ev, rueda, add="+")
+    try:                                                      # solo existe en Tk 9 (la app de Mac lo lleva)
+        top.bind("<TouchpadScroll>", tactil, add="+")
+    except tk.TclError:
+        pass
     return dentro
 
 

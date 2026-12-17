@@ -388,7 +388,7 @@ def ventana(P):
             pass
     r.title("NINT")
     r.configure(bg=NEGRO)
-    r.geometry("720x800")
+    r.geometry("600x800")
     try:
         if P.ICONO:
             r.iconphoto(True, tk.PhotoImage(file=str(P.ICONO)))
@@ -439,7 +439,7 @@ def ventana(P):
     def construir():
         if st["cuerpo"] is not None:
             st["cuerpo"].destroy()
-        cuerpo = tk.Frame(hoja, bg=NEGRO, padx=26, pady=22); cuerpo.pack(fill="both", expand=True)
+        cuerpo = tk.Frame(hoja, bg=NEGRO, padx=20, pady=18); cuerpo.pack(fill="both", expand=True)
         st["cuerpo"] = cuerpo
         w = st["w"] = {}
         st["aviso_color"] = st["chip"] = "?"
@@ -450,10 +450,9 @@ def ventana(P):
         logo = E.foto(("logo", lado), lambda: NE.anillo_png(lado, ORO, lado / 120, brillo=0, grueso=3.2 * E.k))
         tk.Label(cab, image=logo, bg=NEGRO, bd=0).pack(side="left", padx=(0, 12))
         tk.Label(cab, text="NINT", bg=NEGRO, fg=BLANCO, font=E.Ft(24)).pack(side="left")
-        etiqueta(cab, "Natural Intelligence", 9, GRIS).pack(side="left", padx=(12, 0), pady=(9, 0))
         boton(cab, T("lang"), cambiar_idioma, estilo="suave").pack(side="right")
         w["fundador"] = E.chip(cab, "", ORO)
-        etiqueta(cuerpo, T("intro"), 10, GRIS, wraplength=660, justify="left").pack(anchor="w", pady=(16, 16))
+        etiqueta(cuerpo, T("intro"), 10, GRIS, wraplength=540, justify="left").pack(anchor="w", pady=(16, 16))
         meta.w = {}
         meta.montar_aviso(cuerpo)                       # «La red real ya está en marcha» (saldos desde cero)
 
@@ -461,34 +460,34 @@ def ventana(P):
         hz = w["heroe"] = E.heroe(cuerpo); hz.pack(fill="x")
         der = hz.der
         w["chip"] = E.chip(der, "", VERDE); w["chip"].pack(anchor="w")
-        w["fase"] = tk.Label(der, text="", bg=PANEL, fg=BLANCO, font=E.Ft(23), wraplength=420, justify="left")
+        w["fase"] = tk.Label(der, text="", bg=PANEL, fg=BLANCO, font=E.Ft(23), wraplength=330, justify="left")
         w["fase"].pack(anchor="w", pady=(6, 0))
-        w["sub"] = etiqueta(der, "", 10, GRIS, wraplength=420, justify="left"); w["sub"].pack(anchor="w", pady=(2, 0))
-        w["calma"] = etiqueta(der, "", 9, ORO_SUAVE, wraplength=420, justify="left"); w["calma"].pack(anchor="w", pady=(6, 0))
-        w["modelo"] = etiqueta(der, "", 10, ORO, wraplength=420, justify="left"); w["modelo"].pack(anchor="w", pady=(10, 0))
+        w["sub"] = etiqueta(der, "", 10, GRIS, wraplength=330, justify="left"); w["sub"].pack(anchor="w", pady=(2, 0))
+        w["calma"] = etiqueta(der, "", 9, ORO_SUAVE, wraplength=330, justify="left"); w["calma"].pack(anchor="w", pady=(6, 0))
+        w["modelo"] = etiqueta(der, "", 10, ORO, wraplength=330, justify="left"); w["modelo"].pack(anchor="w", pady=(10, 0))
         w["ultimo"] = etiqueta(der, "", 9, TENUE); w["ultimo"].pack(anchor="w", pady=(3, 0))
         w["nint"] = tk.Label(der, text="", bg=PANEL, fg=ORO, font=E.Fm(11)); w["nint"].pack(anchor="w", pady=(6, 0))
 
         # Aviso de error (rojo) o de hito (dorado): tarjeta teñida, invisible si no hay nada.
         w["aviso"] = tarjeta(cuerpo, padx=16, pady=10)
         w["aviso"].pack(fill="x", pady=(12, 0))
-        w["aviso_txt"] = etiqueta(w["aviso"], "", 10, BLANCO, wraplength=480, justify="left", anchor="w")
+        w["aviso_txt"] = etiqueta(w["aviso"], "", 10, BLANCO, wraplength=400, justify="left", anchor="w")
         w["aviso_btn"] = boton(w["aviso"], T("diag"), copiar_diagnostico)
 
         # Números; bajo «Nodos en la red», cuántos entraron en los últimos 7 días.
         nums = tk.Frame(cuerpo, bg=NEGRO); nums.pack(fill="x", pady=(12, 0))
         for i, k in enumerate(("today", "total", "checks", "nodes")):
-            t = tarjeta(nums, padx=16, pady=14); t.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 10, 0))
+            t = tarjeta(nums, padx=12, pady=10); t.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 8, 0))
             nums.columnconfigure(i, weight=1, uniform="n")
-            w["n_" + k] = tk.Label(t, text="–", bg=PANEL, fg=BLANCO, font=E.Ft(26)); w["n_" + k].pack(anchor="w")
-            etiqueta(t, T(k), 9, GRIS, wraplength=130, justify="left").pack(anchor="w", pady=(2, 0))
+            w["n_" + k] = tk.Label(t, text="–", bg=PANEL, fg=BLANCO, font=E.Ft(22)); w["n_" + k].pack(anchor="w")
+            etiqueta(t, T(k), 9, GRIS, wraplength=100, justify="left").pack(anchor="w", pady=(2, 0))
             if k == "nodes":
-                w["semana"] = etiqueta(t, "", 9, VERDE); w["semana"].pack(anchor="w")
+                w["semana"] = etiqueta(t, "", 9, VERDE, wraplength=100, justify="left"); w["semana"].pack(anchor="w")
 
         # Último hallazgo público.
         h = tarjeta(cuerpo, padx=18, pady=14); h.pack(fill="x", pady=(12, 0))
         E.seccion(h, T("finding_title")).pack(anchor="w")
-        w["hallazgo"] = tk.Label(h, text=T("finding"), bg=PANEL, fg=BLANCO, font=E.Ft(14), wraplength=620, justify="left")
+        w["hallazgo"] = tk.Label(h, text=T("finding"), bg=PANEL, fg=BLANCO, font=E.Ft(13), wraplength=510, justify="left")
         w["hallazgo"].pack(anchor="w", pady=(6, 8))
         ver = etiqueta(h, T("see") + "  →", 10, ORO, cursor="hand2"); ver.pack(anchor="w")
         ver.bind("<Button-1>", lambda _e: webbrowser.open(st.get("hallazgo_url") or HALLAZGO_URL))
@@ -499,7 +498,7 @@ def ventana(P):
         w["lend_q_sitio"] = tk.Frame(cuerpo, bg=NEGRO, height=1); w["lend_q_sitio"].pack(fill="x")
         lq = w["lend_q"] = tarjeta(cuerpo, padx=14, pady=10)
         etiqueta(lq, T("lend_q"), 10, BLANCO, "bold").pack(anchor="w")
-        etiqueta(lq, T("lend_q_note"), 9, GRIS, wraplength=640, justify="left").pack(anchor="w", pady=(4, 6))
+        etiqueta(lq, T("lend_q_note"), 9, GRIS, wraplength=520, justify="left").pack(anchor="w", pady=(4, 6))
         fila_lq = tk.Frame(lq, bg=PANEL); fila_lq.pack(anchor="w")
         boton(fila_lq, T("lend_yes"), lambda: decidir_prestar(True), primario=True).pack(side="left")
         boton(fila_lq, T("lend_no"), lambda: decidir_prestar(False)).pack(side="left", padx=(8, 0))
@@ -513,14 +512,14 @@ def ventana(P):
         caja_inv.pack(side="left")
         boton(fila_inv, T("save"), guardar_invitacion, primario=True).pack(side="left", padx=(10, 0))
         boton(fila_inv, T("skip"), saltar_invitacion).pack(side="left", padx=(8, 0))
-        w["inv_msg"] = etiqueta(w["inv_pedir"], "", 9, GRIS, wraplength=640, justify="left")
+        w["inv_msg"] = etiqueta(w["inv_pedir"], "", 9, GRIS, wraplength=520, justify="left")
         w["inv_msg"].pack(anchor="w", pady=(6, 0))
         w["inv_mio"] = tk.Frame(inv, bg=PANEL)
         etiqueta(w["inv_mio"], T("your_code"), 10, GRIS).pack(side="left")
-        w["codigo"] = tk.Label(w["inv_mio"], text="…", bg=PANEL, fg=ORO, font=E.Fm(15))
+        w["codigo"] = tk.Label(w["inv_mio"], text="…", bg=PANEL, fg=ORO, font=E.Fm(13))
         w["codigo"].pack(side="left", padx=(12, 12))
         w["copiar"] = boton(w["inv_mio"], T("copy"), copiar_codigo); w["copiar"].pack(side="left")
-        w["inv_dicho"] = etiqueta(w["inv_mio"], "", 9, TENUE); w["inv_dicho"].pack(side="right")
+        w["inv_dicho"] = etiqueta(w["inv_mio"], "", 9, TENUE, wraplength=120, justify="right"); w["inv_dicho"].pack(side="right")
 
         # Botones y pie.
         bot = tk.Frame(cuerpo, bg=NEGRO); bot.pack(fill="x", pady=(18, 0))
@@ -1045,7 +1044,7 @@ def ventana(P):
     construir()
     # Tamaño según la pantalla: lo que pide el contenido (en Mac las letras salen más grandes), nunca más
     # alto que la parte libre de la pantalla; si no cabe, el contenido se baja con la barra o el panel táctil.
-    nint_pantalla.encajar(r, hoja, 720, 760, ancho_min=680, alto_min=420)
+    nint_pantalla.encajar(r, hoja, 600, 760, ancho_min=560, alto_min=420)
     if mac:                                             # app sin icono en el Dock: traer la ventana al frente
         r.lift(); r.attributes("-topmost", True); r.after(600, lambda: r.attributes("-topmost", False))
         r.focus_force()
