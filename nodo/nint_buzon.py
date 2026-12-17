@@ -76,7 +76,7 @@ DISTRIBUIDOS = {"instalar-nodo.sh", "instalar-nodo.ps1", "ciclo_nodo.py", "buzon
                 "instalar-firmante.sh", "instalar-firmante.ps1", "nint_epoca.py", "nint_sorteo.py", "nint_firmante.py",
                 "nint_firmante_red.py", "red.json", "nodos-inicio.json", "nint_nodo.py", "nint_enlace.py", "nint_policy_v2.py", "casos.json", "modelos.json",
                 "ciclo-nodo.sh", "SHA256SUMS", "nint_escalada.py", "nint_emision.py", "nint_tesoreria.py", "nint_clientes.py", "nint_generador.py", "nint_generador_ia.py", "nint_motor.py",
-                "nint_app.py", "nint_peticiones.py", "nint_puente_mac.py",
+                "nint_app.py", "nint_peticiones.py", "nint_pago_entrena.py", "nint_puente_mac.py",
                 "SHA256SUMS.firma", "nint_codigo_firmado.py",
                 "NOVEDADES.json", "nint_novedades.py"}   # resumen firmado de cada versión (revisar antes de actualizar)
 EPOCA_FICHEROS = {"export.json", "checkpoint.json", "registros.jsonl", "nodos.json", "modelos.json", "altas.jsonl", "reclamos.jsonl", "referidos.jsonl",
@@ -827,6 +827,14 @@ class Buzon:
         return (bool(firmante) and pr.asignacion_valida(r, red["network"], firmante) and r["coordinador"] in red["nodos"]
                 and all(k in red["nodos"] for k in r["memorias"]))
 
+    def entrenamiento_de_la_red(self, r: dict, red: dict) -> bool:
+        """Quién aportó a una ronda de entrenamiento del atacante, firmado por la red (red.json "entrena_firmante")."""
+        conf_red = leer_json(Path(self.conf["red"]), {})
+        if conf_red.get("pago_entrena") is not True:
+            return False
+        import nint_pago_entrena as pe
+        return pe.valido(r, red["network"], conf_red.get("entrena_firmante")) and all(k in red["nodos"] for k in r["nodos"])
+
     # ---- traslado de un nodo a otro equipo (nint_copia): nunca dos equipos con la misma llave
     def traslado(self, d: dict) -> tuple[int, dict]:
         k, eq, hora = str(d.get("clave_publica", "")), str(d.get("equipo", "")), str(d.get("hora", ""))
@@ -908,6 +916,10 @@ class Buzon:
                 if not self.asignacion_de_la_red(r, red):
                     malos += 1; continue
                 k = "asignaciones"
+            elif isinstance(r, dict) and r.get("tipo") == "entrenamiento_rsi":   # también lo firma la red
+                if not self.entrenamiento_de_la_red(r, red):
+                    malos += 1; continue
+                k = "entrenamiento"
             elif k not in nodos or r.get("tipo") not in ("respuesta", "verificacion", "prestamo") or not firma_valida(r, k):
                 malos += 1; continue
             elif r["tipo"] == "prestamo" and not self.papel_de_prestamo(r, red):

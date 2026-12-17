@@ -79,7 +79,7 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
               generador: bool = False, receta_siguiente: dict | None = None, motor: dict | None = None,
               corta: bool = False, referidos=(), textos_ia: dict | None = None, min_clase: int = 1, retencion: dict | None = None,
               comite: dict | None = None, pago_partido: bool = False, presta_firmante: str | None = None,
-              peticiones=()):
+              peticiones=(), pago_entrena: dict | None = None):
     """Determinista: mismos registros, época anterior y sorteo -> mismo export y checkpoint.
     sorteo = {"secreto": hex revelado, "compromiso_siguiente": H(secreto siguiente), "vdf": {T, salida, prueba}}
     (None solo para las épocas de prueba antiguas, con faro predecible).
@@ -93,7 +93,9 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
     las aplica con sus reglas (red definitiva).
     pago_partido (red definitiva, red.json "pago_partido"): la U de las respuestas de modelo partido se
     reparte con quienes prestaron memoria según la asignación firmada por la red (presta_firmante, red.json
-    "presta_firmante") y los papeles de quienes prestaron (nint_prestamo.py)."""
+    "presta_firmante") y los papeles de quienes prestaron (nint_prestamo.py).
+    pago_entrena = {"firmante", "u"} (red.json "pago_entrena", "entrena_firmante", "u_entrena"): paga U a quienes
+    aportaron a una ronda de entrenamiento del atacante, según el registro firmado (nint_pago_entrena.py)."""
     retencion = retencion or {}
     prestamos = None
     if pago_partido:   # antes de los filtros de motor y generador, que solo miran respuestas y verificaciones
@@ -138,6 +140,12 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
                      min_clase, n, retencion.get("origen"), retenidas, prestamos=prestamos)
     resumen = liq["resumen"]
     extra_em, extra_esc, esc = {}, {}, {"creditos": {}, "faltas": []}
+    cred_entrena = {}
+    if pago_entrena:   # entrenar al atacante entre todos (nint_pago_entrena): suma U como cualquier trabajo
+        import nint_pago_entrena as pe
+        cred_entrena = pe.creditos(registros, red, nodos, pago_entrena.get("firmante"), int(pago_entrena.get("u", pe.U_DEFECTO)))
+        if cred_entrena:
+            resumen["training"] = cred_entrena
     if escaladas is not None:   # regla 8: los recibos en disputa o pedidos pasan a escalada
         import nint_escalada as es
         ultimo = epocas_prev[-1]["manifest"] if epocas_prev else {}
@@ -153,15 +161,17 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
         for rid in esc["escaladas"]:
             liq["detalle"][rid]["decision"] = "escalada"
         if not emision:
-            resumen["credits"], resumen["fines"] = resumen_u(liq["detalle"], esc["creditos"], esc["faltas"])
+            resumen["credits"], resumen["fines"] = resumen_u(liq["detalle"], _sumar(esc["creditos"], cred_entrena), esc["faltas"])
         extra_esc = {"escaladas": {"abiertas": esc["abiertas"]}}
         if esc["requests"]:
             resumen["escalation_requests"] = esc["requests"]
         if esc["decisions"]:
             resumen["escalation_decisions"] = esc["decisions"]
+    if cred_entrena and not emision and escaladas is None:
+        resumen["credits"], resumen["fines"] = resumen_u(liq["detalle"], cred_entrena, [])
     if emision:   # calendario de emisión v0.7.4: el pago en unint sale de los tramos, no de U
         resumen["credits"], resumen["fines"], estado = pagos_emision(emision, hora, epocas_prev, liq["detalle"],
-                                                                     esc["creditos"], esc["faltas"])
+                                                                     _sumar(esc["creditos"], cred_entrena), esc["faltas"])
         extra_em = {"emision": {"params": emision, "hora": hora, "estado": estado}}
     extra_tr = {}
     if trabajos is not None:   # pagos de clientes: cajas por trabajo, 80 % nodos / 20 % tesorería
@@ -390,6 +400,13 @@ def estado_emision_previo(params: dict, hora, epocas_prev: list) -> dict:
     return previo
 
 
+def _sumar(a: dict, b: dict) -> dict:
+    out = dict(a)
+    for k, u in b.items():
+        out[k] = out.get(k, 0) + u
+    return out
+
+
 def resumen_u(detalle: dict, extra_creditos: dict, extra_faltas: list):
     """Pagos en U y multas (como nint_sorteo.liquidar) más lo que decidieron las escaladas."""
     credits, fines = {}, {}
@@ -429,6 +446,12 @@ def pagos_emision(params: dict, hora: int, epocas_prev: list, detalle: dict, ext
         r = em.pago_estimado(previo, hora, d["u"], sum(validos.values()) + u_faltas, int(params.get("tau_bps", 700)))
         multas[d["autor"]] = multas.get(d["autor"], 0) + r * (s.MULTA_COMPLETO if d["completo"] else s.MULTA_NORMAL)
     return pagos, dict(sorted(multas.items())), estado
+
+
+def _pago_entrena(red_conf: dict):
+    if red_conf.get("pago_entrena") is not True:
+        return None
+    return {"firmante": red_conf.get("entrena_firmante"), "u": int(red_conf.get("u_entrena", 10))}
 
 
 def hora_actual(params: dict) -> int:
@@ -508,6 +531,7 @@ def cerrados(registros: list, liq: dict) -> set:
     ids = {sha(s.canon(r)) for r in registros
            if (r.get("tipo") == "respuesta" and sha(s.canon(r)) not in pend)
            or (r.get("tipo") == "verificacion" and r.get("respuesta_sha256") not in pend)}
+    ids |= {sha(s.canon(r)) for r in registros if r.get("tipo") == "entrenamiento_rsi"}   # se paga una vez
     if any(r.get("tipo") in ("prestamo", "asignacion_presta") for r in registros):
         import nint_prestamo as pr
         ids |= pr.papeles_cerrados(registros, pend, lambda r: sha(s.canon(r)))
@@ -782,7 +806,8 @@ def main():
                                             json.loads(Path(a.textos_ia).read_text()).get("textos") if a.textos_ia else None,
                                             int(red_conf.get("min_clase", 1)), ret,
                                             comite=red_conf.get("comite_nuevo"), pago_partido=bool(red_conf.get("pago_partido")),
-                                            presta_firmante=red_conf.get("presta_firmante"), peticiones=peticiones)
+                                            presta_firmante=red_conf.get("presta_firmante"), peticiones=peticiones,
+                                            pago_entrena=_pago_entrena(red_conf))
         out = Path(a.salida); out.mkdir(parents=True, exist_ok=True)
         (out / "registros.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in registros))
         (out / "nodos.json").write_text(json.dumps(nodos, indent=1))
@@ -870,7 +895,8 @@ def main():
                                                    motor_propuesto(export), bool(red_conf.get("liquidacion_corta")),
                                                    referidos, textos_propuestos(export), int(red_conf.get("min_clase", 1)), ret,
                                                    comite=red_conf.get("comite_nuevo"), pago_partido=bool(red_conf.get("pago_partido")),
-                                            presta_firmante=red_conf.get("presta_firmante"), peticiones=peticiones)
+                                            presta_firmante=red_conf.get("presta_firmante"), peticiones=peticiones,
+                                            pago_entrena=_pago_entrena(red_conf))
         except ValueError as e:
             sys.exit(f"NO FIRMO: {e}")
         if canonical(export2) != canonical(export) or canonical(checkpoint2) != canonical(checkpoint):
