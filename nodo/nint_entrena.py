@@ -147,7 +147,8 @@ class Tarea:
             return {"entrena": False, "motivo": motivo}
         # Con el tope común (nint_carga, 17 dic) el buzón dice si cabe entrenar junto a lo que ya presta: entonces
         # prestar no impide entrenar. Sin esa respuesta, la regla de siempre (quien presta no entrena).
-        equipo = motivo_equipo(self.datos, presta=not self.est.get("hueco"))
+        # Mientras entrena: si empezó a prestar DESPUÉS (el reparto aún no sabe que entrena), para.
+        equipo = motivo_equipo(self.datos, presta=not (self.est.get("hueco") and self.est.get("prestaba")))
         if vivo(self.est.get("pid")):
             if equipo:
                 self.matar()
@@ -188,7 +189,7 @@ class Tarea:
         p = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--config", str(self.config),
                               "--url", self.url, "trabajar", "--ronda", str(rdir / "ronda.json")], **kw)
         self.est = {"ronda": ronda["ronda"], "pid": p.pid, "desde": time.time(), "subido": False, "intentos": intentos,
-                    "hueco": ronda.get("hueco") is True}
+                    "hueco": ronda.get("hueco") is True, "prestaba": prestando()}
         self.guardar()
         return {"entrena": True, "estado": "empieza", "ronda": ronda["ronda"]}
 
