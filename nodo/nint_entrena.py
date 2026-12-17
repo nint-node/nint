@@ -90,7 +90,7 @@ def prestando() -> bool:
         return False
 
 
-def motivo_equipo(datos: Path) -> str | None:
+def motivo_equipo(datos: Path, presta: bool = True) -> str | None:
     """Las mismas reglas que el trabajo del nodo: en pausa desde la app, batería por debajo del 40 % o «solo
     enchufado» con batería (nint_presta.motivo_bateria), y no mientras presta memoria."""
     if any((x / "pausa").exists() for x in (datos, datos.parent)):
@@ -102,7 +102,7 @@ def motivo_equipo(datos: Path) -> str | None:
             return m
     except Exception:
         pass
-    if prestando():
+    if presta and prestando():
         return "presta memoria a un modelo partido"
     return None
 
@@ -145,7 +145,9 @@ class Tarea:
         motivo = self.apagado()
         if motivo:
             return {"entrena": False, "motivo": motivo}
-        equipo = motivo_equipo(self.datos)
+        # Con el tope común (nint_carga, 17 dic) el buzón dice si cabe entrenar junto a lo que ya presta: entonces
+        # prestar no impide entrenar. Sin esa respuesta, la regla de siempre (quien presta no entrena).
+        equipo = motivo_equipo(self.datos, presta=not self.est.get("hueco"))
         if vivo(self.est.get("pid")):
             if equipo:
                 self.matar()
@@ -160,11 +162,14 @@ class Tarea:
         if delta and delta.exists() and not self.est.get("subido"):
             return self.subir(delta)
         try:
-            ronda = json.loads(pedir(self.url + "/v1/entrenar", self.ctx)).get("ronda")
+            ronda = json.loads(pedir(self.url + f"/v1/entrenar?nodo={self.mia}", self.ctx)).get("ronda")
         except Exception as e:
             return {"entrena": True, "estado": f"buzón sin ronda ({type(e).__name__})"}
         if not ronda:
             return {"entrena": True, "estado": "sin ronda"}
+        if ronda.get("hueco") is False:
+            return {"entrena": True, "estado": f"sin hueco en el tope común (libre {ronda.get('libre_gb')} GB)"}
+        equipo = motivo_equipo(self.datos, presta=ronda.get("hueco") is not True)
         if equipo:
             return {"entrena": True, "estado": f"espera: {equipo}"}
         intentos = int(self.est.get("intentos", 1)) + 1 if ronda.get("ronda") == r else 1
@@ -182,7 +187,8 @@ class Tarea:
             kw["preexec_fn"] = lambda: os.nice(19)
         p = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--config", str(self.config),
                               "--url", self.url, "trabajar", "--ronda", str(rdir / "ronda.json")], **kw)
-        self.est = {"ronda": ronda["ronda"], "pid": p.pid, "desde": time.time(), "subido": False, "intentos": intentos}
+        self.est = {"ronda": ronda["ronda"], "pid": p.pid, "desde": time.time(), "subido": False, "intentos": intentos,
+                    "hueco": ronda.get("hueco") is True}
         self.guardar()
         return {"entrena": True, "estado": "empieza", "ronda": ronda["ronda"]}
 

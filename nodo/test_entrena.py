@@ -185,6 +185,23 @@ class Tarea(unittest.TestCase):
         (t.datos / "pausa").write_text("")
         self.assertIn("pausa", E.motivo_equipo(t.datos))
 
+    def test_tope_comun_del_buzon(self):
+        E, t = self.nodo()
+        urls = []
+        def pedir(url, ctx, *a, **k):
+            urls.append(url); return json.dumps({"ronda": ronda}).encode()
+        with mock.patch.object(E, "ram_total_gb", return_value=16), mock.patch.object(E, "pedir", pedir), \
+                mock.patch.object(E, "prestando", return_value=True), mock.patch.object(E.subprocess, "Popen") as po:
+            po.return_value.pid = 999999
+            ronda = {"ronda": 7, "hueco": False, "libre_gb": 1.5}
+            self.assertIn("sin hueco", t.paso()["estado"])
+            self.assertIn(f"nodo={t.mia}", urls[0])
+            ronda = {"ronda": 7}                                   # buzón viejo: quien presta no entrena
+            self.assertIn("presta", t.paso()["estado"])
+            ronda = {"ronda": 7, "hueco": True, "libre_gb": 5.0}   # cabe junto a lo que presta: entrena
+            self.assertEqual(t.paso()["estado"], "empieza")
+            self.assertTrue(t.est["hueco"])
+
     def test_paso_nunca_lanza(self):
         import nint_entrena as E
         r = E.paso(Path("/no/existe/nodo.json"), "http://127.0.0.1:9")
