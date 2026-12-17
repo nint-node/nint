@@ -1,52 +1,100 @@
 #!/bin/bash
-# Instalador de un nodo NINT (Mac o Linux). Un solo comando:
+# NINT node installer (Linux and Mac). One command:
 #   curl -fsSL https://raw.githubusercontent.com/nint-node/nint/main/nodo/instalar-nodo.sh | bash
-# (desde GitHub, no desde el servidor: así ni el instalador ni su verificador dependen del servidor)
-# (HTTPS con certificado de Let's Encrypt para la IP del buzón)
-# Qué hace: instala Ollama si falta, descarga el modelo fijado por la red, crea una clave propia del
-# nodo (se queda en este equipo), pide el alta en la red y deja el nodo trabajando cada 20 minutos
-# en segundo plano y con baja prioridad. No pide contraseñas ni datos personales.
-# Desinstalar: bash ~/…/NINT-nodo/desinstalar.sh
+# Prefer to read it first?
+#   curl -fsSLO https://raw.githubusercontent.com/nint-node/nint/main/nodo/instalar-nodo.sh
+#   less instalar-nodo.sh && bash instalar-nodo.sh
+# It comes from GitHub, not from the NINT server, so neither the installer nor its signature checker depend
+# on that server.
+#
+# What it does: installs Ollama if missing (the program that runs the AI model), downloads the model, makes
+# the node's own key (it stays on this computer), joins the network and leaves the node working in the
+# background every 20 minutes at low priority, also after a restart. It never asks for personal data.
+# The only password it may ask for is your own computer password (sudo), to install Ollama or a missing
+# system package.
+#
+# Uninstall: bash ~/.local/share/nint-nodo/desinstalar.sh   (Mac: ~/Library/NINT-nodo/desinstalar.sh)
+#
+# Instalador de un nodo NINT (Linux y Mac). Mensajes en español si el idioma del equipo es español.
 set -eu
 URL="${NINT_URL:-https://nint.ch}"
 bajar() { curl -fsSL --proto =https "$@"; }
 MODELO="qwen2.5:1.5b-instruct"
 SO="$(uname -s)"
+case "${NINT_IDIOMA:-${LC_ALL:-${LC_MESSAGES:-${LANG:-en}}}}" in es*) ES=1 ;; *) ES= ;; esac
+t() { if [ -n "$ES" ]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }   # t "español" "English"
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
-falla() { printf '\nNo se pudo instalar: %s\n' "$*" >&2; exit 1; }
+falla() { printf '\n%s %s\n' "$(t 'No se pudo instalar:' 'Could not install:')" "$*" >&2; exit 1; }
+hay_tty() { [ -z "${NINT_SIN_PREGUNTAS:-}" ] && ( : < /dev/tty ) 2>/dev/null; }
+con_tty() { if ( : < /dev/tty ) 2>/dev/null; then "$@" < /dev/tty; else "$@"; fi; }   # sudo puede pedir contraseña aunque vengamos de «curl | bash»
+# Red que todavía no es la definitiva (piloto): no se deja ningún nodo nuevo en ella.
+PILOTO="nint-nodos-2"
 # Firma (12 dic 2026): la lista de huellas solo vale si va firmada con la llave de código de NINT, que no
 # está en el servidor. El verificador va fijado aquí por su huella (lleva dentro la llave pública), así que
 # un servidor tomado no puede colar ni el verificador ni la lista. Usa Python sin bibliotecas extra.
 VERIF_SHA="7536700e0abe3de6a19d3319b079e37f373594be268c615c47f6d1dbb450a168"
 comprobar_firma() {  # $1 = carpeta con SHA256SUMS.nuevo, SHA256SUMS.firma.nuevo y nint_codigo_firmado.py.nuevo
   local real; real="$( (shasum -a 256 "$1/nint_codigo_firmado.py.nuevo" 2>/dev/null || sha256sum "$1/nint_codigo_firmado.py.nuevo") | awk '{print $1}')"
-  [ "$real" = "$VERIF_SHA" ] || falla "el verificador de firmas descargado no es el esperado"
+  [ "$real" = "$VERIF_SHA" ] || falla "$(t 'el verificador de firmas descargado no es el esperado' 'the downloaded signature checker is not the expected one')"
   mkdir -p "$1/datos"
   "$PYBASE" -I "$1/nint_codigo_firmado.py.nuevo" verificar "$1/SHA256SUMS.nuevo" "$1/SHA256SUMS.firma.nuevo" --estado "$1/datos/codigo-serie" >/dev/null \
-    || falla "la lista de huellas no lleva una firma válida de NINT: no se instala nada"
+    || falla "$(t 'la lista de huellas no lleva una firma válida de NINT: no se instala nada' 'the file list is not signed with the NINT key: nothing was installed')"
 }
 
 case "$SO" in
   Darwin) DIR="$HOME/Library/NINT-nodo" ;;
   Linux)  DIR="${XDG_DATA_HOME:-$HOME/.local/share}/nint-nodo" ;;
-  *) falla "sistema no soportado ($SO); por ahora solo Mac y Linux" ;;
+  *) falla "$(t "sistema no soportado ($SO): solo Linux y Mac (en Windows, la app de Microsoft Store)" "unsupported system ($SO): Linux and Mac only (on Windows, use the Microsoft Store app)")" ;;
 esac
+[ "$(id -u)" != 0 ] || falla "$(t 'ejecútalo como tu usuario normal, sin sudo (pedirá la contraseña solo si hace falta)' 'run it as your normal user, without sudo (it asks for your password only if needed)')"
 
-say "1/6 Python"
+say "$(t '0/6 Red NINT' '0/6 NINT network')"
+RED="$(bajar "$URL/v1/red" 2>/dev/null)" || falla "$(t "no se pudo conectar con $URL" "could not reach $URL")"
+CID="$(printf '%s' "$RED" | sed -n 's/.*"chain_id": *"\([^"]*\)".*/\1/p')"
+if [ "$CID" = "$PILOTO" ] && [ -z "${NINT_PERMITIR_PILOTO:-}" ]; then
+  falla "$(t 'la red NINT abre en unas horas; vuelve a lanzar esta misma línea más tarde (nada ha cambiado en tu equipo)' 'the NINT network opens in a few hours; run this same line again later (nothing was changed on your computer)')"
+fi
+echo "  $URL ($CID)"
+
+say "$(t '1/6 Lo que necesita tu sistema' '1/6 What your system needs')"
 PYBASE=""
 for c in python3.14 python3.13 python3.12 python3.11 python3.10 python3; do
   if command -v "$c" >/dev/null 2>&1 && "$c" -c 'import sys,venv; sys.exit(0 if sys.version_info >= (3,10) else 1)' 2>/dev/null; then PYBASE="$(command -v "$c")"; break; fi
 done
-[ -n "$PYBASE" ] || falla "hace falta Python 3.10 o más nuevo (Mac: instala las herramientas con 'xcode-select --install'; Linux: 'sudo apt install python3 python3-venv')"
+if [ "$SO" = Linux ]; then
+  # Debian/Ubuntu traen Python sin «venv» (python3-venv) y a veces sin zstd (lo pide el instalador de Ollama).
+  FALTA=""
+  if [ -z "$PYBASE" ] || ! "$PYBASE" -c 'import ensurepip' 2>/dev/null; then FALTA="python"; fi
+  if ! command -v ollama >/dev/null 2>&1 && ! command -v zstd >/dev/null 2>&1; then FALTA="$FALTA zstd"; fi
+  if [ -n "$FALTA" ]; then
+    if command -v apt-get >/dev/null 2>&1; then
+      PV="python3-venv"; [ -n "$PYBASE" ] && PV="python$("$PYBASE" -c 'import sys;print(f"{sys.version_info[0]}.{sys.version_info[1]}")')-venv"
+      PAQ="python3 $PV"; case "$FALTA" in *zstd*) PAQ="$PAQ zstd";; esac; case "$FALTA" in python*) ;; *) PAQ="zstd";; esac
+      INST="sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $PAQ"; PRE="sudo apt-get update -qq"
+    elif command -v dnf >/dev/null 2>&1; then INST="sudo dnf install -y python3 zstd"; PRE=":"
+    elif command -v pacman >/dev/null 2>&1; then INST="sudo pacman -S --needed --noconfirm python zstd"; PRE=":"
+    elif command -v zypper >/dev/null 2>&1; then INST="sudo zypper -n install python3 zstd"; PRE=":"
+    else falla "$(t 'faltan Python 3.10+ (con venv) y zstd; instálalos y vuelve a lanzar la línea' 'Python 3.10+ (with venv) and zstd are missing; install them and run the line again')"; fi
+    echo "  $(t 'Se instalará:' 'Installing:') $INST"
+    if [ -n "$ES" ]; then echo "  (puede pedir la contraseña de tu equipo)"; else echo "  (it may ask for your computer password)"; fi
+    con_tty bash -c "$PRE && $INST" || true
+    PYBASE=""
+    for c in python3.14 python3.13 python3.12 python3.11 python3.10 python3; do
+      if command -v "$c" >/dev/null 2>&1 && "$c" -c 'import sys,venv,ensurepip; sys.exit(0 if sys.version_info >= (3,10) else 1)' 2>/dev/null; then PYBASE="$(command -v "$c")"; break; fi
+    done
+  fi
+fi
+[ -n "$PYBASE" ] || falla "$(t "hace falta Python 3.10 o más nuevo con venv (Mac: 'xcode-select --install'; Ubuntu/Debian: 'sudo apt install python3-venv')" "Python 3.10 or newer with venv is needed (Mac: 'xcode-select --install'; Ubuntu/Debian: 'sudo apt install python3-venv')")"
 echo "  $PYBASE"
 
-say "2/6 Ollama (el programa que ejecuta el modelo)"
+say "$(t '2/6 Ollama (el programa que ejecuta el modelo)' '2/6 Ollama (the program that runs the model)')"
 if ! command -v ollama >/dev/null 2>&1 && [ ! -x /Applications/Ollama.app/Contents/Resources/ollama ]; then
   if [ "$SO" = Darwin ]; then
     T="$(mktemp -d)"; curl -fsSL -o "$T/Ollama.zip" https://ollama.com/download/Ollama-darwin.zip
     ditto -x -k "$T/Ollama.zip" /Applications/ && rm -rf "$T"
   else
-    curl -fsSL https://ollama.com/install.sh | sh
+    echo "  $(t 'Instalador oficial de ollama.com (puede pedir la contraseña de tu equipo)' 'Official installer from ollama.com (it may ask for your computer password)')"
+    T="$(mktemp)"; curl -fsSL -o "$T" https://ollama.com/install.sh && con_tty sh "$T" || { rm -f "$T"; falla "$(t 'no se pudo instalar Ollama' 'Ollama could not be installed')"; }; rm -f "$T"
   fi
 fi
 OLLAMA="$(command -v ollama || echo /Applications/Ollama.app/Contents/Resources/ollama)"
@@ -54,36 +102,37 @@ if ! curl -fsS http://127.0.0.1:11434/api/version >/dev/null 2>&1; then
   if [ "$SO" = Darwin ]; then open -g -a Ollama || true; else (nohup "$OLLAMA" serve >/dev/null 2>&1 &) ; fi
   for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:11434/api/version >/dev/null 2>&1 && break; sleep 2; done
 fi
-curl -fsS http://127.0.0.1:11434/api/version >/dev/null 2>&1 || falla "Ollama no arranca; ábrelo una vez a mano y vuelve a lanzar el instalador"
+curl -fsS http://127.0.0.1:11434/api/version >/dev/null 2>&1 || falla "$(t 'Ollama no arranca; ábrelo una vez a mano y vuelve a lanzar el instalador' 'Ollama does not start; open it once by hand and run the installer again')"
 echo "  $("$OLLAMA" --version 2>/dev/null | tail -1)"
 
-say "3/6 Modelo $MODELO (unos 1 GB, solo la primera vez)"
+say "$(t "3/6 Modelo $MODELO (unos 1 GB, solo la primera vez)" "3/6 Model $MODELO (about 1 GB, only the first time)")"
 "$OLLAMA" pull "$MODELO"
 
-say "4/6 Programa del nodo"
+say "$(t '4/6 Programa del nodo (comprobado con la firma de NINT)' '4/6 Node program (checked against the NINT signature)')"
 mkdir -p "$DIR/datos"; chmod 700 "$DIR"
-bajar -o "$DIR/SHA256SUMS.nuevo" "$URL/archivos/SHA256SUMS" || falla "no se pudo descargar SHA256SUMS de $URL"
-bajar -o "$DIR/SHA256SUMS.firma.nuevo" "$URL/archivos/SHA256SUMS.firma" || falla "no se pudo descargar SHA256SUMS.firma de $URL"
-bajar -o "$DIR/nint_codigo_firmado.py.nuevo" "$URL/archivos/nint_codigo_firmado.py" || falla "no se pudo descargar el verificador de $URL"
+bajar -o "$DIR/SHA256SUMS.nuevo" "$URL/archivos/SHA256SUMS" || falla "$(t 'no se pudo descargar' 'could not download') SHA256SUMS"
+bajar -o "$DIR/SHA256SUMS.firma.nuevo" "$URL/archivos/SHA256SUMS.firma" || falla "$(t 'no se pudo descargar' 'could not download') SHA256SUMS.firma"
+bajar -o "$DIR/nint_codigo_firmado.py.nuevo" "$URL/archivos/nint_codigo_firmado.py" || falla "$(t 'no se pudo descargar' 'could not download') nint_codigo_firmado.py"
 comprobar_firma "$DIR"
 # Lo fijo y, además, todo módulo del nodo (nint_*.py) que publique la red: p. ej. nint_presta.py (prestar memoria).
 FICHEROS="$(printf '%s\n' nint_nodo.py nint_enlace.py nint_escalada.py nint_tesoreria.py nint_generador.py nint_generador_ia.py nint_motor.py nint_policy_v2.py casos.json modelos.json ciclo-nodo.sh $(awk '$2 ~ /^nint_[a-z0-9_]+\.py$/ {print $2}' "$DIR/SHA256SUMS.nuevo") | sort -u | tr '\n' ' ')"
 for f in $FICHEROS; do
-  bajar -o "$DIR/$f.nuevo" "$URL/archivos/$f" || falla "no se pudo descargar $f de $URL"
+  bajar -o "$DIR/$f.nuevo" "$URL/archivos/$f" || falla "$(t 'no se pudo descargar' 'could not download') $f"
 done
 ( cd "$DIR" && for f in $FICHEROS; do
     esperado="$(awk -v f="$f" '$2==f {print $1}' SHA256SUMS.nuevo)"
     real="$( (shasum -a 256 "$f.nuevo" 2>/dev/null || sha256sum "$f.nuevo") | awk '{print $1}')"
-    [ -n "$esperado" ] && [ "$esperado" = "$real" ] || { echo "huella distinta: $f" >&2; exit 1; }
-  done ) || falla "un fichero descargado no coincide con su huella"
+    [ -n "$esperado" ] && [ "$esperado" = "$real" ] || { echo "huella distinta / hash mismatch: $f" >&2; exit 1; }
+  done ) || falla "$(t 'un fichero descargado no coincide con su huella' 'a downloaded file does not match its hash')"
 for f in $FICHEROS SHA256SUMS SHA256SUMS.firma; do mv "$DIR/$f.nuevo" "$DIR/$f"; done
 [ -f "$DIR/nint_codigo_firmado.py.nuevo" ] && mv "$DIR/nint_codigo_firmado.py.nuevo" "$DIR/nint_codigo_firmado.py"
 chmod 700 "$DIR/ciclo-nodo.sh"
 echo "$URL" > "$DIR/url"
-[ -x "$DIR/venv/bin/python" ] || "$PYBASE" -m venv "$DIR/venv"
-"$DIR/venv/bin/python" -m pip install -q --disable-pip-version-check --only-binary=:all: "cryptography>=42,<52" certifi
+[ -x "$DIR/venv/bin/python" ] || "$PYBASE" -m venv "$DIR/venv" || falla "$(t 'no se pudo crear el entorno de Python (venv)' 'could not create the Python environment (venv)')"
+"$DIR/venv/bin/python" -m pip install -q --disable-pip-version-check --only-binary=:all: "cryptography>=42,<52" certifi \
+  || falla "$(t 'no se pudieron instalar las bibliotecas de Python' 'could not install the Python libraries')"
 
-say "5/6 Clave del nodo y alta en la red"
+say "$(t '5/6 Clave del nodo y alta en la red' '5/6 Node key and joining the network')"
 [ -f "$DIR/nodo.json" ] || cat > "$DIR/nodo.json" <<J
 {"nodo": "nuevo", "dir": "datos", "casos": "casos.json", "modelos": "modelos.json",
  "por_ciclo": 2, "verificar_por_ciclo": 4, "umbral": 1.2, "pares_archivo": "pares.json"}
@@ -94,22 +143,58 @@ import json, sys
 p, pub = sys.argv[1], sys.argv[2]
 c = json.load(open(p)); c["nodo"] = pub[:16]; open(p, "w").write(json.dumps(c, indent=1))
 P
-"$DIR/venv/bin/python" "$DIR/nint_enlace.py" --config "$DIR/nodo.json" --url "$URL" alta || echo "  (el alta se reintentará; el nodo ya puede trabajar)"
-# Referido: quien te invitó recibe el 5 % de lo que cobre tu nodo. Solo se puede decir ahora y no se cambia.
-if [ -z "${NINT_SIN_PREGUNTAS:-}" ] && [ -r /dev/tty ]; then
+"$DIR/venv/bin/python" "$DIR/nint_enlace.py" --config "$DIR/nodo.json" --url "$URL" alta >/dev/null 2>>"$DIR/datos/instalar.log" \
+  && echo "  $(t 'Alta pedida.' 'Join request sent.')" || echo "  $(t '(el alta se reintentará; el nodo ya puede trabajar)' '(joining will be retried; the node can already work)')"
+# Invitación: quien te invitó recibe el 5 % de lo que cobre tu nodo (sale de tu parte, la red no crea NINT
+# extra). Solo se puede decir ahora y no se cambia. NINT_CODIGO=xxxxxxxx lo da sin preguntar.
+COD="${NINT_CODIGO:-}"
+if [ -z "$COD" ] && [ ! -f "$DIR/datos/invitacion-preguntada" ] && hay_tty; then
   for _ in 1 2 3; do
-    printf "  ¿Te invitó alguien a NINT? Escribe su código de invitación (8 letras) o pulsa Enter si nadie: "
+    printf '  %s' "$(t '¿Te invitó alguien a NINT? Escribe su código de invitación (8 letras) o pulsa Enter si nadie: ' 'Did someone invite you to NINT? Type their invite code (8 characters) or press Enter if not: ')"
     read -r COD < /dev/tty || break
     COD="$(printf '%s' "$COD" | tr -cd 'A-Za-z0-9_-')"
     [ -z "$COD" ] && break
-    "$DIR/venv/bin/python" "$DIR/nint_enlace.py" --config "$DIR/nodo.json" --url "$URL" invitado --por "$COD" && break
-    echo "  Ese código no vale. Revísalo y vuelve a escribirlo (o Enter para seguir sin código)."
+    "$DIR/venv/bin/python" "$DIR/nint_enlace.py" --config "$DIR/nodo.json" --url "$URL" invitado --por "$COD" >/dev/null 2>&1 \
+      && { echo "  $(t 'Invitación guardada.' 'Invite saved.')"; COD=""; break; }
+    echo "  $(t 'Ese código no vale. Revísalo y vuelve a escribirlo (o Enter para seguir sin código).' 'That code is not valid. Check it and type it again (or press Enter to continue without one).')"
   done
+  touch "$DIR/datos/invitacion-preguntada"
+elif [ -n "$COD" ]; then
+  COD="$(printf '%s' "$COD" | tr -cd 'A-Za-z0-9_-')"
+  "$DIR/venv/bin/python" "$DIR/nint_enlace.py" --config "$DIR/nodo.json" --url "$URL" invitado --por "$COD" >/dev/null 2>&1 \
+    && echo "  $(t 'Invitación guardada.' 'Invite saved.')" || echo "  $(t "El código $COD no vale: el nodo sigue sin invitación." "Invite code $COD is not valid: the node continues without one.")"
+  touch "$DIR/datos/invitacion-preguntada"
 fi
 
-say "6/6 Trabajo en segundo plano cada 20 minutos"
+say "$(t '6/6 Trabajo en segundo plano cada 20 minutos' '6/6 Background work every 20 minutes')"
+# desinstalar.sh: para el trabajo y, si se pide, borra la carpeta del nodo (con su llave). Ollama se queda.
+cabecera_des() {   # el borrado va en un «trap EXIT»: ciclo-nodo.sh añade al final sus propias líneas de parada
+  cat <<D
+#!/bin/bash
+# Uninstall the NINT node / Desinstalar el nodo NINT.   bash $DIR/desinstalar.sh [--todo|--all]
+D
+  printf 'D=%q\n' "$DIR"
+  cat <<'D'
+case "${LC_ALL:-${LC_MESSAGES:-${LANG:-en}}}" in es*) ES=1 ;; *) ES= ;; esac
+B=""; case "${1:-}" in --todo|--all) B=1 ;; esac
+fin() {
+  pkill -f "$D/ciclo-nodo.sh" 2>/dev/null; pkill -f "$D/nint_" 2>/dev/null
+  U="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+  [ -f "$U/nint-presta-vigia.timer" ] && { rm -f "$U"/nint-presta-vigia.*; systemctl --user daemon-reload 2>/dev/null; }
+  if [ -z "$B" ] && ( : < /dev/tty ) 2>/dev/null; then
+    if [ -n "$ES" ]; then printf '¿Borrar también la carpeta del nodo, con su llave? Lo ganado va unido a esa llave: guarda una copia si lo quieres. [s/N] '
+    else printf 'Also delete the node folder, including its key? What it earned is tied to that key: keep a copy if you want it. [y/N] '; fi
+    read -r R < /dev/tty; case "$R" in s|S|y|Y|si|sí|yes) B=1 ;; esac
+  fi
+  if [ -n "$B" ]; then rm -rf "$D"; [ -n "$ES" ] && echo "Nodo NINT parado y borrado." || echo "NINT node stopped and removed."
+  else [ -n "$ES" ] && echo "Nodo parado. La llave sigue en $D/datos/clave.pem." || echo "Node stopped. Its key is still in $D/datos/clave.pem."; fi
+  [ -n "$ES" ] && echo "Ollama sigue instalado (es un programa aparte)." || echo "Ollama is still installed (it is a separate program)."
+}
+trap fin EXIT
+D
+}
 if [ -n "${NINT_SIN_PROGRAMAR:-}" ]; then
-  echo "  (prueba: sin programar)"; : > "$DIR/desinstalar.sh"
+  echo "  (prueba: sin programar)"; { cabecera_des; } > "$DIR/desinstalar.sh"
 elif [ "$SO" = Darwin ]; then
   PL="$HOME/Library/LaunchAgents/org.nint.nodo-red.plist"; mkdir -p "$HOME/Library/LaunchAgents"
   cat > "$PL" <<P
@@ -129,21 +214,28 @@ elif [ "$SO" = Darwin ]; then
 P
   launchctl bootout "gui/$(id -u)/org.nint.nodo-red" 2>/dev/null || true
   launchctl bootstrap "gui/$(id -u)" "$PL"
-  printf '#!/bin/bash\nlaunchctl bootout gui/$(id -u)/org.nint.nodo-red 2>/dev/null; rm -f "%s"\necho "Nodo parado. La clave sigue en %s/datos/clave.pem (bórrala tú si quieres)."\n' "$PL" "$DIR" > "$DIR/desinstalar.sh"
+  { cabecera_des; printf 'launchctl bootout gui/$(id -u)/org.nint.nodo-red 2>/dev/null; launchctl bootout gui/$(id -u)/org.nint.presta-vigia 2>/dev/null; rm -f %q %q\n' "$PL" "$HOME/Library/LaunchAgents/org.nint.presta-vigia.plist"; } > "$DIR/desinstalar.sh"
 elif command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
   U="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"; mkdir -p "$U"
   printf '[Unit]\nDescription=Nodo NINT\n[Service]\nType=oneshot\nNice=10\nIOSchedulingClass=idle\nExecStart=/bin/bash %s/ciclo-nodo.sh\n' "$DIR" > "$U/nint-nodo-red.service"
   printf '[Unit]\nDescription=Nodo NINT cada 20 minutos\n[Timer]\nOnBootSec=2min\nOnUnitActiveSec=20min\nPersistent=true\n[Install]\nWantedBy=timers.target\n' > "$U/nint-nodo-red.timer"
   systemctl --user daemon-reload && systemctl --user enable --now nint-nodo-red.timer
-  printf '#!/bin/bash\nsystemctl --user disable --now nint-nodo-red.timer; rm -f "%s"/nint-nodo-red.*\necho "Nodo parado. La clave sigue en %s/datos/clave.pem (bórrala tú si quieres)."\n' "$U" "$DIR" > "$DIR/desinstalar.sh"
+  # Que trabaje también tras reiniciar sin iniciar sesión (en un escritorio normal no pide contraseña).
+  loginctl enable-linger "$(id -un)" 2>/dev/null || true
+  { cabecera_des; printf 'systemctl --user disable --now nint-nodo-red.timer nint-presta-vigia.timer 2>/dev/null; rm -f %q/nint-nodo-red.*; systemctl --user daemon-reload 2>/dev/null\n' "$U"; } > "$DIR/desinstalar.sh"
 else
-  ( crontab -l 2>/dev/null | grep -v nint-nodo/ciclo-nodo.sh; echo "*/20 * * * * nice -n 10 /bin/bash $DIR/ciclo-nodo.sh" ) | crontab -
-  printf '#!/bin/bash\ncrontab -l | grep -v nint-nodo/ciclo-nodo.sh | crontab -\necho "Nodo parado. La clave sigue en %s/datos/clave.pem (bórrala tú si quieres)."\n' "$DIR" > "$DIR/desinstalar.sh"
+  ( crontab -l 2>/dev/null | grep -v nint-nodo/ciclo-nodo.sh; echo "@reboot sleep 120; nice -n 10 /bin/bash $DIR/ciclo-nodo.sh"; echo "*/20 * * * * nice -n 10 /bin/bash $DIR/ciclo-nodo.sh" ) | crontab - \
+    || falla "$(t 'no hay systemd de usuario ni cron para programar el trabajo' 'there is neither a systemd user session nor cron to schedule the work')"
+  { cabecera_des; printf '%s\n' "crontab -l 2>/dev/null | grep -v 'nint-nodo/ciclo-nodo.sh' | grep -v 'nint_presta.py vigia' | crontab -"; } > "$DIR/desinstalar.sh"
 fi
 chmod 700 "$DIR/desinstalar.sh"
+# Primer ciclo ya, en segundo plano, para no esperar 20 minutos.
+[ -n "${NINT_SIN_PROGRAMAR:-}" ] || ( nohup nice -n 10 /bin/bash "$DIR/ciclo-nodo.sh" >/dev/null 2>&1 & )
 
-say "Listo. Tu nodo NINT está instalado."
-echo "  Clave pública del nodo: $PUB"
-echo "  Estado del alta:        $("$DIR/venv/bin/python" "$DIR/nint_enlace.py" --config "$DIR/nodo.json" --url "$URL" estado 2>/dev/null || echo '?')"
-echo "  El alta entra sola en la próxima época (unos 20-40 minutos); desde entonces el trabajo del nodo cuenta."
-echo "  Registro: $DIR/datos/ciclo.log    Parar: bash $DIR/desinstalar.sh"
+say "$(t 'Listo. Tu nodo NINT está instalado y trabaja solo.' 'Done. Your NINT node is installed and works on its own.')"
+echo "  $(t 'Clave pública del nodo:' 'Node public key:') $PUB"
+echo "  $(t 'Tu código de invitación:' 'Your invite code:') $(printf %.8s "$PUB")"
+echo "  $(t 'Mira tu nodo:' 'See your node:') $URL/$(t 'es/mi-nodo' 'my-node')#$PUB"
+echo "  $(t 'El alta entra sola en la próxima hora; desde entonces el trabajo del nodo cuenta.' 'It joins within the next hour; from then on the node’s work counts.')"
+echo "  $(t 'Registro:' 'Log:') $DIR/datos/ciclo.log"
+echo "  $(t 'Desinstalar:' 'Uninstall:') bash $DIR/desinstalar.sh"
