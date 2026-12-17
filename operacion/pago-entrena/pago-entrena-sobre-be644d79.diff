@@ -1,0 +1,66 @@
+--- base.py	2026-12-17 13:12:06.792867470 +0000
++++ nuevo.py	2026-12-17 13:12:18.209018677 +0000
+@@ -451,7 +451,7 @@
+ 
+ # ---------- entrenamiento federado (nint_rsi_federado): solo con conf "federado_dir" ----------
+ 
+-def federado_cerrar(rsi_dir: Path, conf: dict, epoca: int) -> list:
++def federado_cerrar(rsi_dir: Path, conf: dict, epoca: int, base: Path | None = None) -> list:
+     d = conf.get("federado_dir")
+     if not d or not (Path(d) / "ronda.json").exists():
+         return []
+@@ -461,11 +461,44 @@
+         if epoca <= int(r.get("ronda", 0)):
+             return []
+         (rsi_dir / "entrantes").mkdir(exist_ok=True)
+-        return [F.combinar_ronda(Path(d), rsi_dir / "entrantes", Path(r["gguf"]["ruta"]))]
++        aviso = F.combinar_ronda(Path(d), rsi_dir / "entrantes", Path(r["gguf"]["ruta"]))
++        if base is not None and aviso.get("adaptador") and conf.get("entrena_firma"):
++            aviso["pago"] = federado_pago(base, conf, aviso, r)
++        return [aviso]
+     except Exception as e:                       # nunca para el ciclo: el entrenador de siempre sigue valiendo
+         return [{"federado_error": f"cerrar: {type(e).__name__}: {e}"[:300]}]
+ 
+ 
++def federado_pago(base: Path, conf: dict, aviso: dict, ronda: dict) -> str:
++    """Firma con la llave de la red (conf "entrena_firma", su pública = red.json "entrena_firmante") quién aportó
++    un delta que entró en el combinado, y lo manda al buzón: la época lo paga una vez (nint_pago_entrena).
++    Los deltas van guardados con los 16 primeros caracteres de la clave: se completan con nodos.json de la
++    última época (si dos claves empezaran igual, ninguna cobra)."""
++    import urllib.request
++    import nint_pago_entrena as pe
++    from nint_nodo import cargar_clave
++    ep = _epocas(base)
++    if not ep:
++        return "sin épocas"
++    ult = ep[-1][1]
++    nodos = json.loads((ult / "nodos.json").read_text())
++    red = json.loads((ult / "export.json").read_text())["epochs"][-1]["manifest"]["network"]
++    claves = []
++    for pre in aviso.get("validos") or []:
++        c = [k for k in nodos if k.startswith(pre)]
++        if len(c) == 1:
++            claves.append(c[0])
++    if len(claves) < 2:
++        return "menos de 2 nodos reconocidos"
++    reg = pe.registro(cargar_clave(Path(conf["entrena_firma"])), red, int(ronda["ronda"]), aviso["adaptador"],
++                      ronda["lecciones_sha256"], claves)
++    url = str(conf.get("buzon_url", "http://127.0.0.1:8787")).rstrip("/") + "/v1/registros"
++    req = urllib.request.Request(url, data=(json.dumps(reg) + "\n").encode(), method="POST",
++                                 headers={"Content-Type": "application/x-ndjson"})
++    with urllib.request.urlopen(req, timeout=30) as resp:
++        return f"{resp.status} {resp.read(200).decode(errors='replace')}"
++
++
+ def _sha_fichero(reg: dict, ruta: str) -> str:
+     st = os.stat(ruta)
+     c = reg.get("gguf_sha") or {}
+@@ -791,7 +824,7 @@
+             avisos.append({"descartado": asp["sha256"], "campeon": tc, "aspirante": ta})
+     # 3a. entrenamiento entre todos los nodos: cerrar la ronda abierta en la renovación anterior (el
+     # adaptador combinado entra por entrantes/ como cualquier otro)
+-    avisos += federado_cerrar(rsi_dir, conf, epoca)
++    avisos += federado_cerrar(rsi_dir, conf, epoca, base)
+     # 3. adaptadores nuevos del entrenador
+     avisos += entrantes(rsi_dir, reg, epoca, conf)
+     # 3b. regla de tamaño: si el atacante es más pequeño que el mayor auditado, entra ya el modelo que toca, solo
