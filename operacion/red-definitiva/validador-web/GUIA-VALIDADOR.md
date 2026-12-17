@@ -13,7 +13,7 @@ Nadie más entra en tu servidor. Sus llaves se crean dentro de él y nunca salen
 - **Cada hora** la red reparte NINT entre los nodos que trabajan. El **5 %** de ese reparto va a los validadores, **a partes iguales** entre todos. No se crean NINT de más: sale del mismo reparto.
 - Lo recibe el validador que estuvo **encendido y firmó al menos el 90 %** de los bloques desde el reparto anterior. Si tu servidor estuvo apagado, esa hora no recibe nada.
 - Llega al **nodo de tu app de NINT** (por eso te pedimos su clave en el paso 13), y desde ahí lo puedes pasar a tu cartera como cualquier otro pago del nodo.
-- Como en todos los nodos, al principio se aparta el **29 %** de lo que recibes para formar el depósito de tu nodo, hasta llegar a 1.500 NINT. A partir de ahí recibes el **100 %**.
+- Como en todos los nodos, al principio se aparta el **29 %** de lo que recibes para formar el depósito de tu nodo, hasta llegar a 1.500 NINT. A partir de ahí ya no se aparta nada para el depósito. Como en cualquier pago de la red, el 7 % va a la tesorería común y, si alguien te invitó, su parte.
 - **Cuánto:** depende del reparto de cada hora y de cuántos validadores haya. Hoy el 5 % son como mucho unos **70 NINT al día** en total (menos si esa hora la red trabajó poco); con 2 validadores, hasta unos 35 al día para cada uno. Cuantos más validadores entren, más se reparte esa parte.
 - No es una inversión ni un sueldo fijo: es la parte de la red que reconoce el trabajo de mantener el registro.
 - Ten en cuenta que el servidor se paga en euros y lo que recibes es en NINT, cuyo valor en euros no está garantizado.
