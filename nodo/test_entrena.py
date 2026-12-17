@@ -176,7 +176,9 @@ class Tarea(unittest.TestCase):
         with mock.patch.object(E.importlib.util, "find_spec", return_value=None):
             self.assertIn("numpy", t.apagado())
         with mock.patch.object(E, "ram_total_gb", return_value=4):
-            self.assertIn("4 GB", t.apagado())
+            self.assertIn("4.0 GB", t.apagado())
+        with mock.patch.object(E, "ram_total_gb", return_value=7.7):     # «8 GB» de Windows: sí entra
+            self.assertIsNone(t.apagado())
 
     def test_pausa_espera(self):
         E, t = self.nodo()

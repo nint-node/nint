@@ -16,7 +16,7 @@ from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
 sys.path.insert(0, str(AQUI))
-RAM_MIN_GB = 8
+RAM_MIN_GB = 7.5               # «8 GB» que el sistema da como 7,7-7,9 (Windows reserva memoria)
 DISCO_MIN_GB = 4
 MAX_SEGUNDOS = 3 * 3600
 ENCENDIDO_POR_DEFECTO = True
@@ -138,7 +138,7 @@ class Tarea:
             return "sin numpy (llega con una versión nueva de la app)"
         r = ram_total_gb()
         if r is not None and r < float(self.cfg.get("entrenar_ram_gb", RAM_MIN_GB)):
-            return f"equipo con {r:.0f} GB: entrena a partir de {RAM_MIN_GB}"
+            return f"equipo con {r:.1f} GB: entrena a partir de {RAM_MIN_GB}"
         return None
 
     def paso(self) -> dict:
