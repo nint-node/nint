@@ -1783,7 +1783,7 @@ def ventana():
         tk.Label(cab, image=logo, bg=NEGRO, bd=0).pack(side="left", padx=(0, 12))
         tk.Label(cab, text="NINT", bg=NEGRO, fg=BLANCO, font=E.Ft(24)).pack(side="left")
         boton(cab, T("lang"), cambiar_idioma, estilo="suave").pack(side="right")
-        etiqueta(cuerpo, T("intro"), 10, GRIS, wraplength=540, justify="left").pack(anchor="w", pady=(16, 16))
+        etiqueta(cuerpo, T("intro"), 10, GRIS, wraplength=540, justify="left").pack(anchor="w", pady=(10, 10))
         meta.w = {}
         meta.montar_aviso(cuerpo)                       # «La red real ya está en marcha» (saldos desde cero)
 
@@ -1791,37 +1791,37 @@ def ventana():
         hz = w["heroe"] = E.heroe(cuerpo); hz.pack(fill="x")
         der = hz.der
         w["chip"] = E.chip(der, "", VERDE); w["chip"].pack(anchor="w")
-        w["fase"] = tk.Label(der, text="", bg=PANEL, fg=BLANCO, font=E.Ft(23), wraplength=330, justify="left")
+        w["fase"] = tk.Label(der, text="", bg=PANEL, fg=BLANCO, font=E.Ft(20), wraplength=360, justify="left")
         w["fase"].pack(anchor="w", pady=(6, 0))
-        w["sub"] = etiqueta(der, "", 10, GRIS, wraplength=330, justify="left"); w["sub"].pack(anchor="w", pady=(2, 0))
-        w["calma"] = etiqueta(der, "", 9, ORO_SUAVE, wraplength=330, justify="left"); w["calma"].pack(anchor="w", pady=(6, 0))
-        w["modelo"] = etiqueta(der, "", 10, ORO, wraplength=330, justify="left"); w["modelo"].pack(anchor="w", pady=(10, 0))
+        w["sub"] = etiqueta(der, "", 10, GRIS, wraplength=360, justify="left"); w["sub"].pack(anchor="w", pady=(2, 0))
+        w["calma"] = etiqueta(der, "", 9, ORO_SUAVE, wraplength=360, justify="left"); w["calma"].pack(anchor="w", pady=(6, 0))
+        w["modelo"] = etiqueta(der, "", 10, ORO, wraplength=360, justify="left"); w["modelo"].pack(anchor="w", pady=(10, 0))
         w["ultimo"] = etiqueta(der, "", 9, TENUE); w["ultimo"].pack(anchor="w", pady=(3, 0))
 
         # Aviso de error (rojo) o de hito (dorado): tarjeta teñida, invisible si no hay nada.
         w["aviso"] = tarjeta(cuerpo, padx=16, pady=10)
-        w["aviso"].pack(fill="x", pady=(12, 0))
+        w["aviso"].pack(fill="x", pady=(8, 0))
         w["aviso_txt"] = etiqueta(w["aviso"], "", 10, BLANCO, wraplength=400, justify="left", anchor="w")
         w["aviso_btn"] = boton(w["aviso"], T("diag"), copiar_diagnostico)
 
         # Números: una sola tarjeta baja con 4 columnas separadas por líneas finas; bajo «Nodos en la red»,
         # cuántos entraron en los últimos 7 días.
-        nums = tarjeta(cuerpo, padx=6, pady=10); nums.pack(fill="x", pady=(12, 0))
+        nums = tarjeta(cuerpo, padx=6, pady=10); nums.pack(fill="x", pady=(8, 0))
         for i, k in enumerate(("today", "total", "checks", "nodes")):
             if i:
                 tk.Frame(nums, bg=NE.BORDE, width=1).grid(row=0, column=2 * i - 1, sticky="ns", pady=4)
             t = tk.Frame(nums, bg=PANEL, padx=10); t.grid(row=0, column=2 * i, sticky="nw")
             nums.columnconfigure(2 * i, weight=1, uniform="n")
             w["n_" + k] = tk.Label(t, text="–", bg=PANEL, fg=BLANCO, font=E.Ft(19)); w["n_" + k].pack(anchor="w")
-            etiqueta(t, T(k), 9, GRIS, wraplength=104, justify="left").pack(anchor="w")
+            etiqueta(t, T(k), 9, GRIS, wraplength=110, justify="left").pack(anchor="w")
             if k == "nodes":
-                w["semana"] = etiqueta(t, "", 9, VERDE, wraplength=104, justify="left"); w["semana"].pack(anchor="w")
+                w["semana"] = etiqueta(t, "", 9, VERDE, wraplength=110, justify="left"); w["semana"].pack(anchor="w")
 
         # Último hallazgo público.
-        h = tarjeta(cuerpo, padx=18, pady=14); h.pack(fill="x", pady=(12, 0))
+        h = tarjeta(cuerpo, padx=16, pady=10); h.pack(fill="x", pady=(8, 0))
         E.seccion(h, T("finding_title")).pack(anchor="w")
         w["hallazgo"] = tk.Label(h, text=T("finding"), bg=PANEL, fg=BLANCO, font=E.Ft(13), wraplength=510, justify="left")
-        w["hallazgo"].pack(anchor="w", pady=(6, 8))
+        w["hallazgo"].pack(anchor="w", pady=(4, 6))
         ver = etiqueta(h, T("see") + "  →", 10, ORO, cursor="hand2"); ver.pack(anchor="w")
         ver.bind("<Button-1>", lambda _e: webbrowser.open(st.get("hallazgo_url") or HALLAZGO_URL))
 
@@ -1837,7 +1837,7 @@ def ventana():
         boton(fila_lq, T("lend_no"), lambda: decidir_prestar(False)).pack(side="left", padx=(8, 0))
 
         # Invitación: pedir el código una vez; después, enseñar el propio para compartirlo.
-        inv = w["inv"] = tarjeta(cuerpo, padx=18, pady=14); inv.pack(fill="x", pady=(12, 0))
+        inv = w["inv"] = tarjeta(cuerpo, padx=16, pady=10); inv.pack(fill="x", pady=(8, 0))
         w["inv_pedir"] = tk.Frame(inv, bg=PANEL)
         etiqueta(w["inv_pedir"], T("invited_q"), 10, BLANCO).pack(anchor="w")
         fila_inv = tk.Frame(w["inv_pedir"], bg=PANEL); fila_inv.pack(fill="x", pady=(8, 0))
@@ -1956,7 +1956,7 @@ def ventana():
         if ajustes().get("revisar") and isinstance(nueva, dict) and \
                 [int(x) for x in re.findall(r"\d+", nueva.get("windows", "0"))] > [int(x) for x in re.findall(r"\d+", VERSION)]:
             idi = ajustes()["idioma"]; lim = a_local(nueva.get("limite"))
-            caja = tarjeta(v, borde=ORO2, padx=18, pady=14); caja.pack(fill="x", pady=(4, 0))
+            caja = tarjeta(v, borde=ORO2, padx=16, pady=10); caja.pack(fill="x", pady=(4, 0))
             etiqueta(caja, "✦  " + T("store_new").format(v=nueva.get("windows"), t=""), 10, ORO, "bold").pack(anchor="w")
             etiqueta(caja, nueva.get(idi) or nueva.get("en", ""), 10, BLANCO, wraplength=460, justify="left").pack(anchor="w", pady=(6, 0))
             if lim:
@@ -2075,7 +2075,7 @@ def ventana():
             if not vs:
                 etiqueta(cuerpo_v, T("votes_none"), 10, GRIS, wraplength=560, justify="left").pack(anchor="w")
             for x in vs:
-                caja = tarjeta(cuerpo_v, padx=18, pady=14); caja.pack(fill="x", pady=(0, 10))
+                caja = tarjeta(cuerpo_v, padx=16, pady=10); caja.pack(fill="x", pady=(0, 10))
                 tk.Label(caja, text=x.get("titulo_es" if es else "titulo_en") or x.get("id", ""), bg=PANEL, fg=BLANCO,
                          font=E.Ft(15), wraplength=520, justify="left").pack(anchor="w")
                 cierra = a_local(x.get("cierra_hora"))
@@ -2190,7 +2190,7 @@ def ventana():
             st["aviso_color"] = color_av
             if texto:
                 E.pintar(w["aviso"], NE.mezcla(PANEL, fondo_av, .10), NE.mezcla(PANEL, fondo_av, .45))
-                w["aviso"].configure(padx=16, pady=10); w["aviso"].pack_configure(pady=(12, 0))
+                w["aviso"].configure(padx=16, pady=10); w["aviso"].pack_configure(pady=(8, 0))
             else:
                 E.pintar(w["aviso"], None)
                 w["aviso"].configure(padx=0, pady=0, height=1); w["aviso"].pack_configure(pady=0)

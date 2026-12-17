@@ -191,7 +191,7 @@ class Tarjetas:
         L = self.idioma()
         sitio = self.w["aviso_sitio"] = tk.Frame(cuerpo, bg=C["NEGRO"]); sitio.pack(fill="x")
         if self.ui.get("estilo"):                       # tarjeta redondeada con borde dorado (nint_estilo)
-            card = self.w["aviso"] = self.ui["tarjeta"](sitio, borde=self.ui["estilo"].mezcla_oro, padx=18, pady=14)
+            card = self.w["aviso"] = self.ui["tarjeta"](sitio, borde=self.ui["estilo"].mezcla_oro, padx=16, pady=10)
         else:
             card = self.w["aviso"] = tk.Frame(sitio, bg=C["PANEL"], highlightthickness=1, highlightbackground=C["ORO"],
                                               padx=14, pady=10)
@@ -206,7 +206,7 @@ class Tarjetas:
         tk, C = self.tk, self.ui["colores"]
         L = self.idioma()
         sitio = self.w["hito_sitio"] = tk.Frame(cuerpo, bg=C["NEGRO"]); sitio.pack(fill="x")
-        card = self.w["hito"] = self.ui["tarjeta"](sitio, padx=18, pady=14)
+        card = self.w["hito"] = self.ui["tarjeta"](sitio, padx=16, pady=10)
         self.ui["etiqueta"](card, t(L, "goal_title"), 8, C.get("ORO_SUAVE", C["ORO"]), "bold").pack(anchor="w")
         self.w["hito_texto"] = self.ui["etiqueta"](card, "", 10, C["BLANCO"], wraplength=520, justify="left")
         self.w["hito_texto"].pack(anchor="w", pady=(6, 10))
@@ -233,7 +233,7 @@ class Tarjetas:
         if h:
             self.w["hito_texto"].config(text=h[0]); self.w["hito_url"] = h[1]
             if not self.w["hito"].winfo_manager():
-                self.w["hito"].pack(fill="x", pady=(12, 0))
+                self.w["hito"].pack(fill="x", pady=(8, 0))
         elif self.w["hito"].winfo_manager():
             self.w["hito"].pack_forget(); encoger(self.w["hito_sitio"])
         self.w["compartir"].config(text=t(L, "share_copied") if time.time() < self.copiado_hasta else t(L, "share") + "  ↗")
