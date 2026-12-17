@@ -1804,15 +1804,18 @@ def ventana():
         w["aviso_txt"] = etiqueta(w["aviso"], "", 10, BLANCO, wraplength=400, justify="left", anchor="w")
         w["aviso_btn"] = boton(w["aviso"], T("diag"), copiar_diagnostico)
 
-        # Números; bajo «Nodos en la red», cuántos entraron en los últimos 7 días.
-        nums = tk.Frame(cuerpo, bg=NEGRO); nums.pack(fill="x", pady=(12, 0))
+        # Números: una sola tarjeta baja con 4 columnas separadas por líneas finas; bajo «Nodos en la red»,
+        # cuántos entraron en los últimos 7 días.
+        nums = tarjeta(cuerpo, padx=6, pady=10); nums.pack(fill="x", pady=(12, 0))
         for i, k in enumerate(("today", "total", "checks", "nodes")):
-            t = tarjeta(nums, padx=12, pady=10); t.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 8, 0))
-            nums.columnconfigure(i, weight=1, uniform="n")
-            w["n_" + k] = tk.Label(t, text="–", bg=PANEL, fg=BLANCO, font=E.Ft(22)); w["n_" + k].pack(anchor="w")
-            etiqueta(t, T(k), 9, GRIS, wraplength=100, justify="left").pack(anchor="w", pady=(2, 0))
+            if i:
+                tk.Frame(nums, bg=NE.BORDE, width=1).grid(row=0, column=2 * i - 1, sticky="ns", pady=4)
+            t = tk.Frame(nums, bg=PANEL, padx=10); t.grid(row=0, column=2 * i, sticky="nw")
+            nums.columnconfigure(2 * i, weight=1, uniform="n")
+            w["n_" + k] = tk.Label(t, text="–", bg=PANEL, fg=BLANCO, font=E.Ft(19)); w["n_" + k].pack(anchor="w")
+            etiqueta(t, T(k), 9, GRIS, wraplength=104, justify="left").pack(anchor="w")
             if k == "nodes":
-                w["semana"] = etiqueta(t, "", 9, VERDE, wraplength=100, justify="left"); w["semana"].pack(anchor="w")
+                w["semana"] = etiqueta(t, "", 9, VERDE, wraplength=104, justify="left"); w["semana"].pack(anchor="w")
 
         # Último hallazgo público.
         h = tarjeta(cuerpo, padx=18, pady=14); h.pack(fill="x", pady=(12, 0))
