@@ -120,6 +120,12 @@ def hito(datos, idioma: str, nodos=None) -> tuple[str, str] | None:
     return texto, enlace if _https_nint(enlace) else _txt(HITO["enlace"], idioma)
 
 
+def encoger(sitio):
+    """Un marco de Tk que se queda sin nada dentro conserva su último tamaño (deja un hueco en la ventana):
+    se le pide 1 píxel para que vuelva a ocupar nada; al meterle algo otra vez crece solo."""
+    sitio.configure(height=1, width=1)
+
+
 def aviso_red(datos, idioma: str, ahora: dt.datetime | None = None) -> tuple[str, str, str] | None:
     """(id, título, texto) del aviso «la red definitiva ya está en marcha», o None (sin aviso o aún no toca)."""
     a = datos.get("aviso_red") if isinstance(datos, dict) else None
@@ -222,17 +228,17 @@ class Tarjetas:
         av = aviso_red(self.datos, L)
         if av and av[0] != self.ajustes().get("aviso_red_visto"):
             self.w["aviso_titulo"].config(text=av[1]); self.w["aviso_texto"].config(text=av[2])
-            if not self.w["aviso"].winfo_ismapped():
+            if not self.w["aviso"].winfo_manager():
                 self.w["aviso"].pack(fill="x", pady=(0, 12))
-        else:
-            self.w["aviso"].pack_forget()
+        elif self.w["aviso"].winfo_manager():
+            self.w["aviso"].pack_forget(); encoger(self.w["aviso_sitio"])
         h = hito(self.datos, L, e.get("nodos_red"))
         if h:
             self.w["hito_texto"].config(text=h[0]); self.w["hito_url"] = h[1]
-            if not self.w["hito"].winfo_ismapped():
+            if not self.w["hito"].winfo_manager():
                 self.w["hito"].pack(fill="x", pady=(12, 0))
-        else:
-            self.w["hito"].pack_forget()
+        elif self.w["hito"].winfo_manager():
+            self.w["hito"].pack_forget(); encoger(self.w["hito_sitio"])
         self.w["compartir"].config(text=t(L, "share_copied") if time.time() < self.copiado_hasta else t(L, "share") + "  ↗")
 
     # ---- acciones
