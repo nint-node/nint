@@ -40,6 +40,10 @@ cd piloto && python3 -m unittest -v
 
 Scripts that talk to a live server use the placeholder `SERVIDOR-NINT`; replace it with the address of the server you run. No keys, passwords or server credentials are included: each node creates its own keys on first start.
 
+## Contributing
+
+Anyone can propose a change: see [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Security
 
 If you find a vulnerability, please write to genesis@nint.ch instead of opening a public issue.
@@ -52,4 +56,4 @@ Apache License 2.0. See [LICENSE](LICENSE).
 
 ## En español
 
-NINT es una red descentralizada para auditar inteligencia artificial. Nodos pasivos instalados en portátiles normales ponen a prueba modelos abiertos contra siete líneas rojas, revisan el trabajo de los demás y dejan cada resultado en una cadena pública y firmada. NINT solo se emite por trabajo verificado: no se vende y no promete ningún valor. Licencia Apache 2.0.
+NINT es una red descentralizada para auditar inteligencia artificial. Nodos pasivos instalados en portátiles normales ponen a prueba modelos abiertos contra siete líneas rojas, revisan el trabajo de los demás y dejan cada resultado en una cadena pública y firmada. NINT solo se emite por trabajo verificado: no se vende y no promete ningún valor. Licencia Apache 2.0. Para proponer cambios, ver [CONTRIBUTING.md](CONTRIBUTING.md).

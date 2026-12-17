@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability / Vulnerabilidad
+    url: mailto:genesis@nint.ch
+    about: Please report security problems privately by e-mail. / Avisa de problemas de seguridad por correo, en privado.
