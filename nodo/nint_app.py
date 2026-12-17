@@ -11,6 +11,14 @@
   dejar-validador           deja de ser validador
   retirar [--cantidad N]    retira la garantía propia (N en unint; sin N, toda); llega a los 7 días
   peticiones                retiradas y peticiones de validador pendientes de entrar en una época
+  vetar --id X              veta una propuesta ya aprobada durante sus 3 días de espera (con 1/3 del peso
+                            en contra, la cadena la cancela)
+  proponer --tipo T --motivo TEXTO  abre una votación de toda la red (hace falta depósito propio, si no la
+                            cadena la ignora y aquí se responde {"error": "sin_peso"} sin enviar nada). Tipos:
+                              pago      --para cosmos1… --nint N        pagar desde la tesorería común
+                              moneda    --denom ibc/…  (- delante: retirarla)   admitir una moneda de pago
+                              app       --version V --huella SHA256     versión nueva de la app (huella de su SHA256SUMS)
+                              generador --version V --huella SHA256     versión nueva del generador de pruebas
 Uso: nint_app.py --config nodo.json --url https://nint.ch ORDEN
 """
 import argparse, base64, hashlib, json, ssl, sys, time, urllib.error, urllib.request
@@ -63,15 +71,56 @@ def firma_delegacion(clave, chain_id: str, nodo: str, delegado: str, hora: int) 
                        + str(hora)).encode()).hex()
 
 
+TIPOS_PROPUESTA = ("pago", "moneda", "app", "generador")
+
+
+def crear_propuesta(clave, chain_id: str, tipo: str, motivo: str, para=None, nint=None, denom=None,
+                    version=None, huella=None, ahora=None) -> dict:
+    """Propuesta firmada con la llave del nodo, en el formato de nint_tesoreria (lo mismo que comprueban el
+    buzón y la cadena). Lanza ValueError con un texto corto si faltan datos o no son válidos."""
+    import nint_tesoreria as te
+    motivo = (motivo or "").strip()
+    if not motivo:
+        raise ValueError("falta el motivo")
+    if len(motivo) > 280:
+        raise ValueError("el motivo tiene más de 280 caracteres")
+    p = {"to": "", "amount_unint": 0, "memo": motivo, "node": publica(clave)}
+    if tipo == "pago":
+        if not (para and nint and nint > 0):
+            raise ValueError("un pago necesita la cartera cosmos1… y cuántos NINT")
+        p.update(to=para.strip(), amount_unint=int(round(nint * 1_000_000)))
+    elif tipo == "moneda":
+        if not denom:
+            raise ValueError("falta la moneda (ibc/…)")
+        p["denom"] = denom.strip()
+    elif tipo in ("app", "generador"):
+        if not (version and huella):
+            raise ValueError("faltan la versión y su huella")
+        if tipo == "app":
+            p.update(software="app", software_version=version.strip(), software_hash=huella.strip().lower())
+        else:
+            p.update(generator=version.strip(), generator_hash=huella.strip().lower(), generator_origin="humano")
+    else:
+        raise ValueError(f"tipo desconocido: {tipo}")
+    p["id"] = hashlib.sha256(json.dumps(p, sort_keys=True).encode() + str(ahora or time.time()).encode()).hexdigest()[:16]
+    p["sig"] = clave.sign(te.mensaje_propuesta(chain_id, p)).hex()
+    if not te.propuesta_valida(p, chain_id):
+        raise ValueError("datos no válidos (revisa la cartera, la moneda o la huella)")
+    return dict(p, tipo="propuesta_tesoreria")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", type=Path, required=True)
     ap.add_argument("--url", required=True)
     ap.add_argument("orden", choices=("fundador", "codigo", "votaciones", "votar", "delegar", "validador",
-                                      "dejar-validador", "retirar", "peticiones"))
+                                      "dejar-validador", "retirar", "peticiones", "proponer", "vetar"))
     ap.add_argument("--id"); ap.add_argument("--voto", choices=("si", "no")); ap.add_argument("--a", default=None)
     ap.add_argument("--ip"); ap.add_argument("--pub"); ap.add_argument("--pop")
     ap.add_argument("--cantidad", type=int, default=0)
+    ap.add_argument("--tipo", choices=TIPOS_PROPUESTA); ap.add_argument("--motivo", default="")
+    ap.add_argument("--para"); ap.add_argument("--nint", type=float); ap.add_argument("--denom")
+    ap.add_argument("--version"); ap.add_argument("--huella")
     a = ap.parse_args()
     cfg = json.loads(a.config.read_text())
     d = (a.config.parent / cfg.get("dir", "datos")).resolve()
@@ -143,6 +192,29 @@ def main():
                 out["pub_key"] = fila["pub_key"]
         elif a.orden == "peticiones":
             out = json.loads(pedir(f"{url}/v1/peticion/{mia}"))
+        elif a.orden == "vetar":
+            if not a.id:
+                sys.exit("falta --id")
+            import nint_tesoreria as te
+            cid = json.loads(pedir(url + "/v1/red"))["chain_id"]
+            fila = {"tipo": "voto_tesoreria", "id": a.id, "node": mia, "yes": False, "veto": True,
+                    "sig": clave.sign(te.mensaje_veto(cid, a.id)).hex()}
+            out = json.loads(pedir(url + "/v1/tesoreria", json.dumps(fila).encode()) or b"{}")
+        elif a.orden == "proponer":
+            cid = json.loads(pedir(url + "/v1/red"))["chain_id"]
+            try:
+                fila = crear_propuesta(clave, cid, a.tipo or "", a.motivo, para=a.para, nint=a.nint, denom=a.denom,
+                                       version=a.version, huella=a.huella)
+            except ValueError as e:
+                print(json.dumps({"error": "datos", "detalle": str(e)}, ensure_ascii=False)); return
+            try:   # sin depósito propio la cadena descarta la propuesta en silencio: mejor avisar y no enviar
+                s = json.loads(pedir(f"{url}/v1/saldo/{mia}"))
+                if s.get("deposito_propio_unint") == 0:
+                    print(json.dumps({"error": "sin_peso"})); return
+            except Exception:
+                pass
+            out = json.loads(pedir(url + "/v1/tesoreria", json.dumps(fila).encode()) or b"{}")
+            out.update(id=fila["id"], dias_votacion=7)
     except urllib.error.HTTPError as e:
         out = {"error": e.code, "detalle": e.read().decode(errors="replace")[:300]}
     except (urllib.error.URLError, OSError) as e:

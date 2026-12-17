@@ -376,6 +376,8 @@ class Buzon:
             ok = te.propuesta_valida(fila, cid)
         elif d.get("tipo") == "voto_tesoreria":
             fila = {k: d.get(k) for k in ("tipo", "id", "node", "yes", "sig")}
+            if d.get("veto") is True:   # veto durante la espera de una propuesta aprobada
+                fila.update(yes=False, veto=True)
             ok = te.voto_valido(fila, cid)
         else:
             return 400, {"error": "tipo desconocido"}
@@ -417,7 +419,8 @@ class Buzon:
                                                                  "generator_hash", "software", "software_version",
                                                                  "software_hash") if k in p}, epoca=r["epoch"]))
             for v in r.get("treasury_votes", []):
-                votos.setdefault(v["id"], {"si": 0, "no": 0})["si" if v["yes"] else "no"] += 1
+                if not v.get("veto"):
+                    votos.setdefault(v["id"], {"si": 0, "no": 0})["si" if v["yes"] else "no"] += 1
         return {"chain_id": self.red()["chain_id"], "propuestas": props, "votos_por_nodo": votos,
                 "nota": "lo que cuenta es el peso de voto; la cadena decide al acabar la semana"}
 
@@ -682,13 +685,15 @@ class Buzon:
         votos = {}
         for r in res:
             for v in r.get("treasury_votes", []):
-                votos.setdefault(v["id"], {}).setdefault(v["node"], v["yes"])
+                if not v.get("veto"):
+                    votos.setdefault(v["id"], {}).setdefault(v["node"], v["yes"])
         # votos aún sin época (los que acaban de llegar al buzón)
         import nint_tesoreria as te
         cid = self.red()["chain_id"]
         for f in (self.datos / "tesoreria").glob("*.json"):
             e = leer_json(f, {}) or {}
-            if e.get("tipo") == "voto_tesoreria" and te.voto_valido({k: e.get(k) for k in ("id", "node", "yes", "sig")}, cid):
+            if e.get("tipo") == "voto_tesoreria" and not e.get("veto") and \
+                    te.voto_valido({k: e.get(k) for k in ("id", "node", "yes", "sig")}, cid):
                 votos.setdefault(e["id"], {}).setdefault(e["node"], e["yes"])
         pesos, cuenta_de, exacto = self.pesos_voto()
         delegs = {k: v["delegado"] for k, v in self.delegaciones_en_cadena(res).items() if v["delegado"]}
