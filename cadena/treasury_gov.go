@@ -38,6 +38,7 @@ import (
 const (
 	treasuryProposalDomain = "NINT:TESORERIA-PROPUESTA:1\x00"
 	treasuryVoteDomain     = "NINT:TESORERIA-VOTO:1\x00"
+	treasuryVetoDomain     = "NINT:TESORERIA-VETO:1\x00"
 	treasuryDenomDomain    = "NINT:TESORERIA-MONEDA:1\x00"
 	treasuryCoinDomain     = "NINT:TESORERIA-PAGO:1\x00"
 	generatorDomain        = "NINT:GENERADOR-PROPUESTA:1\x00"
@@ -46,7 +47,15 @@ const (
 	GeneratorActivationEpochs = 24
 	VotingEpochs              = 168 // una semana de épocas de una hora
 	TimelockEpochs            = 72  // tres días entre aprobar y pagar
-	MaxProposalsPerEpoch      = 20
+	// Veto (decisión de Sebastián, 2026-12-17): durante la espera de TimelockEpochs, una propuesta ya
+	// aprobada se cancela si la vetan cuentas que suman al menos 1/VetoFraction del peso fijado al
+	// proponer. Es la última salida si se aprobó algo dañino con poca gente mirando.
+	VetoFraction = 3
+	// VetoFromEpoch: desde qué época la cadena acepta vetos. Antes, un veto se ignora igual que en los
+	// binarios viejos, así que los validadores pueden actualizarse en cualquier momento anterior sin
+	// que nadie calcule otro estado. Hay que actualizar todos antes de esa época.
+	VetoFromEpoch        uint64 = 168
+	MaxProposalsPerEpoch        = 20
 )
 
 // TreasuryAddress es la cuenta de la tesorería: sin clave privada, solo la mueve una propuesta aprobada.
@@ -78,6 +87,7 @@ type TreasuryVote struct {
 	ID   string `json:"id"`
 	Node string `json:"node"`
 	Yes  bool   `json:"yes"`
+	Veto bool   `json:"veto,omitempty"` // veto durante la espera (firma con treasuryVetoMessage; Yes no cuenta)
 	Sig  string `json:"sig"`
 }
 
@@ -95,9 +105,10 @@ type proposalState struct {
 	SoftVer  string            `json:"software_version,omitempty"`
 	SoftHash string            `json:"software_hash,omitempty"`
 	Opened   uint64            `json:"opened"`
-	Weights  map[string]uint64 `json:"weights"` // cuenta hex -> peso, fijado al proponer
-	Votes    map[string]bool   `json:"votes"`   // cuenta hex -> sí/no
-	Status   string            `json:"status"`  // voting | approved | paid | rejected | expired
+	Weights  map[string]uint64 `json:"weights"`          // cuenta hex -> peso, fijado al proponer
+	Votes    map[string]bool   `json:"votes"`            // cuenta hex -> sí/no
+	Vetoes   map[string]bool   `json:"vetoes,omitempty"` // cuentas que vetaron durante la espera
+	Status   string            `json:"status"`           // voting | approved | paid | rejected | expired | vetoed
 	Approved uint64            `json:"approved,omitempty"`
 }
 
@@ -126,6 +137,38 @@ func treasuryVoteMessage(chainID, id string, yes bool) []byte {
 		v = "si"
 	}
 	return []byte(treasuryVoteDomain + chainID + "\x00" + id + "\x00" + v)
+}
+
+func treasuryVetoMessage(chainID, id string) []byte {
+	return []byte(treasuryVetoDomain + chainID + "\x00" + id)
+}
+
+// applyVeto apunta el veto de una cuenta con peso (el fijado al proponer) y cancela la propuesta si
+// los vetos llegan a 1/VetoFraction del peso. Devuelve si cambió algo.
+func (e Engine) applyVeto(ctx sdk.Context, epoch uint64, p *proposalState, v TreasuryVote) bool {
+	if epoch < VetoFromEpoch || p.Status != "approved" || epoch >= p.Approved+TimelockEpochs {
+		return false
+	}
+	a := hex.EncodeToString(e.rewardAccount(ctx, v.Node))
+	if p.Vetoes[a] || p.Weights[a] == 0 || !verifyNodeSig(v.Node, treasuryVetoMessage(ctx.ChainID(), v.ID), v.Sig) {
+		return false
+	}
+	if p.Vetoes == nil {
+		p.Vetoes = map[string]bool{}
+	}
+	p.Vetoes[a] = true
+	var total, vetoed uint64
+	for acc, w := range p.Weights {
+		total += w
+		if p.Vetoes[acc] {
+			vetoed += w
+		}
+	}
+	if VetoFraction*vetoed >= total {
+		p.Status = "vetoed"
+		ctx.EventManager().EmitEvent(sdk.NewEvent("nint_treasury_vetoed", sdk.NewAttribute("id", v.ID)))
+	}
+	return true
 }
 
 func getProposal(store storetypes.KVStore, id string) (proposalState, bool) {
@@ -192,6 +235,12 @@ func (e Engine) applyTreasury(ctx sdk.Context, epoch uint64, proposals []Treasur
 	}
 	for _, v := range votes {
 		p, ok := getProposal(store, v.ID)
+		if ok && v.Veto {
+			if e.applyVeto(ctx, epoch, &p, v) {
+				setProposal(store, v.ID, p)
+			}
+			continue
+		}
 		if !ok || p.Status != "voting" || epoch >= p.Opened+VotingEpochs {
 			continue
 		}

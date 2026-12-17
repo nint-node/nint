@@ -51,5 +51,24 @@ class Proponer(unittest.TestCase):
             A.crear_propuesta(self.k, CHAIN, "moneda", "x" * 281, denom="ibc/ABC123")
 
 
+class Veto(Proponer):
+    def veto(self, id_="p1", chain=CHAIN):
+        return {"tipo": "voto_tesoreria", "id": id_, "node": publica(self.k), "yes": False, "veto": True,
+                "sig": self.k.sign(te.mensaje_veto(chain, id_)).hex()}
+
+    def test_veto_aceptado_y_separado_del_voto(self):
+        self.assertEqual(self.b.tesoreria(self.veto())[0], 200)
+        self.assertEqual(self.b.tesoreria(self.veto(chain="otra"))[0], 400)
+        voto = {"tipo": "voto_tesoreria", "id": "p1", "node": publica(self.k), "yes": True,
+                "sig": self.k.sign(te.mensaje_voto(CHAIN, "p1", True)).hex()}
+        falso = dict(voto, veto=True)            # firma de voto presentada como veto
+        self.assertFalse(te.voto_valido(falso, CHAIN))
+        props, votos = te.para_la_epoca([voto, self.veto(), falso], CHAIN, [])
+        self.assertEqual(sorted(bool(v.get("veto")) for v in votos), [False, True])
+        # ya en una época: no se repite, pero el veto no tapa al voto ni al revés
+        props, votos = te.para_la_epoca([voto, self.veto()], CHAIN, [{"treasury_votes": [dict(voto)]}])
+        self.assertEqual([bool(v.get("veto")) for v in votos], [True])
+
+
 if __name__ == "__main__":
     unittest.main()
