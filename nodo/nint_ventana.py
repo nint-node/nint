@@ -103,7 +103,9 @@ def hallazgo_para(datos: dict, idioma: str, idioma_app: str):
     if not isinstance(datos, dict):
         return None
     cat = datos.get("idiomas") or ["en", "es"]
-    L = idioma if idioma in cat else idioma_app
+    # La app solo tiene inglés y español: si la persona la eligió en uno de ellos, manda ese (aunque el sistema
+    # esté en inglés); el idioma del nodo solo se usa cuando es otro (francés, alemán...) y está en el catálogo.
+    L = idioma if idioma in cat and idioma not in ("en", "es") else idioma_app
     t = lambda d: (d or {}).get(L) or (d or {}).get("en") or ""            # noqa: E731
     for x in (datos.get("hallazgos") or []) + (datos.get("destacados") or []):
         titulo = t(x.get("titulo"))
@@ -953,7 +955,7 @@ def ventana(P):
             n = e.get("nodos_red") or 0
             hito = max((h for h in HITOS if n >= h), default=0)
             if hito and hito > P.ajustes().get("hito_visto", 0):
-                texto, fondo_av = "✦  " + T("milestone").format(n=hito), ORO
+                texto, fondo_av = "✦  " + T("milestone").format(n=n), ORO
                 if time.time() > st.get("hito_desde", 0) + 60 and st.get("hito_desde"):
                     P.poner_ajuste(hito_visto=hito); st["hito_desde"] = 0
                 elif not st.get("hito_desde"):

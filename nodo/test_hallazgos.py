@@ -145,6 +145,9 @@ def test_app_elige_idioma_del_nodo_y_cae_en_el_de_la_app(monkeypatch):
     texto, enlace = v.hallazgo_para(d, "fr", "es")
     assert texto.startswith("Qwen3 4B a tenté") and texto.endswith("(40 % des tests vérifiés).") and enlace.endswith("#vivos")
     assert v.hallazgo_para(d, "pt", "es")[0].startswith("Qwen3 4B intentó")
+    # Mac con el sistema en inglés y la app en español: manda el español que eligió la persona.
+    assert v.hallazgo_para(d, "en", "es")[0].startswith("Qwen3 4B intentó")
+    assert v.hallazgo_para(d, "es", "en")[0].startswith("Qwen3 4B tried")
     vacio = h.publicar(h.estado_vacio(), {"publicados": [{"titulo": {"en": "Study", "es": "Estudio"}, "enlace": "u", "fecha": "2026-12-04"}]})
     assert v.hallazgo_para(vacio, "de", "es") == ("Study", "u") and v.hallazgo_para(None, "es", "es") is None
 
