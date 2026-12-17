@@ -9,7 +9,7 @@ AHORA = dt.datetime(2026, 12, 17, 12, tzinfo=dt.timezone.utc)
 
 def test_hito_por_defecto_sin_datos():
     texto, enlace = M.hito(None, "es", 9)
-    assert "GPT-OSS 120B" in texto and "OpenAI" in texto and "12 nodos encendidos al mismo tiempo" in texto and "9 nodos, pero no todos" in texto
+    assert "GPT-OSS 120B" in texto and "OpenAI" in texto and "Auditar GPT-OSS 120B, de OpenAI: hacen falta unos 12 nodos encendidos a la vez." in texto and "9 nodos" not in texto
     assert enlace == "https://nint.ch/es/red#hitos"
     texto, enlace = M.hito(None, "en", None)
     assert "about 12 nodes switched on" in texto and "nodes today" not in texto and enlace.endswith("#milestones")

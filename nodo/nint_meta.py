@@ -33,9 +33,8 @@ COMPARTIR = {"en": "https://nint.ch/node", "es": "https://nint.ch/es/nodo"}
 TEXTOS = {
     "en": {
         "goal_title": "NEXT GOAL",
-        "goal": "Audit {m}{by}. It takes about {n} nodes switched on at the same time.",
+        "goal": "Audit {m}{by}: it takes about {n} nodes switched on at the same time.",
         "goal_by": ", by {e}",
-        "goal_now": "The network has {k} nodes today, but not all of them are on at once.",
         "goal_invite": "Invite anyone you like: every new computer brings the goal closer.",
         "goal_see": "See all the goals",
         "share": "Share", "share_copy": "Copy message", "share_copied": "Message copied", "share_email": "Email",
@@ -51,9 +50,8 @@ TEXTOS = {
     },
     "es": {
         "goal_title": "PRÓXIMA META",
-        "goal": "Auditar {m}{by}. Para eso hacen falta unos {n} nodos encendidos al mismo tiempo.",
+        "goal": "Auditar {m}{by}: hacen falta unos {n} nodos encendidos a la vez.",
         "goal_by": ", de {e}",
-        "goal_now": "Hoy la red tiene {k} nodos, pero no todos están encendidos a la vez.",
         "goal_invite": "Invita a quien quieras: cada computadora nueva acerca la meta.",
         "goal_see": "Ver todas las metas",
         "share": "Compartir", "share_copy": "Copiar mensaje", "share_copied": "Mensaje copiado", "share_email": "Correo",
@@ -113,8 +111,7 @@ def hito(datos, idioma: str, nodos=None) -> tuple[str, str] | None:
         modelo, n = h["modelo"], h["laptops"]
     emp = _txt(h.get("empresa"), idioma)
     texto = t(idioma, "goal").format(m=modelo, by=t(idioma, "goal_by").format(e=emp) if emp else "", n=n)
-    if isinstance(nodos, int) and not isinstance(nodos, bool) and nodos > 0:
-        texto += " " + t(idioma, "goal_now").format(k=nodos)
+    # El número de nodos de hoy ya sale en la ventana (cifra y franja): aquí no se repite.
     texto += "\n" + t(idioma, "goal_invite")
     enlace = _txt(h.get("enlace"), idioma)
     return texto, enlace if _https_nint(enlace) else _txt(HITO["enlace"], idioma)
