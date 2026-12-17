@@ -187,21 +187,26 @@ class Tarjetas:
         tk, C = self.tk, self.ui["colores"]
         L = self.idioma()
         sitio = self.w["aviso_sitio"] = tk.Frame(cuerpo, bg=C["NEGRO"]); sitio.pack(fill="x")
-        card = self.w["aviso"] = tk.Frame(sitio, bg=C["PANEL"], highlightthickness=1, highlightbackground=C["ORO"],
-                                          padx=14, pady=10)
+        if self.ui.get("estilo"):                       # tarjeta redondeada con borde dorado (nint_estilo)
+            card = self.w["aviso"] = self.ui["tarjeta"](sitio, borde=self.ui["estilo"].mezcla_oro, padx=18, pady=14)
+        else:
+            card = self.w["aviso"] = tk.Frame(sitio, bg=C["PANEL"], highlightthickness=1, highlightbackground=C["ORO"],
+                                              padx=14, pady=10)
         self.w["aviso_titulo"] = self.ui["etiqueta"](card, "", 11, C["ORO"], "bold"); self.w["aviso_titulo"].pack(anchor="w")
+        if self.ui.get("estilo"):
+            self.w["aviso_titulo"].configure(font=self.ui["estilo"].Ft(16, "normal"))
         self.w["aviso_texto"] = self.ui["etiqueta"](card, "", 10, C["BLANCO"], wraplength=640, justify="left")
-        self.w["aviso_texto"].pack(anchor="w", pady=(4, 6))
+        self.w["aviso_texto"].pack(anchor="w", pady=(4, 10))
         self.ui["boton"](card, t(L, "live_ok"), self.cerrar_aviso, primario=True).pack(anchor="w")
 
     def montar_hito(self, cuerpo):
         tk, C = self.tk, self.ui["colores"]
         L = self.idioma()
         sitio = self.w["hito_sitio"] = tk.Frame(cuerpo, bg=C["NEGRO"]); sitio.pack(fill="x")
-        card = self.w["hito"] = self.ui["tarjeta"](sitio, padx=14, pady=10)
+        card = self.w["hito"] = self.ui["tarjeta"](sitio, padx=18, pady=14)
         self.ui["etiqueta"](card, t(L, "goal_title"), 8, C.get("ORO_SUAVE", C["ORO"]), "bold").pack(anchor="w")
         self.w["hito_texto"] = self.ui["etiqueta"](card, "", 10, C["BLANCO"], wraplength=640, justify="left")
-        self.w["hito_texto"].pack(anchor="w", pady=(2, 6))
+        self.w["hito_texto"].pack(anchor="w", pady=(6, 10))
         fila = tk.Frame(card, bg=C["PANEL"]); fila.pack(fill="x")
         self.w["compartir"] = self.ui["boton"](fila, t(L, "share") + "  ↗", self.abrir_menu, primario=True)
         self.w["compartir"].pack(side="left")
@@ -250,7 +255,7 @@ class Tarjetas:
     def abrir_menu(self):
         L = self.idioma()
         texto, url = self.mensaje()
-        m = self.tk.Menu(self.r, tearoff=0)
+        m = self.ui["estilo"].menu(self.r) if self.ui.get("estilo") else self.tk.Menu(self.r, tearoff=0)
         m.add_command(label=t(L, "share_copy"), command=self.copiar)
         m.add_separator()
         for nombre, direccion in destinos(L, texto, url):

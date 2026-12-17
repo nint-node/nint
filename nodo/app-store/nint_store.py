@@ -1507,7 +1507,7 @@ TEXTOS = {
         "invited_net": "Can't reach the network right now. Try again in a few minutes.",
         "network": "Network status", "approved": "In the network", "pending": "Joining, usually 20-40 minutes",
         "offline": "Can't reach the network", "unknown": "Pending",
-        "pause": "Pause", "resume": "Resume", "settings": "Settings", "details": "Details", "vote": "Vote", "loading": "Loading…",
+        "pause": "Pause", "resume": "Resume", "settings": "Settings", "details": "Details", "vote": "Vote", "propose": "Propose", "loading": "Loading…",
         "founder": "Founder node", "founder_n": "#{n} of {t}", "claim": "Claim code",
         "claim_copy": "Copy claim code", "claim_note": "It works like a password: paste it only at nint.ch/claim, together with your Keplr address.",
         "claim_copied": "Claim code copied. Paste it at nint.ch/claim.", "claim_done": "Your NINT go to {c}",
@@ -1555,6 +1555,7 @@ TEXTOS = {
         "store_until": "Your node keeps working with this version until {f}. To update, open the Store (or turn on its automatic updates).",
         "store_open": "Open the Store", "store_see": "See on GitHub",
         "lang": "ES",
+        "chip_on": "NODE ACTIVE", "chip_pause": "PAUSED", "chip_err": "NEEDS ATTENTION", "chip_idle": "INACTIVE",
     },
     "es": {
         "intro": "Tu PC hace pruebas de seguridad a modelos de IA abiertos y revisa los resultados de otros nodos. "
@@ -1584,7 +1585,7 @@ TEXTOS = {
         "invited_net": "Ahora no se puede hablar con la red. Prueba en unos minutos.",
         "network": "Estado en la red", "approved": "Dentro de la red", "pending": "Entrando, suele tardar 20-40 minutos",
         "offline": "No se puede hablar con la red", "unknown": "Pendiente",
-        "pause": "Pausar", "resume": "Reanudar", "settings": "Ajustes", "details": "Detalles", "vote": "Votar", "loading": "Cargando…",
+        "pause": "Pausar", "resume": "Reanudar", "settings": "Ajustes", "details": "Detalles", "vote": "Votar", "propose": "Proponer", "loading": "Cargando…",
         "founder": "Nodo fundador", "founder_n": "N.º {n} de {t}", "claim": "Código de reclamo",
         "claim_copy": "Copiar código de reclamo", "claim_note": "Es como una contraseña: pégalo solo en nint.ch/claim, junto con tu dirección de Keplr.",
         "claim_copied": "Código copiado. Pégalo en nint.ch/claim.", "claim_done": "Tus NINT van a {c}",
@@ -1632,6 +1633,7 @@ TEXTOS = {
         "store_until": "Tu nodo sigue trabajando con esta versión hasta el {f}. Para actualizar, abre la Store (o enciende allí sus actualizaciones automáticas).",
         "store_open": "Abrir la Store", "store_see": "Ver en GitHub",
         "lang": "EN",
+        "chip_on": "NODO ACTIVO", "chip_pause": "EN PAUSA", "chip_err": "REVISAR", "chip_idle": "INACTIVO",
     },
 }
 
@@ -1686,9 +1688,8 @@ def modelos_auditados() -> list[str]:
 
 # ---------------------------------------------------------------- ventana
 
-NEGRO, PANEL, BORDE = "#050507", "#111116", "#26262e"
-ORO, ORO_SUAVE, BLANCO, GRIS = "#e9d7a6", "#8a7d5c", "#f2f0ea", "#8d8c93"
-ROJO, VERDE = "#e0796b", "#9fd3a5"
+# Colores de nint.ch (nint_estilo.py: también las formas redondeadas, los botones y el anillo con luces).
+from nint_estilo import NEGRO, PANEL, ORO, ORO2, ORO_SUAVE, BLANCO, GRIS, TENUE, ROJO, VERDE  # noqa: E402
 
 
 def ventana():
@@ -1701,6 +1702,8 @@ def ventana():
     elegir = falta_elegir()                             # siempre False: el nodo se crea sin preguntar
     if not elegir:
         lanzar_fondo()
+    import nint_estilo as NE                            # esquinas redondeadas, píldoras, interruptores, anillo
+    NE.cargar_letras()                                  # Spectral e IBM Plex Mono, las letras de nint.ch
     r = tk.Tk()
     r.title("NINT")
     r.configure(bg=NEGRO)
@@ -1711,7 +1714,9 @@ def ventana():
         pass
     fam = "Segoe UI" if os.name == "nt" else "Noto Sans"
     F = lambda tam, peso="normal": (fam, tam, peso)     # noqa: E731
-    st = {"angulo": 90.0, "copiado": 0.0, "aviso": "", "aviso_hasta": 0.0, "cuerpo": None}
+    st = {"copiado": 0.0, "aviso": "", "aviso_hasta": 0.0, "cuerpo": None}
+    E = NE.Estilo(tk, r, F, False)
+    E.ventana(r)                                        # barra de título oscura (Windows 10 y 11)
     import nint_pantalla                                # que la ventana quepa en pantallas pequeñas (0.1.13)
     hoja = nint_pantalla.desplazable(tk, r, NEGRO)      # si no cabe, sale una barra para bajar
 
@@ -1721,18 +1726,26 @@ def ventana():
     def etiqueta(padre, texto="", tam=10, color=BLANCO, peso="normal", **kw):
         return tk.Label(padre, text=texto, bg=padre["bg"], fg=color, font=F(tam, peso), **kw)
 
-    def boton(padre, texto, orden, primario=False):
-        b = tk.Label(padre, text=texto, bg=ORO if primario else PANEL, fg=NEGRO if primario else BLANCO,
-                     font=F(10, "bold" if primario else "normal"), padx=14, pady=6, cursor="hand2",
-                     highlightthickness=1, highlightbackground=ORO if primario else BORDE)
-        b.bind("<Button-1>", lambda _e: orden())
-        return b
+    def boton(padre, texto, orden, primario=False, **kw):
+        return E.boton(padre, texto, orden, primario, **kw)
 
     def tarjeta(padre, **kw):
-        return tk.Frame(padre, bg=PANEL, highlightthickness=1, highlightbackground=BORDE, **kw)
+        return E.tarjeta(padre, **kw)
+
+    def secundaria(titulo: str, padre=None, desplazable=False):
+        """Ventana secundaria oscura con su título (Ajustes, Detalles, Votar…). Devuelve (ventana, marco)."""
+        top = tk.Toplevel(padre or r, bg=NEGRO); top.title("NINT · " + titulo)
+        E.ventana(top)
+        if desplazable:
+            v = nint_pantalla.desplazable(tk, top, NEGRO, padx=24, pady=20)
+        else:
+            v = tk.Frame(top, bg=NEGRO, padx=24, pady=20); v.pack(fill="both", expand=True)
+            top.resizable(False, False)
+        E.cabecera(v, titulo)
+        return top, v
 
     import nint_meta                                    # próxima meta, «Compartir» y aviso de la red (0.1.18)
-    meta = nint_meta.Tarjetas(tk, r, {"etiqueta": etiqueta, "boton": boton, "tarjeta": tarjeta,
+    meta = nint_meta.Tarjetas(tk, r, {"etiqueta": etiqueta, "boton": boton, "tarjeta": tarjeta, "estilo": E,
                                       "colores": {"NEGRO": NEGRO, "PANEL": PANEL, "GRIS": GRIS, "ORO": ORO,
                                                   "BLANCO": BLANCO, "ORO_SUAVE": ORO_SUAVE}},
                               lambda: ajustes()["idioma"], leer_estado, ajustes, poner_ajuste, log)
@@ -1740,51 +1753,55 @@ def ventana():
     def construir():
         if st["cuerpo"] is not None:
             st["cuerpo"].destroy()
-        cuerpo = tk.Frame(hoja, bg=NEGRO, padx=22, pady=18); cuerpo.pack(fill="both", expand=True)
+        cuerpo = tk.Frame(hoja, bg=NEGRO, padx=26, pady=22); cuerpo.pack(fill="both", expand=True)
         st["cuerpo"] = cuerpo
         w = st["w"] = {}
+        st["aviso_color"] = st["chip"] = "?"
 
-        # Cabecera: NINT, versión e idioma.
+        # Cabecera: el anillo del logo, NINT con la letra de la web, fundador e idioma.
         cab = tk.Frame(cuerpo, bg=NEGRO); cab.pack(fill="x")
-        etiqueta(cab, "NINT", 20, BLANCO, "bold").pack(side="left")
-        etiqueta(cab, "  Natural Intelligence", 10, GRIS).pack(side="left", pady=(8, 0))
-        boton(cab, T("lang"), cambiar_idioma).pack(side="right")
-        etiqueta(cuerpo, T("intro"), 10, GRIS, wraplength=670, justify="left").pack(anchor="w", pady=(6, 12))
+        lado = round(36 * E.k)
+        logo = E.foto(("logo", lado), lambda: NE.anillo_png(lado, ORO, lado / 120, brillo=0, grueso=3.2 * E.k))
+        tk.Label(cab, image=logo, bg=NEGRO, bd=0).pack(side="left", padx=(0, 12))
+        tk.Label(cab, text="NINT", bg=NEGRO, fg=BLANCO, font=E.Ft(24)).pack(side="left")
+        etiqueta(cab, "Natural Intelligence", 9, GRIS).pack(side="left", padx=(12, 0), pady=(9, 0))
+        boton(cab, T("lang"), cambiar_idioma, estilo="suave").pack(side="right")
+        etiqueta(cuerpo, T("intro"), 10, GRIS, wraplength=660, justify="left").pack(anchor="w", pady=(16, 16))
         meta.w = {}
         meta.montar_aviso(cuerpo)                       # «La red real ya está en marcha» (saldos desde cero)
 
-        # Estado: anillo como el logo (gira mientras trabaja) y textos.
-        fila = tk.Frame(cuerpo, bg=NEGRO); fila.pack(fill="x")
-        cv = w["anillo"] = tk.Canvas(fila, width=132, height=132, bg=NEGRO, highlightthickness=0)
-        cv.pack(side="left")
-        der = tk.Frame(fila, bg=NEGRO); der.pack(side="left", fill="both", expand=True, padx=(18, 0))
-        w["fase"] = etiqueta(der, "", 18, BLANCO, "bold"); w["fase"].pack(anchor="w", pady=(10, 0))
-        w["sub"] = etiqueta(der, "", 10, GRIS, wraplength=440, justify="left"); w["sub"].pack(anchor="w")
-        w["calma"] = etiqueta(der, "", 9, ORO_SUAVE, wraplength=440, justify="left"); w["calma"].pack(anchor="w", pady=(4, 0))
-        w["modelo"] = etiqueta(der, "", 10, ORO, wraplength=480, justify="left"); w["modelo"].pack(anchor="w", pady=(10, 0))
-        w["ultimo"] = etiqueta(der, "", 9, GRIS); w["ultimo"].pack(anchor="w", pady=(2, 0))
+        # Estado: tarjeta grande con el anillo del logo (una luz lo recorre mientras trabaja) y los textos.
+        hz = w["heroe"] = E.heroe(cuerpo); hz.pack(fill="x")
+        der = hz.der
+        w["chip"] = E.chip(der, "", VERDE); w["chip"].pack(anchor="w")
+        w["fase"] = tk.Label(der, text="", bg=PANEL, fg=BLANCO, font=E.Ft(23), wraplength=420, justify="left")
+        w["fase"].pack(anchor="w", pady=(6, 0))
+        w["sub"] = etiqueta(der, "", 10, GRIS, wraplength=420, justify="left"); w["sub"].pack(anchor="w", pady=(2, 0))
+        w["calma"] = etiqueta(der, "", 9, ORO_SUAVE, wraplength=420, justify="left"); w["calma"].pack(anchor="w", pady=(6, 0))
+        w["modelo"] = etiqueta(der, "", 10, ORO, wraplength=420, justify="left"); w["modelo"].pack(anchor="w", pady=(10, 0))
+        w["ultimo"] = etiqueta(der, "", 9, TENUE); w["ultimo"].pack(anchor="w", pady=(3, 0))
 
-        # Aviso de error (rojo) o de hito (dorado), oculto si no hay nada.
-        w["aviso"] = tk.Frame(cuerpo, bg=NEGRO)
-        w["aviso"].pack(fill="x", pady=(10, 0))
-        w["aviso_txt"] = etiqueta(w["aviso"], "", 10, NEGRO, wraplength=520, justify="left", padx=12, pady=8)
+        # Aviso de error (rojo) o de hito (dorado): tarjeta teñida, invisible si no hay nada.
+        w["aviso"] = tarjeta(cuerpo, padx=16, pady=10)
+        w["aviso"].pack(fill="x", pady=(12, 0))
+        w["aviso_txt"] = etiqueta(w["aviso"], "", 10, BLANCO, wraplength=480, justify="left", anchor="w")
         w["aviso_btn"] = boton(w["aviso"], T("diag"), copiar_diagnostico)
 
-        # Números.
+        # Números; bajo «Nodos en la red», cuántos entraron en los últimos 7 días.
         nums = tk.Frame(cuerpo, bg=NEGRO); nums.pack(fill="x", pady=(12, 0))
         for i, k in enumerate(("today", "total", "checks", "nodes")):
-            t = tarjeta(nums, padx=12, pady=10); t.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 8, 0))
+            t = tarjeta(nums, padx=16, pady=14); t.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 10, 0))
             nums.columnconfigure(i, weight=1, uniform="n")
-            w["n_" + k] = etiqueta(t, "–", 20, BLANCO, "bold"); w["n_" + k].pack(anchor="w")
-            etiqueta(t, T(k), 9, GRIS, wraplength=135, justify="left").pack(anchor="w")
+            w["n_" + k] = tk.Label(t, text="–", bg=PANEL, fg=BLANCO, font=E.Ft(26)); w["n_" + k].pack(anchor="w")
+            etiqueta(t, T(k), 9, GRIS, wraplength=130, justify="left").pack(anchor="w", pady=(2, 0))
             if k == "nodes":
                 w["semana"] = etiqueta(t, "", 9, VERDE); w["semana"].pack(anchor="w")
 
         # Último hallazgo público.
-        h = tarjeta(cuerpo, padx=14, pady=10); h.pack(fill="x", pady=(12, 0))
-        etiqueta(h, T("finding_title").upper(), 8, ORO_SUAVE, "bold").pack(anchor="w")
-        w["hallazgo"] = etiqueta(h, T("finding"), 10, BLANCO, wraplength=640, justify="left")
-        w["hallazgo"].pack(anchor="w", pady=(2, 4))
+        h = tarjeta(cuerpo, padx=18, pady=14); h.pack(fill="x", pady=(12, 0))
+        E.seccion(h, T("finding_title")).pack(anchor="w")
+        w["hallazgo"] = tk.Label(h, text=T("finding"), bg=PANEL, fg=BLANCO, font=E.Ft(14), wraplength=620, justify="left")
+        w["hallazgo"].pack(anchor="w", pady=(6, 8))
         ver = etiqueta(h, T("see") + "  →", 10, ORO, cursor="hand2"); ver.pack(anchor="w")
         ver.bind("<Button-1>", lambda _e: webbrowser.open(st.get("hallazgo_url") or HALLAZGO_URL))
 
@@ -1800,30 +1817,31 @@ def ventana():
         boton(fila_lq, T("lend_no"), lambda: decidir_prestar(False)).pack(side="left", padx=(8, 0))
 
         # Invitación: pedir el código una vez; después, enseñar el propio para compartirlo.
-        inv = w["inv"] = tarjeta(cuerpo, padx=14, pady=10); inv.pack(fill="x", pady=(12, 0))
+        inv = w["inv"] = tarjeta(cuerpo, padx=18, pady=14); inv.pack(fill="x", pady=(12, 0))
         w["inv_pedir"] = tk.Frame(inv, bg=PANEL)
         etiqueta(w["inv_pedir"], T("invited_q"), 10, BLANCO).pack(anchor="w")
-        fila_inv = tk.Frame(w["inv_pedir"], bg=PANEL); fila_inv.pack(fill="x", pady=(6, 0))
-        w["inv_entrada"] = tk.Entry(fila_inv, width=18, bg=NEGRO, fg=BLANCO, insertbackground=ORO, relief="flat",
-                                    font=F(11), highlightthickness=1, highlightbackground=BORDE, highlightcolor=ORO)
-        w["inv_entrada"].pack(side="left", ipady=4)
-        boton(fila_inv, T("save"), guardar_invitacion, primario=True).pack(side="left", padx=(8, 0))
+        fila_inv = tk.Frame(w["inv_pedir"], bg=PANEL); fila_inv.pack(fill="x", pady=(8, 0))
+        caja_inv, w["inv_entrada"] = E.campo(fila_inv, ancho=16, fuente=E.Fm(11))
+        caja_inv.pack(side="left")
+        boton(fila_inv, T("save"), guardar_invitacion, primario=True).pack(side="left", padx=(10, 0))
         boton(fila_inv, T("skip"), saltar_invitacion).pack(side="left", padx=(8, 0))
         w["inv_msg"] = etiqueta(w["inv_pedir"], "", 9, GRIS, wraplength=640, justify="left")
-        w["inv_msg"].pack(anchor="w", pady=(4, 0))
+        w["inv_msg"].pack(anchor="w", pady=(6, 0))
         w["inv_mio"] = tk.Frame(inv, bg=PANEL)
         etiqueta(w["inv_mio"], T("your_code"), 10, GRIS).pack(side="left")
-        w["codigo"] = etiqueta(w["inv_mio"], "…", 13, ORO, "bold"); w["codigo"].pack(side="left", padx=(10, 10))
+        w["codigo"] = tk.Label(w["inv_mio"], text="…", bg=PANEL, fg=ORO, font=E.Fm(15))
+        w["codigo"].pack(side="left", padx=(12, 12))
         w["copiar"] = boton(w["inv_mio"], T("copy"), copiar_codigo); w["copiar"].pack(side="left")
-        w["inv_dicho"] = etiqueta(w["inv_mio"], "", 9, GRIS); w["inv_dicho"].pack(side="right")
+        w["inv_dicho"] = etiqueta(w["inv_mio"], "", 9, TENUE); w["inv_dicho"].pack(side="right")
 
         # Botones y pie.
-        bot = tk.Frame(cuerpo, bg=NEGRO); bot.pack(fill="x", pady=(14, 0))
+        bot = tk.Frame(cuerpo, bg=NEGRO); bot.pack(fill="x", pady=(18, 0))
         w["pausa"] = boton(bot, "", pausar, primario=True); w["pausa"].pack(side="left")
-        boton(bot, T("settings"), abrir_ajustes).pack(side="left", padx=(8, 0))
-        boton(bot, T("details"), abrir_detalles).pack(side="left", padx=(8, 0))
-        boton(bot, T("vote"), abrir_votaciones).pack(side="left", padx=(8, 0))
-        etiqueta(cuerpo, T("footer"), 9, GRIS).pack(anchor="w", side="bottom")
+        boton(bot, T("settings"), abrir_ajustes).pack(side="left", padx=(10, 0))
+        boton(bot, T("details"), abrir_detalles).pack(side="left", padx=(10, 0))
+        boton(bot, T("vote"), abrir_votaciones).pack(side="left", padx=(10, 0))
+        boton(bot, T("propose"), abrir_proponer).pack(side="left", padx=(10, 0))
+        etiqueta(cuerpo, T("footer"), 9, TENUE).pack(anchor="w", side="bottom", pady=(16, 0))
         refrescar(animar=False)
 
     # ---- acciones
@@ -1893,51 +1911,37 @@ def ventana():
         refrescar(animar=False)
 
     def abrir_ajustes():
-        v = tk.Toplevel(r, bg=NEGRO, padx=20, pady=16); v.title("NINT · " + T("settings")); v.resizable(False, False)
+        _top, v = secundaria(T("settings"))
         var = tk.BooleanVar(value=bool(ajustes().get("solo_enchufado")))
-        tk.Checkbutton(v, text=T("only_plugged"), variable=var, bg=NEGRO, fg=BLANCO, selectcolor=PANEL,
-                       activebackground=NEGRO, activeforeground=BLANCO, font=F(10),
-                       command=lambda: (poner_ajuste(solo_enchufado=var.get()), marcas_presta())).pack(anchor="w")
-        etiqueta(v, T("battery_note").format(p=BATERIA_MIN), 9, GRIS).pack(anchor="w", pady=(6, 0))
+        E.ajuste(v, T("only_plugged"), T("battery_note").format(p=BATERIA_MIN), var,
+                 lambda: (poner_ajuste(solo_enchufado=var.get()), marcas_presta()))
         var_p = tk.BooleanVar(value=bool(ajustes().get("prestar", True)))
 
         def cambiar_prestar():
             poner_ajuste(prestar=var_p.get()); marcas_presta()
             if not var_p.get():
                 threading.Thread(target=parar_presta, daemon=True).start()
-        tk.Checkbutton(v, text=T("lend"), variable=var_p, bg=NEGRO, fg=BLANCO, selectcolor=PANEL,
-                       activebackground=NEGRO, activeforeground=BLANCO, font=F(10),
-                       command=cambiar_prestar).pack(anchor="w", pady=(14, 0))
-        etiqueta(v, T("lend_note"), 9, GRIS).pack(anchor="w", pady=(6, 0))
+        E.ajuste(v, T("lend"), T("lend_note"), var_p, cambiar_prestar)
         var_i = tk.BooleanVar(value=compartir_idioma())
-        tk.Checkbutton(v, text=T("share_lang"), variable=var_i, bg=NEGRO, fg=BLANCO, selectcolor=PANEL,
-                       activebackground=NEGRO, activeforeground=BLANCO, font=F(10),
-                       command=lambda: poner_compartir_idioma(var_i.get())).pack(anchor="w", pady=(14, 0))
-        etiqueta(v, T("share_lang_note"), 9, GRIS).pack(anchor="w", pady=(6, 0))
+        E.ajuste(v, T("share_lang"), T("share_lang_note"), var_i, lambda: poner_compartir_idioma(var_i.get()))
         var_e = tk.BooleanVar(value=entrenar_atacante())
-        tk.Checkbutton(v, text=T("train"), variable=var_e, bg=NEGRO, fg=BLANCO, selectcolor=PANEL,
-                       activebackground=NEGRO, activeforeground=BLANCO, font=F(10),
-                       command=lambda: poner_entrenar_atacante(var_e.get())).pack(anchor="w", pady=(14, 0))
-        etiqueta(v, T("train_note"), 9, GRIS).pack(anchor="w", pady=(6, 0))
+        E.ajuste(v, T("train"), T("train_note"), var_e, lambda: poner_entrenar_atacante(var_e.get()))
         # «Revisar los cambios antes de actualizar»: discreto, solo aquí (nunca en la pantalla principal).
         var_r = tk.BooleanVar(value=ajustes().get("revisar") is True)
 
         def cambiar_revisar():
             poner_ajuste(revisar=var_r.get()); poner_estado(store_mirada=0)
-        tk.Checkbutton(v, text=T("upd_review"), variable=var_r, bg=NEGRO, fg=BLANCO, selectcolor=PANEL,
-                       activebackground=NEGRO, activeforeground=BLANCO, font=F(10),
-                       command=cambiar_revisar).pack(anchor="w", pady=(14, 0))
-        etiqueta(v, T("upd_review_note"), 9, GRIS, justify="left").pack(anchor="w", pady=(6, 0))
+        E.ajuste(v, T("upd_review"), T("upd_review_note"), var_r, cambiar_revisar)
         nueva = leer_estado().get("store_nueva")
         if ajustes().get("revisar") and isinstance(nueva, dict) and \
                 [int(x) for x in re.findall(r"\d+", nueva.get("windows", "0"))] > [int(x) for x in re.findall(r"\d+", VERSION)]:
             idi = ajustes()["idioma"]; lim = a_local(nueva.get("limite"))
-            caja = tk.Frame(v, bg=PANEL, padx=12, pady=10); caja.pack(fill="x", pady=(10, 0))
+            caja = tarjeta(v, borde=ORO2, padx=18, pady=14); caja.pack(fill="x", pady=(4, 0))
             etiqueta(caja, "✦  " + T("store_new").format(v=nueva.get("windows"), t=""), 10, ORO, "bold").pack(anchor="w")
-            etiqueta(caja, nueva.get(idi) or nueva.get("en", ""), 10, BLANCO, wraplength=560, justify="left").pack(anchor="w", pady=(4, 0))
+            etiqueta(caja, nueva.get(idi) or nueva.get("en", ""), 10, BLANCO, wraplength=460, justify="left").pack(anchor="w", pady=(6, 0))
             if lim:
-                etiqueta(caja, T("store_until").format(f=fecha_corta(lim, idi)), 9, GRIS, wraplength=560,
-                         justify="left").pack(anchor="w", pady=(6, 6))
+                etiqueta(caja, T("store_until").format(f=fecha_corta(lim, idi)), 9, GRIS, wraplength=460,
+                         justify="left").pack(anchor="w", pady=(8, 10))
             fb = tk.Frame(caja, bg=PANEL); fb.pack(anchor="w")
             boton(fb, T("store_open"), lambda: os.startfile(STORE_URL) if os.name == "nt" else None, primario=True).pack(side="left")
             boton(fb, T("store_see"), lambda: webbrowser.open(nueva.get("enlace") or NOV_ENLACE)).pack(side="left", padx=(8, 0))
@@ -1952,21 +1956,20 @@ def ventana():
             (DATA / "ya").write_text("1"); lanzar_fondo()   # llegó la llave: que trabaje ya
             refrescar()
         nint_copia.dialogo(tk, padre, ajustes()["idioma"], CONF, URL,
-                           {"etiqueta": etiqueta, "boton": boton, "F": F,
+                           {"etiqueta": etiqueta, "boton": boton, "F": F, "estilo": E,
                             "colores": {"NEGRO": NEGRO, "PANEL": PANEL, "GRIS": GRIS, "ORO": ORO, "BLANCO": BLANCO,
                                         "ROJO": ROJO, "VERDE": VERDE}},
                            al_cambiar=al_cambiar, log=log)
 
     def abrir_detalles():
-        top = tk.Toplevel(r, bg=NEGRO); top.title("NINT · " + T("details"))
-        v = nint_pantalla.desplazable(tk, top, NEGRO, padx=20, pady=16)
+        top, v = secundaria(T("details"), desplazable=True)
         e = leer_estado()
-        for k, val in ((T("key"), e.get("clave", "…")), (T("network"), T(e.get("alta") or "unknown")),
-                       (T("version"), VERSION)):
-            etiqueta(v, k, 9, GRIS).pack(anchor="w", pady=(6, 0))
-            t = tk.Entry(v, width=70, bg=PANEL, fg=BLANCO, relief="flat", font=F(9), readonlybackground=PANEL)
-            t.insert(0, val); t.config(state="readonly"); t.pack(anchor="w", ipady=3)
-        f = tk.Frame(v, bg=NEGRO); f.pack(anchor="w", pady=(12, 0))
+        for i, (k, val) in enumerate(((T("key"), e.get("clave", "…")), (T("network"), T(e.get("alta") or "unknown")),
+                                      (T("version"), VERSION))):
+            E.seccion(v, k).pack(anchor="w", pady=(0 if i == 0 else 12, 5))
+            caja, _t = E.campo(v, ancho=66, texto=val, solo_leer=True, fuente=E.Fm(10))
+            caja.pack(anchor="w", fill="x")
+        f = tk.Frame(v, bg=NEGRO); f.pack(anchor="w", pady=(18, 0))
 
         def abrir_registro():
             LOG.parent.mkdir(parents=True, exist_ok=True); LOG.touch()
@@ -1983,11 +1986,12 @@ def ventana():
             boton(f, T("account_web"), lambda: webbrowser.open(f"{URL}{pag}#{clave_web}")).pack(side="left", padx=(8, 0))
         fu = e.get("fundador") or {}
         if fu.get("orden"):
-            etiqueta(v, T("founder"), 9, GRIS).pack(anchor="w", pady=(12, 0))
-            etiqueta(v, T("founder_n").format(n=fu["orden"], t=fu.get("total", "?")), 12, ORO, "bold").pack(anchor="w")
-        etiqueta(v, T("claim"), 9, GRIS).pack(anchor="w", pady=(12, 0))
+            E.seccion(v, T("founder")).pack(anchor="w", pady=(20, 2))
+            tk.Label(v, text="✦ " + T("founder_n").format(n=fu["orden"], t=fu.get("total", "?")), bg=NEGRO, fg=ORO,
+                     font=E.Ft(20)).pack(anchor="w")
+        E.seccion(v, T("claim")).pack(anchor="w", pady=(20, 6))
         rc = tk.Frame(v, bg=NEGRO); rc.pack(anchor="w", fill="x")
-        msg = etiqueta(v, T("claim_note"), 9, GRIS, wraplength=560, justify="left"); msg.pack(anchor="w", pady=(4, 0))
+        msg = etiqueta(v, T("claim_note"), 9, GRIS, wraplength=560, justify="left"); msg.pack(anchor="w", pady=(8, 0))
 
         def copiar_reclamo():
             msg.config(text=T("claim_wait"), fg=GRIS)
@@ -2009,9 +2013,17 @@ def ventana():
         boton(rc, T("claim_copy"), copiar_reclamo, primario=True).pack(side="left")
         nint_pantalla.encajar(top, v, 0, 0, centrar=False)
 
+    def abrir_proponer():
+        """Proponer una votación de toda la red (nint_proponer.py; firma y envía nint_app.py proponer)."""
+        import nint_proponer
+
+        def enviar(args):
+            res = py(C / "nint_app.py", "--config", CONF, "--url", URL, *args, timeout=90)
+            return json.loads((res.stdout or "").strip().splitlines()[-1])
+        nint_proponer.abrir(tk, E, secundaria, ajustes()["idioma"], enviar, log)
+
     def abrir_votaciones():
-        top = tk.Toplevel(r, bg=NEGRO); top.title("NINT · " + T("votes_title"))
-        v = nint_pantalla.desplazable(tk, top, NEGRO, padx=20, pady=16)
+        top, v = secundaria(T("votes_title"), desplazable=True)
         cuerpo_v = tk.Frame(v, bg=NEGRO); cuerpo_v.pack(fill="both")
         nint_pantalla.encajar(top, v, 420, 0, centrar=False)
         etiqueta(cuerpo_v, T("loading"), 10, GRIS).pack(anchor="w")
@@ -2043,17 +2055,18 @@ def ventana():
             if not vs:
                 etiqueta(cuerpo_v, T("votes_none"), 10, GRIS, wraplength=560, justify="left").pack(anchor="w")
             for x in vs:
-                caja = tk.Frame(cuerpo_v, bg=PANEL, padx=12, pady=10); caja.pack(fill="x", pady=(0, 8))
-                etiqueta(caja, x.get("titulo_es" if es else "titulo_en") or x.get("id", ""), 11, BLANCO, "bold",
-                         wraplength=540, justify="left").pack(anchor="w")
+                caja = tarjeta(cuerpo_v, padx=18, pady=14); caja.pack(fill="x", pady=(0, 10))
+                tk.Label(caja, text=x.get("titulo_es" if es else "titulo_en") or x.get("id", ""), bg=PANEL, fg=BLANCO,
+                         font=E.Ft(15), wraplength=520, justify="left").pack(anchor="w")
                 cierra = a_local(x.get("cierra_hora"))
                 linea = T("votes_closes").format(h=cierra.strftime("%d/%m %H:%M") if cierra else "?")
                 linea += f" · {T('votes_yes')} {x.get('si_pct', 0)} % · {T('votes_no')} {x.get('no_pct', 0)} %"
-                etiqueta(caja, linea, 9, GRIS).pack(anchor="w", pady=(2, 6))
+                etiqueta(caja, linea, 9, GRIS).pack(anchor="w", pady=(4, 6))
+                NE.barra_voto(tk, caja, x.get("si_pct", 0), x.get("no_pct", 0), E.k).pack(anchor="w", pady=(0, 8))
                 if x.get("mi_voto") is not None:
                     v_txt = T("votes_yes") if x["mi_voto"] else T("votes_no")
                     etiqueta(caja, T("votes_via" if x.get("via_delegado") else "votes_mine").format(v=v_txt), 9, ORO).pack(anchor="w")
-                fb = tk.Frame(caja, bg=PANEL); fb.pack(anchor="w", pady=(6, 0))
+                fb = tk.Frame(caja, bg=PANEL); fb.pack(anchor="w", pady=(8, 0))
                 boton(fb, T("votes_yes"), lambda i=x["id"]: enviar("votar", "--id", i, "--voto", "si"), primario=True).pack(side="left")
                 boton(fb, T("votes_no"), lambda i=x["id"]: enviar("votar", "--id", i, "--voto", "no")).pack(side="left", padx=(8, 0))
             inv = d.get("mi_invitador") or ""
@@ -2062,24 +2075,26 @@ def ventana():
                 boton(cuerpo_v, T("votes_undelegate"), lambda: enviar("delegar", "--a", "")).pack(anchor="w")
             elif len(inv) == 64:
                 boton(cuerpo_v, T("votes_delegate"), lambda: enviar("delegar", "--a", inv)).pack(anchor="w", pady=(8, 0))
+            boton(cuerpo_v, "+  " + T("propose"), abrir_proponer, estilo="suave").pack(anchor="w", pady=(14, 0))
             if top.winfo_exists():
                 nint_pantalla.encajar(top, v, 420, 0, centrar=False)
         threading.Thread(target=cargar, daemon=True).start()
 
     # ---- refresco
-    def dibujar_anillo(fase: str):
-        cv = st["w"]["anillo"]; cv.delete("all")
-        color = {"paused": GRIS, "paused_battery": GRIS, "error": ROJO, "moved": GRIS, "waiting_node": GRIS}.get(fase, ORO)
-        cx = cy = 66; rr = 48; t = 6
-        gira = fase in ("working", "downloading", "starting", "preparing")
-        a = st["angulo"] if gira else 90.0
-        cv.create_arc(cx - rr, cy - rr, cx + rr, cy + rr, start=a, extent=-316, style="arc", outline=color, width=t)
-        import math
-        for ang in (a, a - 316):
-            x, y = cx + rr * math.cos(math.radians(ang)), cy - rr * math.sin(math.radians(ang))
-            cv.create_oval(x - t / 2, y - t / 2, x + t / 2, y + t / 2, fill=color, outline=color)
-        p = 9
-        cv.create_oval(cx - p, cy - p, cx + p, cy + p, fill=color, outline=color)
+    PARADAS = ("paused", "paused_battery", "paused_update", "error", "moved", "waiting_node")
+    GIRA = ("working", "downloading", "starting", "preparing")
+
+    def color_fase(fase: str) -> str:
+        return {"error": ROJO}.get(fase, GRIS if fase in PARADAS else ORO)
+
+    def chip_fase(fase: str):
+        if fase == "error":
+            return T("chip_err"), ROJO
+        if fase in ("moved", "waiting_node"):
+            return T("chip_idle"), GRIS
+        if fase in PARADAS:
+            return T("chip_pause"), GRIS
+        return T("chip_on"), VERDE
 
     def refrescar(animar=False):
         w = st["w"]; e = leer_estado()
@@ -2092,6 +2107,10 @@ def ventana():
         if fase == "working" and not e.get("ciclo_ok") and not e.get("pruebas_total"):
             titulo = T("first_run")                    # nunca terminó una ronda: no se dice «Trabajando»
         w["fase"].config(text=titulo, fg=ROJO if fase == "error" else BLANCO)
+        ct, cc = chip_fase(fase)
+        if st.get("chip") != (ct, cc):
+            st["chip"] = (ct, cc)
+            w["chip"].config(text="●  " + ct, estilo=E.estilo_chip(PANEL, cc))
         sub = T("sub_" + fase)
         if fase == "working" and e.get("paso") in ("sync", "tests", "upload"):
             desde = a_local(e.get("paso_desde"))
@@ -2146,15 +2165,27 @@ def ventana():
                     poner_ajuste(hito_visto=hito); st["hito_desde"] = 0
                 elif not st.get("hito_desde"):
                     st["hito_desde"] = time.time()
+        color_av = fondo_av if texto else None
+        if st.get("aviso_color") != color_av:           # la tarjeta solo se repinta cuando cambia de color
+            st["aviso_color"] = color_av
+            if texto:
+                E.pintar(w["aviso"], NE.mezcla(PANEL, fondo_av, .10), NE.mezcla(PANEL, fondo_av, .45))
+                w["aviso"].configure(padx=16, pady=10); w["aviso"].pack_configure(pady=(12, 0))
+            else:
+                E.pintar(w["aviso"], None)
+                w["aviso"].configure(padx=0, pady=0, height=1); w["aviso"].pack_configure(pady=0)
         if texto:
-            w["aviso"].config(bg=fondo_av); w["aviso_txt"].config(text=texto, bg=fondo_av)
+            w["aviso_txt"].config(text=texto, bg=w["aviso"]["bg"], fg=ROJO if fondo_av == ROJO else ORO)
             w["aviso_txt"].pack(side="left", fill="x", expand=True)
             if con_boton:
-                w["aviso_btn"].pack(side="right", padx=8, pady=6)
+                if not w["aviso_btn"].winfo_ismapped():
+                    w["aviso_btn"].pack(side="right", padx=(10, 0))
+                w["aviso_btn"].config()
             else:
                 w["aviso_btn"].pack_forget()
         else:
-            w["aviso"].config(bg=NEGRO); w["aviso_txt"].pack_forget(); w["aviso_btn"].pack_forget()
+            w["aviso_txt"].pack_forget(); w["aviso_btn"].pack_forget()
+
         # Prestar memoria (encendido por defecto): ya no se pregunta en la ventana.
         w["lend_q"].pack_forget()   # sin pregunta (Sebastian, 12 dic): se informa en la ficha y se apaga en Ajustes
         # Invitación.
@@ -2175,20 +2206,39 @@ def ventana():
         w["copiar"].config(text=T("copied") if time.time() < st["copiado"] else T("copy"))
         w["pausa"].config(text=T("resume") if PAUSA.exists() else T("pause"))
         meta.refrescar()
+        for k in ("calma", "inv_msg", "nint", "modelo"):    # una línea vacía no deja hueco
+            x = w.get(k)
+            if x is not None:
+                vacia = not str(x.cget("text")).strip()
+                if vacia and x.winfo_manager():
+                    hermanos = x.master.pack_slaves()
+                    info = x.pack_info(); info.pop("in", None)
+                    st.setdefault("plegadas", {})[k] = (info, hermanos[hermanos.index(x) + 1:]); x.pack_forget()
+                elif not vacia and not x.winfo_manager() and k in st.get("plegadas", {}):
+                    info, despues = st["plegadas"].pop(k)
+                    sig = next((h for h in despues if h.winfo_exists() and h.winfo_manager() == "pack"), None)
+                    x.pack(**info, **({"before": sig} if sig is not None else {}))
         st["fase"] = fase
-        dibujar_anillo(fase)
 
     def latido():
-        """Refresco completo una vez por segundo; entre medias solo gira el anillo (si está trabajando)."""
+        """Refresco de los datos una vez por segundo; entre medias, la animación del anillo (una luz lo recorre
+        mientras trabaja, el punto respira mientras espera). Minimizada o tapada, no se dibuja nada."""
+        espera = 500
         try:
-            if time.time() - st.get("ult_refresco", 0) >= 1:
-                refrescar(animar=False); st["ult_refresco"] = time.time()
-            if st.get("fase") in ("working", "downloading", "starting", "preparing"):
-                st["angulo"] = (st["angulo"] - 4) % 360
-                dibujar_anillo(st["fase"])
+            ahora = time.time()
+            if ahora - st.get("ult_refresco", 0) >= 1:
+                refrescar(animar=False); st["ult_refresco"] = ahora
+            fase = st.get("fase")
+            visible = r.state() != "iconic" and r.winfo_viewable()
+            paso = min(.2, ahora - st.get("ult_cuadro", ahora))
+            st["ult_cuadro"] = ahora
+            if visible and "w" in st:
+                gira, activo = fase in GIRA, fase not in PARADAS
+                st["w"]["heroe"].animar(color_fase(fase), gira, activo, paso)
+                espera = 50 if gira else 100 if activo else 500
         except Exception as exc:                        # la ventana no se cae por un dato raro
             log(f"ventana: {type(exc).__name__}: {exc}")
-        r.after(50 if st.get("fase") in ("working", "downloading", "starting", "preparing") else 500, latido)
+        r.after(espera, latido)
 
     construir()
     # Tamaño según la pantalla: lo que pide el contenido (mín. 720x780), nunca más alto que la parte libre
@@ -2196,7 +2246,7 @@ def ventana():
     nint_pantalla.encajar(r, hoja, 720, 780, ancho_min=680, alto_min=420)
     if elegir:                                          # equipo sin nodo: ¿nuevo o ya tengo uno?
         import nint_copia
-        ui_c = {"etiqueta": etiqueta, "boton": boton, "F": F,
+        ui_c = {"etiqueta": etiqueta, "boton": boton, "F": F, "estilo": E,
                 "colores": {"NEGRO": NEGRO, "PANEL": PANEL, "GRIS": GRIS, "ORO": ORO, "BLANCO": BLANCO}}
         eleccion = nint_copia.bienvenida(tk, r, ajustes()["idioma"], ui_c)
         if eleccion is None:                            # cerró sin elegir: se pregunta la próxima vez

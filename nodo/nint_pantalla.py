@@ -12,10 +12,54 @@ import os
 import sys
 
 
+def barra_fina(tk, ventana, fondo: str, orden):
+    """Barra de desplazamiento fina y redondeada (la de Tk es gris y ancha); se usa igual que tk.Scrollbar."""
+    cv = tk.Canvas(ventana, width=14, bg=fondo, highlightthickness=0, bd=0)
+    st = {"lo": 0.0, "hi": 1.0, "agarre": None, "sobre": False}
+
+    def medidas():
+        h = max(cv.winfo_height(), 20)
+        return h, 6 + st["lo"] * (h - 12), 6 + st["hi"] * (h - 12)
+
+    def pintar(_e=None):
+        cv.delete("all")
+        _h, y0, y1 = medidas()
+        activa = st["sobre"] or st["agarre"] is not None
+        cv.create_line(7, y0 + 3, 7, max(y0 + 3, y1 - 3), width=6 if activa else 4, capstyle="round",
+                       fill="#b89a5a" if activa else "#3d3a34")
+
+    def poner(lo, hi):
+        st["lo"], st["hi"] = float(lo), float(hi); pintar()
+
+    def pulsar(e):
+        h, y0, y1 = medidas()
+        if y0 <= e.y <= y1:
+            st["agarre"] = e.y - y0
+        else:                                                 # clic fuera: salta hasta ahí
+            orden("moveto", max(0.0, (e.y - 6) / (h - 12) - (st["hi"] - st["lo"]) / 2))
+        pintar()
+
+    def arrastrar(e):
+        if st["agarre"] is not None:
+            h = medidas()[0]
+            orden("moveto", (e.y - st["agarre"] - 6) / (h - 12))
+
+    def soltar(_e):
+        st["agarre"] = None; pintar()
+
+    def sobre(si):
+        st["sobre"] = si; pintar()
+    cv.bind("<Configure>", pintar); cv.bind("<Button-1>", pulsar); cv.bind("<B1-Motion>", arrastrar)
+    cv.bind("<ButtonRelease-1>", soltar)
+    cv.bind("<Enter>", lambda _e: sobre(True)); cv.bind("<Leave>", lambda _e: sobre(False))
+    cv.set = poner
+    return cv
+
+
 def desplazable(tk, ventana, fondo: str, padx: int = 0, pady: int = 0):
     """Lienzo con barra vertical (solo si hace falta) que ocupa toda la ventana; devuelve el marco de dentro."""
     lienzo = tk.Canvas(ventana, bg=fondo, highlightthickness=0, bd=0, yscrollincrement=20)
-    barra = tk.Scrollbar(ventana, orient="vertical", command=lienzo.yview)
+    barra = barra_fina(tk, ventana, fondo, lienzo.yview)
     dentro = tk.Frame(lienzo, bg=fondo, padx=padx, pady=pady)
     item = lienzo.create_window((0, 0), window=dentro, anchor="nw")
     lienzo.configure(yscrollcommand=barra.set)

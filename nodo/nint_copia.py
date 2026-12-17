@@ -514,19 +514,39 @@ MOVIDO = {
 }
 
 
+def _oscura(q, ui):
+    """Barra de título oscura si la ventana trae el estilo nuevo (nint_estilo)."""
+    if ui.get("estilo"):
+        ui["estilo"].ventana(q)
+
+
+def _entrada(tk, q, ui, F, colores, ancho, show="", fuente=None, color=None, justify="left"):
+    """(lo que se coloca, tk.Entry): caja redondeada con el estilo nuevo; si no, la entrada plana de antes."""
+    E = ui.get("estilo")
+    if E:
+        return E.campo(q, ancho=ancho, show=show, fuente=fuente, color=color or colores["BLANCO"], justify=justify)
+    e = tk.Entry(q, width=ancho, bg=colores["PANEL"], fg=color or colores["BLANCO"], insertbackground=colores["BLANCO"],
+                 relief="flat", font=fuente or F(11), show=show, justify=justify, readonlybackground=colores["PANEL"])
+    return e, e
+
+
 def bienvenida(tk, padre, idioma: str, ui: dict):
     """Primera apertura en un equipo sin nodo: «Empezar un nodo nuevo» → "nuevo"; «Ya tengo un nodo» → "tengo"
     (quien llama deja la marca de espera y abre «Copia y traspaso…»). Si cierran la ventana: None."""
     c, etiqueta, boton = ui["colores"], ui["etiqueta"], ui["boton"]
     NEGRO, GRIS, ORO, BLANCO = c["NEGRO"], c["GRIS"], c["ORO"], c["BLANCO"]
     T = lambda k: TEXTOS.get(idioma, TEXTOS["en"]).get(k, TEXTOS["en"].get(k, k))   # noqa: E731
-    q = tk.Toplevel(padre, bg=NEGRO, padx=24, pady=20); q.title("NINT"); q.resizable(False, False)
+    q = tk.Toplevel(padre, bg=NEGRO, padx=26, pady=22); q.title("NINT"); q.resizable(False, False)
+    _oscura(q, ui)
     try:
         q.transient(padre)
     except Exception:
         pass
     res = {"v": None}
-    etiqueta(q, T("welcome_h"), 14, ORO, "bold").pack(anchor="w")
+    if ui.get("estilo"):
+        ui["estilo"].cabecera(q, T("welcome_h"))
+    else:
+        etiqueta(q, T("welcome_h"), 14, ORO, "bold").pack(anchor="w")
     etiqueta(q, T("welcome_q"), 11, BLANCO, wraplength=480, justify="left").pack(anchor="w", pady=(10, 0))
     etiqueta(q, T("welcome_note"), 9, GRIS, wraplength=480, justify="left").pack(anchor="w", pady=(6, 0))
     fb = tk.Frame(q, bg=NEGRO); fb.pack(anchor="w", pady=(16, 0))
@@ -554,8 +574,12 @@ def dialogo(tk, padre, idioma: str, config: Path, url: str, ui: dict, al_cambiar
     c, etiqueta, boton, F = ui["colores"], ui["etiqueta"], ui["boton"], ui["F"]
     NEGRO, PANEL, GRIS, BLANCO = c["NEGRO"], c["PANEL"], c["GRIS"], c["BLANCO"]
     ORO, ROJO, VERDE = c["ORO"], c["ROJO"], c.get("VERDE", "#9fd3a5")
-    v = tk.Toplevel(padre, bg=NEGRO, padx=20, pady=16)
+    E = ui.get("estilo")
+    v = tk.Toplevel(padre, bg=NEGRO, padx=24, pady=20)
     v.title("NINT · " + T("title")); v.resizable(False, False)
+    _oscura(v, ui)
+    if E:
+        E.cabecera(v, T("title"))
     etiqueta(v, T("intro" if actual(config) else "intro_bring"), 10, BLANCO, wraplength=540, justify="left").pack(anchor="w")
     aviso = etiqueta(v, "", 9, GRIS, wraplength=540, justify="left")
 
@@ -579,16 +603,16 @@ def dialogo(tk, padre, idioma: str, config: Path, url: str, ui: dict, al_cambiar
 
     def pedir_texto(titulo_k, campos, oculto=True):
         """Pequeña ventana con 1-2 campos. Devuelve la lista de textos o None."""
-        q = tk.Toplevel(v, bg=NEGRO, padx=18, pady=14); q.title("NINT"); q.resizable(False, False)
+        q = tk.Toplevel(v, bg=NEGRO, padx=22, pady=18); q.title("NINT"); q.resizable(False, False)
+        _oscura(q, ui)
         q.transient(v); q.grab_set()
         entradas, res = [], {"v": None}
         etiqueta(q, T(titulo_k), 10, BLANCO).pack(anchor="w")
         for k in campos:
             if k != titulo_k:
                 etiqueta(q, T(k), 9, GRIS).pack(anchor="w", pady=(8, 0))
-            e = tk.Entry(q, width=36, bg=PANEL, fg=BLANCO, insertbackground=BLANCO, relief="flat",
-                         font=F(11), show="•" if oculto else "")
-            e.pack(anchor="w", ipady=4, pady=(4, 0)); entradas.append(e)
+            caja, e = _entrada(tk, q, ui, F, c, 36, show="•" if oculto else "")
+            caja.pack(anchor="w", ipady=0 if E else 4, pady=(6, 0)); entradas.append(e)
         entradas[0].focus_set()
         fb = tk.Frame(q, bg=NEGRO); fb.pack(anchor="w", pady=(12, 0))
 
@@ -632,7 +656,8 @@ def dialogo(tk, padre, idioma: str, config: Path, url: str, ui: dict, al_cambiar
             return True                                   # ya es ese nodo: no se aparta nada
         if not a:
             return True                                   # equipo sin nodo: no se aparta nada, no hace falta preguntar
-        q = tk.Toplevel(v, bg=NEGRO, padx=18, pady=14); q.title("NINT"); q.resizable(False, False)
+        q = tk.Toplevel(v, bg=NEGRO, padx=22, pady=18); q.title("NINT"); q.resizable(False, False)
+        _oscura(q, ui)
         q.transient(v); q.grab_set()
         res = {"v": False}
         etiqueta(q, T(texto).format(c=(pub_nuevo or "")[:8] or "…", a=a[:8]), 10, BLANCO, wraplength=460,
@@ -665,11 +690,15 @@ def dialogo(tk, padre, idioma: str, config: Path, url: str, ui: dict, al_cambiar
 
     def mostrar_codigo(res):
         decir("")
-        q = tk.Toplevel(v, bg=NEGRO, padx=20, pady=16); q.title("NINT · " + T("code_title")); q.resizable(False, False)
-        etiqueta(q, T("code_title"), 10, GRIS).pack(anchor="w")
-        cod = tk.Entry(q, width=len(res["codigo"]) + 2, bg=PANEL, fg=ORO, relief="flat", font=F(18, "bold"),
-                       readonlybackground=PANEL, justify="center")
-        cod.insert(0, res["codigo"]); cod.config(state="readonly"); cod.pack(anchor="w", ipady=6, pady=(6, 0))
+        q = tk.Toplevel(v, bg=NEGRO, padx=24, pady=20); q.title("NINT · " + T("code_title")); q.resizable(False, False)
+        _oscura(q, ui)
+        if E:
+            E.cabecera(q, T("code_title"))
+        else:
+            etiqueta(q, T("code_title"), 10, GRIS).pack(anchor="w")
+        caja, cod = _entrada(tk, q, ui, F, c, len(res["codigo"]) + 2, fuente=E.Fm(20) if E else F(18, "bold"),
+                             color=ORO, justify="center")
+        cod.insert(0, res["codigo"]); cod.config(state="readonly"); caja.pack(anchor="w", ipady=0 if E else 6, pady=(6, 0))
         h = "…"
         try:
             h = dt.datetime.strptime(res.get("caduca") or "", "%Y-%m-%dT%H:%M:%SZ").replace(
@@ -726,9 +755,14 @@ def dialogo(tk, padre, idioma: str, config: Path, url: str, ui: dict, al_cambiar
         secciones = (("bring_file_h", "bring_file_note", (("backup_load", recuperar_copia, True),)),
                      ("bring_code_h", "bring_code_note", (("move_recv", recibir_codigo, True),)))
     for h, nota, botones in secciones:
-        etiqueta(v, T(h), 11, ORO, "bold").pack(anchor="w", pady=(16, 0))
-        etiqueta(v, T(nota), 9, GRIS, wraplength=540, justify="left").pack(anchor="w", pady=(4, 0))
-        fb = tk.Frame(v, bg=NEGRO); fb.pack(anchor="w", pady=(8, 0))
+        if E:                                          # cada parte en su tarjeta redondeada
+            sec = E.tarjeta(v, padx=18, pady=16); sec.pack(fill="x", pady=(14, 0))
+            tk.Label(sec, text=T(h), bg=PANEL, fg=BLANCO, font=E.Ft(15)).pack(anchor="w")
+        else:
+            sec = v
+            etiqueta(v, T(h), 11, ORO, "bold").pack(anchor="w", pady=(16, 0))
+        etiqueta(sec, T(nota), 9, GRIS, wraplength=520, justify="left").pack(anchor="w", pady=(4, 0))
+        fb = tk.Frame(sec, bg=sec["bg"]); fb.pack(anchor="w", pady=(12 if E else 8, 0))
         for i, (k, orden, prim) in enumerate(botones):
             boton(fb, T(k), orden, primario=prim).pack(side="left", padx=(0 if i == 0 else 8, 0))
     # Nodos apartados (solo si hay): volver a ellos con un botón.
