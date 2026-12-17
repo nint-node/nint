@@ -10,6 +10,7 @@ import datetime as dt
 import json
 import os
 import plistlib
+import re
 import subprocess
 import sys
 import threading
@@ -185,12 +186,28 @@ def modelos() -> list:
 
 # ---------------------------------------------------------------- estado
 
-def _contar(carpeta: Path, patron: str = "*.jsonl") -> int:
+# Arranque de la red definitiva (nint-1): 17 dic 2026, 16:00 en Suiza. Los contadores de la ventana empiezan aquí.
+RED_DESDE = "2026-12-17T15:00:00Z"
+_HORA = re.compile(rb'"hora": ?"([0-9T:Z-]+)"')
+
+
+def _contar(carpeta: Path, patron: str = "*.jsonl", desde: str = RED_DESDE) -> int:
+    """Filas de los *.jsonl de la carpeta hechas en la red actual: los ficheros van por día (AAAA-MM-DD.jsonl);
+    los de antes del arranque no cuentan y, el día del arranque, solo las filas con "hora" desde entonces
+    (así no salen las pruebas del piloto)."""
     n = 0
+    dia = desde[:10]
     for f in carpeta.glob(patron):
+        if f.stem < dia:
+            continue
         try:
             with f.open("rb") as h:
-                n += sum(1 for _ in h)
+                if f.stem > dia:
+                    n += sum(1 for _ in h)
+                else:
+                    for linea in h:
+                        m = _HORA.search(linea)
+                        n += bool(m and m.group(1).decode() >= desde)
         except OSError:
             pass
     return n
