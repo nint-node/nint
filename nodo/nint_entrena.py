@@ -104,6 +104,32 @@ def motivo_equipo(datos: Path, presta: bool = True) -> str | None:
         pass
     if presta and prestando():
         return "presta memoria a un modelo partido"
+    return motivo_memoria(datos)
+
+
+ENTRENA_GB = 2.5               # lo que ocupa entrenar con el 1,7B (nint_rsi_numpy: ~1,6 + 0,6 GB) y un poco más
+
+
+def motivo_memoria(datos: Path, empezar: bool = False) -> str | None:
+    """Laptops justas (nint_nodo.equipo_justo, menos de 12 GB en Windows/Linux): no empieza si hace poco se soltó
+    algo por memoria o si no cabe dejando el margen del dueño; entrenando, para si al dueño le queda menos de la
+    mitad de su margen (y marca la espera para no volver a empezar enseguida)."""
+    try:
+        import nint_nodo as nn
+        if not nn.equipo_justo():
+            return None
+        libre = nn.libre_real_gb()
+        if empezar:
+            falta = nn.espera_memoria(datos)
+            if falta:
+                return f"hace poco el dueño necesitó la memoria (se retoma en {falta // 60 + 1} min)"
+            if libre is not None and libre - nn.MARGEN_DUENO_GB < ENTRENA_GB:
+                return f"poca memoria libre ({libre:.1f} GB): entrenar pide {ENTRENA_GB:g} GB + {nn.MARGEN_DUENO_GB:g} para el dueño"
+        elif libre is not None and libre < nn.MARGEN_DUENO_GB / 2:
+            nn.marcar_memoria_justa(datos, "entrenar")
+            return f"el dueño necesita la memoria (quedan {libre:.1f} GB)"
+    except Exception:
+        pass
     return None
 
 
@@ -170,7 +196,7 @@ class Tarea:
             return {"entrena": True, "estado": "sin ronda"}
         if ronda.get("hueco") is False:
             return {"entrena": True, "estado": f"sin hueco en el tope común (libre {ronda.get('libre_gb')} GB)"}
-        equipo = motivo_equipo(self.datos, presta=ronda.get("hueco") is not True)
+        equipo = motivo_equipo(self.datos, presta=ronda.get("hueco") is not True) or motivo_memoria(self.datos, empezar=True)
         if equipo:
             return {"entrena": True, "estado": f"espera: {equipo}"}
         intentos = int(self.est.get("intentos", 1)) + 1 if ronda.get("ronda") == r else 1
@@ -249,6 +275,7 @@ class Tarea:
     def trabajar(self, ronda_f: Path):
         import nint_rsi_numpy as N
         import nint_rsi_federado as F
+        vigilar_memoria(self.datos)
         rd = json.loads(ronda_f.read_text())
         gguf = self.modelo(rd["gguf"])
         crudo = pedir(self.url + f"/v1/entrenar/tokens/{rd['tokens_sha256']}", self.ctx, timeout=300)
@@ -270,6 +297,21 @@ class Tarea:
         out = ronda_f.parent / f"delta-{nodo}.npz"
         F.escribir_delta(out.with_suffix(".tmp"), meta, bs)
         out.with_suffix(".tmp").replace(out)
+
+
+def vigilar_memoria(datos: Path, cada: float = 10):
+    """En el proceso que entrena: cada 10 s mira si el dueño necesita la memoria y, si es así, sale enseguida
+    (el ciclo del nodo solo pasa cada 20 min, demasiado tarde para una laptop que ya va lenta)."""
+    import threading
+
+    def vigia():
+        while True:
+            time.sleep(cada)
+            m = motivo_memoria(datos)
+            if m:
+                print(f"entrenamiento parado: {m}", flush=True)
+                os._exit(3)
+    threading.Thread(target=vigia, daemon=True).start()
 
 
 def paso(config: Path, url: str) -> dict:

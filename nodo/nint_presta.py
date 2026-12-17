@@ -375,8 +375,21 @@ def memoria_propia(pids) -> int:
 
 def memoria_apretada(pids=()) -> bool:
     """True si el dueño necesita la memoria (el sistema está justo): entonces el préstamo se apaga.
-    pids: nuestros procesos en marcha; su memoria se cuenta como libre para el dueño (no es uso suyo)."""
+    pids: nuestros procesos en marcha; su memoria se cuenta como libre para el dueño (no es uso suyo).
+    En equipos justos (nint_nodo.equipo_justo): antes de empezar hace falta el margen entero del dueño libre;
+    ya prestando, se suelta si queda menos de la mitad del margen."""
     s = sys.platform
+    try:
+        import nint_nodo as nn
+        if nn.equipo_justo():
+            # Equipo de menos de 12 GB (Windows/Linux): lo que cuenta es la memoria que de verdad le queda al dueño,
+            # contando la nuestra como ocupada (lo está: Windows no la devuelve sola). Antes se contaba como libre y en
+            # una laptop de 8 GB el préstamo casi nunca se soltaba aunque el equipo ya tirara del disco (17 dic).
+            libre = nn.libre_real_gb()
+            if libre is not None:
+                return libre < (nn.MARGEN_DUENO_GB / 2 if pids else nn.MARGEN_DUENO_GB)
+    except Exception:
+        pass
     try:
         propia = memoria_propia(pids) if pids else 0
         if s == "darwin":   # % de memoria libre según el propio macOS (presión de memoria)
@@ -406,8 +419,34 @@ def memoria_apretada(pids=()) -> bool:
     return False
 
 
+def _marcar_memoria(config: Path, quien: str):
+    """Soltado por memoria: durante nint_nodo.ESPERA_MEMORIA no se vuelve a prestar, dirigir ni entrenar
+    (cargar y soltar en bucle también frena el equipo)."""
+    try:
+        import nint_nodo as nn
+        if nn.equipo_justo():
+            nn.marcar_memoria_justa(_dir(config), quien)
+    except Exception:
+        pass
+
+
 def _pids(procs: dict) -> list:
     return [p.pid for p in procs.values() if getattr(p, "pid", None) and p.poll() is None]
+
+
+def motivo_memoria(d: Path) -> str | None:
+    """Antes de empezar a prestar o dirigir: no si hace poco se soltó por memoria (nint_nodo.ESPERA_MEMORIA) ni
+    si el dueño está usando su memoria."""
+    try:
+        import nint_nodo as nn
+        falta = nn.espera_memoria(d) if nn.equipo_justo() else 0
+        if falta:
+            return f"hace poco el dueño necesitó la memoria (se retoma en {falta // 60 + 1} min)"
+    except Exception:
+        pass
+    if memoria_apretada():
+        return "el equipo está usando su memoria"
+    return None
 
 
 def puede_prestar(config: Path, o: dict, orden: dict) -> str | None:
@@ -439,9 +478,7 @@ def puede_prestar(config: Path, o: dict, orden: dict) -> str | None:
     b = motivo_bateria(d)
     if b:
         return b
-    if memoria_apretada():
-        return "el equipo está usando su memoria"
-    return None
+    return motivo_memoria(d)
 
 
 def puede_coordinar(config: Path, o: dict, orden: dict) -> str | None:
@@ -478,9 +515,7 @@ def puede_coordinar(config: Path, o: dict, orden: dict) -> str | None:
     b = motivo_bateria(d)
     if b:
         return b
-    if memoria_apretada():
-        return "el equipo está usando su memoria"
-    return None
+    return motivo_memoria(d)
 
 
 # ---------- piezas: binario, clave SSH ----------
@@ -933,6 +968,8 @@ def servir(config: Path, url_ordenes: str = URL_ORDENES):
                 time.sleep(2)
             b = motivo_bateria(_dir(config))
             if memoria_apretada(_pids(procs)) or b:
+                if not b:
+                    _marcar_memoria(config, "préstamo")
                 registrar(d, f"el dueño necesita el equipo ({b or 'memoria'}): préstamo apagado"); break
             if man is not None:
                 raros = raros_cache(man, capas, cache / "rpc")
@@ -1540,6 +1577,8 @@ def coordinar(config: Path, url_ordenes: str = URL_ORDENES, orden_fija: dict | N
                 registrar(d, f"se cayó {', '.join(caidos)}: el coordinador se apaga y vuelve a arrancar en el próximo ciclo"); break
             b = motivo_bateria(_dir(config))
             if b or memoria_apretada(_pids(procs)):
+                if not b:
+                    _marcar_memoria(config, "coordinador")
                 registrar(d, f"el dueño necesita el equipo ({b or 'memoria'}): coordinador apagado"); break
             if not orden_fija and ahora() - ultima > REVISAR_CADA:
                 ultima = ahora()
