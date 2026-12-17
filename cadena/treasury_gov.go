@@ -54,7 +54,12 @@ const (
 	// VetoFromEpoch: desde qué época la cadena acepta vetos. Antes, un veto se ignora igual que en los
 	// binarios viejos, así que los validadores pueden actualizarse en cualquier momento anterior sin
 	// que nadie calcule otro estado. Hay que actualizar todos antes de esa época.
-	VetoFromEpoch        uint64 = 168
+	VetoFromEpoch uint64 = 168
+	// Tope de voto (decisión de Sebastián, 2026-12-17): desde VoteCapFromEpoch ninguna cuenta pesa más
+	// del MaxVotePercent % del peso total de la propuesta, igual que el tope de los pagos. Lo que pasa
+	// del tope no cuenta ni para el sí/no ni para el total (si no, una cuenta grande impediría el quórum).
+	MaxVotePercent              = 21
+	VoteCapFromEpoch     uint64 = VetoFromEpoch
 	MaxProposalsPerEpoch        = 20
 )
 
@@ -139,6 +144,28 @@ func treasuryVoteMessage(chainID, id string, yes bool) []byte {
 	return []byte(treasuryVoteDomain + chainID + "\x00" + id + "\x00" + v)
 }
 
+// cappedWeights: cada peso recortado al MaxVotePercent % de la suma (una pasada, determinista).
+func cappedWeights(w map[string]uint64) map[string]uint64 {
+	var sum uint64
+	for _, x := range w {
+		sum += x
+	}
+	limit := sum * MaxVotePercent / 100
+	out := make(map[string]uint64, len(w))
+	for a, x := range w {
+		out[a] = min(x, limit)
+	}
+	return out
+}
+
+// tallyAt: el recuento de la propuesta en la época, con el tope de voto si ya está activo.
+func (e Engine) tallyAt(ctx sdk.Context, p proposalState, epoch uint64) (total, yes, no uint64) {
+	if epoch >= VoteCapFromEpoch {
+		p.Weights = cappedWeights(p.Weights)
+	}
+	return e.tallyWithDelegation(ctx, p)
+}
+
 func treasuryVetoMessage(chainID, id string) []byte {
 	return []byte(treasuryVetoDomain + chainID + "\x00" + id)
 }
@@ -158,7 +185,7 @@ func (e Engine) applyVeto(ctx sdk.Context, epoch uint64, p *proposalState, v Tre
 	}
 	p.Vetoes[a] = true
 	var total, vetoed uint64
-	for acc, w := range p.Weights {
+	for acc, w := range cappedWeights(p.Weights) { // el veto solo existe con el tope ya activo
 		total += w
 		if p.Vetoes[acc] {
 			vetoed += w
@@ -269,7 +296,7 @@ func (e Engine) advanceTreasury(ctx sdk.Context, epoch uint64) error {
 		p, _ := getProposal(store, id)
 		switch {
 		case p.Status == "voting" && epoch >= p.Opened+VotingEpochs:
-			total, yes, no := e.tallyWithDelegation(ctx, p)
+			total, yes, no := e.tallyAt(ctx, p, epoch)
 			voted := yes + no
 			if len(p.Votes) >= 3 && 2*voted >= total && 3*yes >= 2*voted {
 				p.Status, p.Approved = "approved", epoch

@@ -64,6 +64,7 @@ from nint_nodo import canon, firma_valida   # noqa: E402
 MAX_CUERPO = 2 * 1024 * 1024
 MAX_PENDIENTES = 2000
 VOTACION_EPOCAS = 168      # = VotingEpochs de nint-cosmos/treasury_gov.go
+TOPE_VOTO_DESDE = 168   # época desde la que la cadena recorta cada cuenta al 21 % del peso (y acepta vetos)
 ACTIVO_EPOCAS = 24         # un invitado «sigue trabajando» si recibió algo en las últimas 24 épocas (un día)
 POR_MINUTO = 600           # peticiones por IP y minuto
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
@@ -696,6 +697,9 @@ class Buzon:
                     te.voto_valido({k: e.get(k) for k in ("id", "node", "yes", "sig")}, cid):
                 votos.setdefault(e["id"], {}).setdefault(e["node"], e["yes"])
         pesos, cuenta_de, exacto = self.pesos_voto()
+        if ultima >= TOPE_VOTO_DESDE:   # tope del 21 % por cuenta (cadena: VoteCapFromEpoch)
+            lim = sum(pesos.values()) * 21 // 100
+            pesos = {c: min(w, lim) for c, w in pesos.items()}
         delegs = {k: v["delegado"] for k, v in self.delegaciones_en_cadena(res).items() if v["delegado"]}
         cuenta = lambda n: cuenta_de.get(n, n)
         total = sum(pesos.values()) or 1

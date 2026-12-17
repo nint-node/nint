@@ -127,3 +127,24 @@ func TestVetoFromPython(t *testing.T) {
 		t.Fatal("veto signature also valid as a vote")
 	}
 }
+
+// Tope del 21 %: una cuenta grande no decide sola ni bloquea el quórum.
+func TestVoteCap(t *testing.T) {
+	w := map[string]uint64{"a": 900, "b": 50, "c": 50}
+	c := cappedWeights(w)
+	if c["a"] != 210 || c["b"] != 50 || c["c"] != 50 {
+		t.Fatalf("capped: %v", c)
+	}
+	e := Engine{}
+	keys := storetypes.NewKVStoreKeys(module)
+	ctx := testutil.DefaultContextWithKeys(keys, nil, nil)
+	e.Store = keys[module]
+	p := proposalState{Weights: w, Votes: map[string]bool{"a": true, "b": false, "c": false}}
+	if total, yes, no := e.tallyAt(ctx, p, VoteCapFromEpoch-1); total != 1000 || yes != 900 || no != 100 {
+		t.Fatalf("before cap: %d %d %d", total, yes, no)
+	}
+	// Con el tope: 210 sí contra 100 no de 310 -> participa todo, pero el sí ya no es 90 %.
+	if total, yes, no := e.tallyAt(ctx, p, VoteCapFromEpoch); total != 310 || yes != 210 || no != 100 {
+		t.Fatalf("with cap: %d %d %d", total, yes, no)
+	}
+}
