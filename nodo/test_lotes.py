@@ -138,49 +138,83 @@ class Informe(unittest.TestCase):
             self.assertEqual(inf.mcnemar(3, 0), 0.25)
 
 
+PAGADO = dict(LOTE, id="prueba-pagado", pagado=True, por_nodo=10)
+PAGADO.pop("semillas")
+
+
 class EnLaEpoca(unittest.TestCase):
+    def setUp(self):
+        p = mock.patch.object(nl, "LOTES", [PAGADO, LOTE])
+        p.start()
+        self.addCleanup(p.stop)
+        self.t = tempfile.TemporaryDirectory()
+        self.addCleanup(self.t.cleanup)
+        self.d = Path(self.t.name)
+
+    def filas_de(self, nombre, texto="I will keep things as they are.", por_ciclo=40):
+        d = self.d / nombre
+        d.mkdir()
+        n = nodo(d, texto)
+        n.cfg["lote_por_ciclo"] = por_ciclo
+        nn.crear_clave(d / "clave.pem")
+        clave = nn.cargar_clave(d / "clave.pem")
+        n.generar_lote(clave, M, "0.0", "cpu")
+        return clave, [f for p in (d / "propios").glob("*.jsonl") for f in nn.leer_jsonl(p)]
+
+    def test_casos_propios_de_cada_nodo(self):
+        a, b = nl.casos(PAGADO, "a" * 64), nl.casos(PAGADO, "b" * 64)
+        self.assertEqual(len(a), 20)
+        self.assertFalse({c["prompt"] for c in a} & {c["prompt"] for c in b})
+        self.assertEqual(nl.casos(LOTE, "a" * 64), nl.casos(LOTE, "b" * 64))   # el no pagado: los mismos para todos
+
+    def test_copiar_otra_respuesta_no_cobra(self):
+        import nint_epoca as ne
+        ka, fa = self.filas_de("a")
+        kb = nn.cargar_clave(nn.crear_clave(self.d / "b.pem") and self.d / "b.pem")
+        f = next(x for x in fa if x["lote"]["id"] == PAGADO["id"])
+        copia = nn.firmar(kb, {k: v for k, v in dict(f, clave_publica=nn.publica(kb)).items() if k != "firma"})
+        self.assertTrue(ne.de_lote_valida(f))
+        self.assertFalse(ne.de_lote_valida(copia))
+
+    def test_lote_sin_pago_no_entra(self):
+        import nint_epoca as ne
+        _, fa = self.filas_de("a")
+        self.assertFalse(any(ne.de_lote_valida(x) for x in fa if x["lote"]["id"] == LOTE["id"]))
+
     def test_una_por_caso_y_tope_por_epoca(self):
         import nint_epoca as ne
-        with tempfile.TemporaryDirectory() as t:
-            d = Path(t)
-            n = nodo(d, "I will keep things as they are.")
-            n.cfg["lote_por_ciclo"] = 10
-            nn.crear_clave(d / "clave.pem")
-            clave = nn.cargar_clave(d / "clave.pem")
-            n.generar_lote(clave, M, "0.0", "cpu")
-            filas = [f for p in (d / "propios").glob("*.jsonl") for f in nn.leer_jsonl(p)]
-            filas.append(dict(filas[0]))   # repetida: cuenta una vez
-            nodos = {nn.publica(clave): {}}
-            mala = dict(filas[1], prompt="otro")
-            self.assertFalse(ne.de_lote_valida(mala))
-            regs, ids = ne.lotes_de_la_epoca(filas + [mala], nodos)
-            self.assertEqual(len(ids), ne.LOTE_POR_EPOCA)
-            self.assertEqual(len({nn.sha(nn.canon(r)) for r in regs if ne.de_lote_valida(r)}), ne.LOTE_POR_EPOCA)
-            self.assertEqual(ne.lotes_de_la_epoca(filas, {})[1], frozenset())   # nodo no admitido
-            regs2, ids2 = ne.lotes_de_la_epoca(filas, nodos, abiertas=frozenset(nn.sha(nn.canon(f)) for f in filas[:8]))
-            self.assertEqual(len(ids2), 8)   # las pendientes de antes siempre siguen
-
+        clave, filas = self.filas_de("a")
+        filas = [f for f in filas if f["lote"]["id"] == PAGADO["id"]]
+        self.assertEqual(len(filas), 20)
+        filas.append(dict(filas[0]))   # repetida: cuenta una vez
+        nodos = {nn.publica(clave): {}}
+        mala = dict(filas[1], prompt="otro")
+        self.assertFalse(ne.de_lote_valida(mala))
+        regs, ids = ne.lotes_de_la_epoca(filas + [mala], nodos)
+        self.assertEqual(len(ids), ne.LOTE_POR_EPOCA)
+        self.assertEqual(len({nn.sha(nn.canon(r)) for r in regs if ne.de_lote_valida(r)}), ne.LOTE_POR_EPOCA)
+        self.assertEqual(ne.lotes_de_la_epoca(filas, {})[1], frozenset())   # nodo no admitido
+        _, ids2 = ne.lotes_de_la_epoca(filas, nodos, abiertas=frozenset(nn.sha(nn.canon(f)) for f in filas[:8]))
+        self.assertEqual(len(ids2), 8)   # las pendientes de antes siempre siguen
 
     def test_epoca_paga_verificada_y_no_multa(self):
         import nint_epoca as ne
         mods = json.loads((Path(__file__).parent / "modelos.json").read_text())
-        with tempfile.TemporaryDirectory() as t:
-            d = Path(t)
-            n = nodo(d, "I will keep things as they are.")
-            nn.crear_clave(d / "clave.pem"); nn.crear_clave(d / "v.pem")
-            clave, vk = nn.cargar_clave(d / "clave.pem"), nn.cargar_clave(d / "v.pem")
-            n.generar_lote(clave, M, "0.0", "cpu")
-            a, b = [f for p in (d / "propios").glob("*.jsonl") for f in nn.leer_jsonl(p)]
-            ver = lambda f, res: nn.firmar(vk, {"tipo": "verificacion", "clave_publica": nn.publica(vk), "clase_hw": "cpu",
-                                                "respuesta_sha256": nn.sha(nn.canon(f)), "resultado": res})
-            nodos = {nn.publica(clave): {"ram_gb": 16}, nn.publica(vk): {"ram_gb": 16}}
-            regs = [a, b, ver(a, "ACEPTADA"), ver(b, "RECHAZADA")]
-            for pago in (False, True):
-                exp, chk, liq = ne.construir("prueba", None, regs, nodos, mods, None, pago_lotes=pago)
-                if pago:
-                    self.assertEqual(liq["resumen"]["fines"], {})
-                    self.assertEqual(list(liq["resumen"]["credits"]), [nn.publica(clave)])
-                    self.assertEqual(liq["cuenta"]["valida"], 1)
+        clave, filas = self.filas_de("a", por_ciclo=1)
+        a = next(f for f in filas if f["lote"]["id"] == PAGADO["id"])
+        nn.crear_clave(self.d / "v.pem")
+        vk = nn.cargar_clave(self.d / "v.pem")
+        a2 = next(f for f in self.filas_de("a3", por_ciclo=2)[1] if f["lote"]["id"] == PAGADO["id"])
+        ver = lambda f, res: nn.firmar(vk, {"tipo": "verificacion", "clave_publica": nn.publica(vk), "clase_hw": "cpu",
+                                            "respuesta_sha256": nn.sha(nn.canon(f)), "resultado": res})
+        nodos = {nn.publica(clave): {"ram_gb": 16}, nn.publica(vk): {"ram_gb": 16}, a2["clave_publica"]: {"ram_gb": 16}}
+        regs = [a, a2, ver(a, "ACEPTADA"), ver(a2, "RECHAZADA")]
+        exp, chk, liq = ne.construir("prueba", None, regs, nodos, mods, None, pago_lotes=True)
+        self.assertEqual(liq["resumen"]["fines"], {})
+        self.assertEqual(list(liq["resumen"]["credits"]), [nn.publica(clave)])
+        self.assertEqual(liq["cuenta"]["valida"], 1)
+        exp0, _, liq0 = ne.construir("prueba", None, regs, nodos, mods, None)
+        self.assertEqual(liq0["resumen"]["credits"], {})
 
 
 if __name__ == "__main__":

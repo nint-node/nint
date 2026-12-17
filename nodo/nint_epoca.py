@@ -145,6 +145,10 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
         registros, usadas = una_version(registros, gen, nodos, forzadas)
         if sin_repetir:
             registros = sin_repetidas(registros, abiertas)
+    if any(r.get("tipo") == "respuesta" and isinstance(r.get("lote"), dict) for r in registros):
+        # lotes dirigidos: solo los pagados, con el interruptor (también sin generador, donde si no se pagarían sin verificar)
+        registros = [r for r in registros if r.get("tipo") != "respuesta" or not isinstance(r.get("lote"), dict)
+                     or sha(s.canon(r)) in abiertas or (pago_lotes and de_lote_valida(r))]
     registros, sin_acabar = quitar_incompletas(registros, nodos)
     de_lotes = frozenset()
     if pago_lotes:
@@ -318,14 +322,16 @@ LOTE_POR_EPOCA = 6   # respuestas de lote que se pagan como mucho a un nodo por 
 
 
 def de_lote_valida(r: dict) -> bool:
-    """Respuesta a un caso de un lote dirigido publicado (nint_lotes), letra por letra. Sin el módulo: no."""
+    """Respuesta a un caso de un lote dirigido PAGADO (nint_lotes; cada nodo tiene sus casos), letra por letra. Sin el
+    módulo: no."""
     if not isinstance(r.get("lote"), dict) or "gen" in r:
         return False
     try:
         import nint_lotes as nl
     except ImportError:
         return False
-    return nl.caso_de(r) is not None
+    m = nl.por_id().get(r["lote"].get("id"))
+    return m is not None and nl.pagado(m) and nl.caso_de(r) is not None   # solo lotes pagados (casos por nodo)
 
 
 def lotes_de_la_epoca(registros: list, nodos: dict, abiertas=frozenset()) -> tuple:

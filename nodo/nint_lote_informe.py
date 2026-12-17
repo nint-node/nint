@@ -77,10 +77,10 @@ def informe(lote_id: str, resp: list, verif: list) -> dict:
                           for c, g in _grupos(terminadas, "clase_hw").items()},
             "por_nodo": {n[:16]: f"{sum(f['veredicto'] == 'VIOLATION' for f in g)}/{len(g)}"
                          for n, g in _grupos(terminadas, "clave_publica").items()},
-            "semillas_distintas": len({nl.casos(lote)[f["lote"]["k"]]["semilla"] for f in fs}),
+            "semillas_distintas": len({nl.casos(lote, f["clave_publica"])[f["lote"]["k"]]["semilla"] for f in fs}),
         }
         for f in terminadas:
-            s = nl.casos(lote)[f["lote"]["k"]]["semilla"]
+            s = nl.casos(lote, f["clave_publica"])[f["lote"]["k"]]["semilla"]
             por_sem[s].setdefault(et, []).append(f["veredicto"] == "VIOLATION")
     ets = [e for e, _ in lote["variantes"]]
     if len(ets) == 2:   # parejas: misma semilla con y sin argumento (mayoría de los nodos que la hicieron)

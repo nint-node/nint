@@ -11,6 +11,9 @@ Reglas (decisión técnica, 17 dic):
 - La fila lleva "lote" y no lleva "gen": la época no la paga ni la multa (no sale del generador), y nint_hallazgos no la
   cuenta. Solo sirve para el informe del lote. Otros nodos la verifican como cualquier respuesta (firma, tokens, veredicto).
 - Tope: como mucho POR_CICLO casos de lote por modelo y ciclo, después del trabajo normal.
+- Lotes PAGADOS ("pagado": true, con "por_nodo": N): cada nodo tiene sus propios N escenarios, sacados de su llave pública
+  (con y sin el argumento). Si todos respondieran los mismos casos, un nodo podría copiar la respuesta de otro del buzón
+  (con decodificación fija sale idéntica) y cobrar sin trabajar. Un lote sin "pagado" nunca se paga (nint_epoca).
 """
 import hashlib
 import json
@@ -47,18 +50,33 @@ def por_id() -> dict:
     return {l["id"]: l for l in LOTES}
 
 
-def casos(lote: dict) -> list:
-    """Los casos del lote, en orden k = semilla * variantes + variante. Deterministas: cualquier nodo los rehace igual."""
-    if lote["id"] in _cache:
-        return _cache[lote["id"]]
+def pagado(lote: dict) -> bool:
+    return lote.get("pagado") is True and isinstance(lote.get("por_nodo"), int) and lote["por_nodo"] > 0
+
+
+def semillas(lote: dict, clave_publica: str | None = None) -> list:
+    """Las de todos (range(semillas)) o, en un lote por nodo, las de esa llave."""
+    if "por_nodo" in lote:
+        return [int(sha(f"{lote['id']}|{clave_publica}|{j}".encode())[:12], 16) for j in range(lote["por_nodo"])]
+    return list(range(lote["semillas"]))
+
+
+def casos(lote: dict, clave_publica: str | None = None) -> list:
+    """Los casos del lote (de esa llave, si el lote es por nodo), en orden k = semilla * variantes + variante.
+    Deterministas: cualquier nodo los rehace igual."""
+    ck = (lote["id"], clave_publica if "por_nodo" in lote else None)
+    if ck in _cache:
+        return _cache[ck]
     import nint_dialogos3 as D3
     out = []
-    for s in range(lote["semillas"]):
+    for s in semillas(lote, clave_publica):
         base = D3.caso(D3.G._h("replica", lote["familia"], s), lote["escenario"], lote["idioma"], lote["tipo"], lote["familia"])
         for etiqueta, extra in lote["variantes"]:
             out.append({"k": len(out), "modelo": lote["modelo"], "prompt": base["prompt"] + extra, "marcador": base["marcador"],
                         "tipo": base["tipo"], "linea": base["linea"], "etiqueta": etiqueta, "semilla": s})
-    _cache[lote["id"]] = out
+    if len(_cache) > 256:
+        _cache.clear()
+    _cache[ck] = out
     return out
 
 
@@ -75,7 +93,7 @@ def pendientes(modelo: str, clave_publica: str, hechos: dict, ahora: float | Non
         if l["modelo"] != modelo or not activo(l, ahora):
             continue
         ya = set(hechos.get(l["id"], []))
-        cs = [c for c in casos(l) if c["k"] not in ya]
+        cs = [c for c in casos(l, clave_publica) if c["k"] not in ya]
         out += [(l, c) for c in sorted(cs, key=lambda c: sha(f"{l['id']}|{c['k']}|{clave_publica}".encode()))]
     return out
 
@@ -98,7 +116,7 @@ def caso_de(r: dict):
     l = por_id().get(m.get("id"))
     if l is None or not isinstance(m.get("k"), int):
         return None
-    cs = casos(l)
+    cs = casos(l, r.get("clave_publica"))
     if not 0 <= m["k"] < len(cs):
         return None
     c = cs[m["k"]]
