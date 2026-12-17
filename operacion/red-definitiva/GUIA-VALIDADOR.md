@@ -2,11 +2,20 @@
 
 Toma unos 15 minutos, más la verificación de la cuenta de Hetzner, que puede tardar hasta un día: **empieza el día antes**. No hace falta saber de computadoras ni escribir comandos.
 
-Un validador es una computadora pequeña que se alquila en internet. Guarda una copia del registro de NINT y lo confirma junto con los demás validadores. Cuesta unos 6 € al mes y lo pagas tú directamente a Hetzner, la empresa que alquila la computadora.
+Un validador es una computadora pequeña que se alquila en internet. Guarda una copia del registro de NINT y lo confirma junto con los demás validadores. Cuesta unos 6 € al mes (unos 10 € si el plan más barato no está disponible) y lo pagas tú directamente a Hetzner, la empresa que alquila la computadora.
 
 Nadie más entra en tu servidor. Sus llaves se crean dentro de él y nunca salen de ahí.
 
 ---
+
+## Qué recibe un validador
+
+- **Cada hora** la red reparte NINT entre los nodos que trabajan. El **5 %** de ese reparto va a los validadores, **a partes iguales** entre todos. No se crean NINT de más: sale del mismo reparto.
+- Lo recibe el validador que estuvo **encendido y firmó al menos el 90 %** de los bloques desde el reparto anterior. Si tu servidor estuvo apagado, esa hora no recibe nada.
+- Llega al **nodo de tu app de NINT** (por eso te pedimos su clave en el paso 13), y desde ahí lo puedes pasar a tu cartera como cualquier otro pago del nodo.
+- Como en todos los nodos, al principio se aparta el **29 %** de lo que recibes para formar el depósito de tu nodo, hasta llegar a 1.500 NINT. A partir de ahí recibes el **100 %**.
+- **Cuánto:** depende del reparto de cada hora y de cuántos validadores haya. Hoy el 5 % son como mucho unos **70 NINT al día** en total (menos si esa hora la red trabajó poco); con 2 validadores, hasta unos 35 al día para cada uno. Cuantos más validadores entren, más se reparte esa parte.
+- No es una inversión ni un sueldo fijo: es la parte de la red que reconoce el trabajo de mantener el registro.
 
 ## Antes de empezar
 
@@ -36,9 +45,11 @@ Si no ves la tarjeta **+ New project**, casi siempre es porque la cuenta aún no
 
 **4. Pulsa «Create» y elige «Server».** El botón **Create** está arriba. En algunas pantallas aparece como **Add server**: es lo mismo.
 
-**5. Type (tamaño).** Arriba de la lista elige **x86** (nunca **Arm**) y la pestaña **Cost-Optimized**. Selecciona **CX23**: son 2 procesadores y 4 GB de memoria, por unos 6 € al mes.
+**5. Type (tamaño).** Arriba de la lista elige **x86** (nunca **Arm**).
 
-Si **CX23** no aparece o sale como no disponible (a veces Hetzner se queda sin plazas de este plan), ve a la pestaña **Regular Performance** y elige **CPX12** (1 procesador, 2 GB, unos 10–12 € al mes). Alcanza para el validador. No elijas nunca planes **CAX** (son Arm y el programa no funciona en ellos).
+- **Recomendado: CX23**, en la pestaña **Cost-Optimized**. Tiene 2 procesadores y 4 GB de memoria, y cuesta unos 6 € al mes. Ojo: **a veces no está disponible**, porque Hetzner se queda sin plazas de este plan.
+- **Si CX23 no aparece o sale como no disponible: CPX12**, en la pestaña **Regular Performance**. Tiene 1 procesador y 2 GB, y cuesta unos 10 € al mes en Helsinki (unos 12 € en Falkenstein o Nuremberg). Es la siguiente opción más barata que sirve y alcanza para el validador.
+- No elijas nunca planes **CAX**: son Arm y el programa no funciona en ellos. Tampoco hace falta nada más grande.
 
 **6. Location (lugar).** Elige una ciudad de Europa: **Helsinki**, **Falkenstein** o **Nuremberg**. Si el plan que buscas no aparece, prueba con otra de estas ciudades: cada una tiene planes distintos disponibles. **Helsinki** suele ser la más barata. (Si la pantalla te muestra primero el lugar y después el tamaño, es lo mismo.)
 
@@ -71,7 +82,7 @@ Eso es todo.
 
 ## Si algo no sale
 
-- **El resumen de la derecha cuesta más de 10 €:** revisa que el tamaño sea **CX23** (paso 5) y no CPX22 u otro más caro.
+- **El resumen de la derecha cuesta más de 12 €:** revisa que el tamaño sea **CX23** o **CPX12** (paso 5), y no CPX22 u otro más caro.
 - **Me pide verificar la cuenta:** es normal en cuentas nuevas. Mira el paso 1.
 - **No encuentro CX23:** comprueba que elegiste **x86** y la pestaña **Cost-Optimized**, y prueba otra ciudad. Si sigue sin salir, usa **CPX12** en **Regular Performance** (paso 5). Nunca **CAX** (Arm).
 - **No me aparece «Cloud config»:** baja hasta el final de la página. Está justo antes de **Name**.

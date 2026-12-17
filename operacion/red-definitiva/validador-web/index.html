@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>Cómo ser validador de NINT</title>
+<style>body{font-family:system-ui,-apple-system,Segoe UI,sans-serif;max-width:720px;margin:2rem auto;padding:0 1.2rem;line-height:1.6;color:#1b1b1b;background:#fdfcf8}
+h1{color:#8a6a12}h2{margin-top:2rem;border-bottom:1px solid #e5dcc3;padding-bottom:.3rem}
+p strong:first-child{color:#8a6a12}code{background:#f1ecdf;padding:.1rem .35rem;border-radius:4px}
+a{color:#8a6a12}hr{border:0;border-top:1px solid #e5dcc3;margin:2rem 0}li{margin:.3rem 0}</style></head>
+<body><h1>Cómo ser validador de NINT</h1>
+<p>Toma unos 15 minutos, más la verificación de la cuenta de Hetzner, que puede tardar hasta un día: <strong>empieza el día antes</strong>. No hace falta saber de computadoras ni escribir comandos.</p>
+<p>Un validador es una computadora pequeña que se alquila en internet. Guarda una copia del registro de NINT y lo confirma junto con los demás validadores. Cuesta unos 6 € al mes (unos 10 € si el plan más barato no está disponible) y lo pagas tú directamente a Hetzner, la empresa que alquila la computadora.</p>
+<p>Nadie más entra en tu servidor. Sus llaves se crean dentro de él y nunca salen de ahí.</p>
+<hr />
+<h2>Qué recibe un validador</h2>
+<ul>
+<li><strong>Cada hora</strong> la red reparte NINT entre los nodos que trabajan. El <strong>5 %</strong> de ese reparto va a los validadores, <strong>a partes iguales</strong> entre todos. No se crean NINT de más: sale del mismo reparto.</li>
+<li>Lo recibe el validador que estuvo <strong>encendido y firmó al menos el 90 %</strong> de los bloques desde el reparto anterior. Si tu servidor estuvo apagado, esa hora no recibe nada.</li>
+<li>Llega al <strong>nodo de tu app de NINT</strong> (por eso te pedimos su clave en el paso 13), y desde ahí lo puedes pasar a tu cartera como cualquier otro pago del nodo.</li>
+<li>Como en todos los nodos, al principio se aparta el <strong>29 %</strong> de lo que recibes para formar el depósito de tu nodo, hasta llegar a 1.500 NINT. A partir de ahí recibes el <strong>100 %</strong>.</li>
+<li><strong>Cuánto:</strong> depende del reparto de cada hora y de cuántos validadores haya. Hoy el 5 % son como mucho unos <strong>70 NINT al día</strong> en total (menos si esa hora la red trabajó poco); con 2 validadores, hasta unos 35 al día para cada uno. Cuantos más validadores entren, más se reparte esa parte.</li>
+<li>No es una inversión ni un sueldo fijo: es la parte de la red que reconoce el trabajo de mantener el registro.</li>
+</ul>
+<h2>Antes de empezar</h2>
+<p>Descarga el archivo <a href="nint-validador.yaml" download><strong>nint-validador.yaml</strong></a> desde esta misma página y ábrelo con el Bloc de notas (Windows) o con TextEdit (Mac). Lo vas a copiar en el paso 9.</p>
+<hr />
+<h2>Paso a paso</h2>
+<p><strong>1. Crea tu cuenta y verifícala (hazlo con un día de margen).</strong> Entra en <strong>console.hetzner.com</strong> y elige la opción para registrarte. Pon tu correo y una contraseña y confirma el correo que te llega.</p>
+<p>Después Hetzner te pedirá <strong>verificar la cuenta</strong>. Hasta que esté verificada no deja crear servidores. Te ofrecerá una de estas dos formas; sigue la que te aparezca en pantalla:
+- <strong>Pago por adelantado con tarjeta:</strong> pagas una pequeña cantidad con tu propia tarjeta de crédito. No se pierde: queda como saldo para pagar el servidor.
+- <strong>Documento de identidad:</strong> subes una foto de tu cédula, DNI o pasaporte (a veces también una selfie). Los datos tienen que coincidir con los que pusiste al registrarte.</p>
+<p>La verificación puede tardar desde unos minutos hasta un día. Por eso conviene crear la cuenta <strong>el día antes</strong>. Te avisan por correo cuando está lista. Si tienes dudas, Hetzner atiende en cda-review@hetzner.com.</p>
+<p>Ojo: la página de tu cuenta (accounts.hetzner.com, con tus datos y facturas) NO sirve para esto. Los servidores se crean en la <strong>consola</strong>: <strong>console.hetzner.com</strong>.</p>
+<p><strong>2. Crea o abre un proyecto.</strong> En <strong>console.hetzner.com</strong> verás la página <strong>Projects</strong> (si no, entra directo en <strong>console.hetzner.com/projects</strong>).
+- Si ya hay un proyecto (por ejemplo <strong>Default</strong>), haz clic en él.
+- Si no hay ninguno, haz clic en la tarjeta <strong>+ New project</strong>, escribe <code>NINT</code> como nombre, confirma y luego haz clic en el proyecto nuevo para entrar.</p>
+<p>Si no ves la tarjeta <strong>+ New project</strong>, casi siempre es porque la cuenta aún no está verificada: vuelve al paso 1 y espera el correo de Hetzner.</p>
+<p><strong>3. Ve a Servers.</strong> Dentro del proyecto, en el menú de la izquierda, haz clic en <strong>Servers</strong>.</p>
+<p><strong>4. Pulsa «Create» y elige «Server».</strong> El botón <strong>Create</strong> está arriba. En algunas pantallas aparece como <strong>Add server</strong>: es lo mismo.</p>
+<p><strong>5. Type (tamaño).</strong> Arriba de la lista elige <strong>x86</strong> (nunca <strong>Arm</strong>).</p>
+<ul>
+<li><strong>Recomendado: CX23</strong>, en la pestaña <strong>Cost-Optimized</strong>. Tiene 2 procesadores y 4 GB de memoria, y cuesta unos 6 € al mes. Ojo: <strong>a veces no está disponible</strong>, porque Hetzner se queda sin plazas de este plan.</li>
+<li><strong>Si CX23 no aparece o sale como no disponible: CPX12</strong>, en la pestaña <strong>Regular Performance</strong>. Tiene 1 procesador y 2 GB, y cuesta unos 10 € al mes en Helsinki (unos 12 € en Falkenstein o Nuremberg). Es la siguiente opción más barata que sirve y alcanza para el validador.</li>
+<li>No elijas nunca planes <strong>CAX</strong>: son Arm y el programa no funciona en ellos. Tampoco hace falta nada más grande.</li>
+</ul>
+<p><strong>6. Location (lugar).</strong> Elige una ciudad de Europa: <strong>Helsinki</strong>, <strong>Falkenstein</strong> o <strong>Nuremberg</strong>. Si el plan que buscas no aparece, prueba con otra de estas ciudades: cada una tiene planes distintos disponibles. <strong>Helsinki</strong> suele ser la más barata. (Si la pantalla te muestra primero el lugar y después el tamaño, es lo mismo.)</p>
+<p><strong>7. Image (sistema).</strong> Elige <strong>Ubuntu</strong> y, en la versión, <strong>24.04</strong>. Ojo: Hetzner suele poner <strong>26.04</strong> por defecto. Cámbialo a <strong>24.04</strong>: el validador está preparado y probado para esa versión. En el resumen de la derecha debe decir <strong>Ubuntu 24.04</strong>.</p>
+<p><strong>8. Deja todo lo demás como está.</strong>
+- <strong>Networking:</strong> deja marcadas <strong>Public IPv4</strong> y <strong>Public IPv6</strong>. La IPv4 es necesaria.
+- <strong>SSH key:</strong> no añadas ninguna. Hetzner te enviará por correo la contraseña del servidor. Guárdala y no se la des a nadie, tampoco a nosotros.
+- <strong>Volumes, Firewalls, Backups, Placement groups, Labels:</strong> no toques nada.</p>
+<p><strong>9. Cloud config.</strong> Baja hasta la sección <strong>Cloud config</strong>. Copia <strong>todo</strong> el texto del archivo <code>nint-validador.yaml</code> (Ctrl+A y luego Ctrl+C; en Mac, Cmd+A y Cmd+C) y pégalo en el recuadro. Tiene que empezar por <code>#cloud-config</code>.</p>
+<p><strong>10. Name (nombre).</strong> Abajo del todo, escribe un nombre, por ejemplo <code>nint-validador</code>.</p>
+<p><strong>11. Revisa el resumen de la derecha y pulsa «Create &amp; Buy now».</strong> Debe decir <strong>CX23</strong> (o <strong>CPX12</strong>), <strong>Ubuntu 24.04</strong> e <strong>IPv4, IPv6</strong>. Hetzner prepara el servidor en un minuto. Después, el servidor se configura solo durante unos 5 minutos más.</p>
+<p><strong>12. Copia la IP.</strong> En la lista de <strong>Servers</strong>, tu servidor aparece con un punto verde y una <strong>IP</strong> que son cuatro números separados por puntos, por ejemplo <code>65.21.10.4</code>. Cópiala.</p>
+<p><strong>13. Envíanos la IP</strong> por el mismo medio por el que te llegó esta guía. Si tienes la app de NINT, mándanos también la clave de tu nodo, que es donde recibirás tu parte. Te decimos dónde encontrarla.</p>
+<p>Eso es todo.</p>
+<hr />
+<h2>Qué pasa después</h2>
+<ul>
+<li>Con tu IP comprobamos que el servidor quedó bien preparado.</li>
+<li>El día del arranque empieza a trabajar solo. Si alguna vez se reinicia, vuelve a arrancar solo.</li>
+<li>Mantenlo encendido y con la cuenta de Hetzner al día. Si un día quieres dejarlo, avísanos antes.</li>
+</ul>
+<h2>Si algo no sale</h2>
+<ul>
+<li><strong>El resumen de la derecha cuesta más de 12 €:</strong> revisa que el tamaño sea <strong>CX23</strong> o <strong>CPX12</strong> (paso 5), y no CPX22 u otro más caro.</li>
+<li><strong>Me pide verificar la cuenta:</strong> es normal en cuentas nuevas. Mira el paso 1.</li>
+<li><strong>No encuentro CX23:</strong> comprueba que elegiste <strong>x86</strong> y la pestaña <strong>Cost-Optimized</strong>, y prueba otra ciudad. Si sigue sin salir, usa <strong>CPX12</strong> en <strong>Regular Performance</strong> (paso 5). Nunca <strong>CAX</strong> (Arm).</li>
+<li><strong>No me aparece «Cloud config»:</strong> baja hasta el final de la página. Está justo antes de <strong>Name</strong>.</li>
+<li><strong>Ya creé el servidor sin pegar el texto:</strong> bórralo (en el servidor, <strong>Delete</strong>) y créalo de nuevo siguiendo los pasos. Hetzner solo cobra las horas que estuvo encendido.</li>
+</ul></body></html>
