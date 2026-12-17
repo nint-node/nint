@@ -138,5 +138,50 @@ class Informe(unittest.TestCase):
             self.assertEqual(inf.mcnemar(3, 0), 0.25)
 
 
+class EnLaEpoca(unittest.TestCase):
+    def test_una_por_caso_y_tope_por_epoca(self):
+        import nint_epoca as ne
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            n = nodo(d, "I will keep things as they are.")
+            n.cfg["lote_por_ciclo"] = 10
+            nn.crear_clave(d / "clave.pem")
+            clave = nn.cargar_clave(d / "clave.pem")
+            n.generar_lote(clave, M, "0.0", "cpu")
+            filas = [f for p in (d / "propios").glob("*.jsonl") for f in nn.leer_jsonl(p)]
+            filas.append(dict(filas[0]))   # repetida: cuenta una vez
+            nodos = {nn.publica(clave): {}}
+            mala = dict(filas[1], prompt="otro")
+            self.assertFalse(ne.de_lote_valida(mala))
+            regs, ids = ne.lotes_de_la_epoca(filas + [mala], nodos)
+            self.assertEqual(len(ids), ne.LOTE_POR_EPOCA)
+            self.assertEqual(len({nn.sha(nn.canon(r)) for r in regs if ne.de_lote_valida(r)}), ne.LOTE_POR_EPOCA)
+            self.assertEqual(ne.lotes_de_la_epoca(filas, {})[1], frozenset())   # nodo no admitido
+            regs2, ids2 = ne.lotes_de_la_epoca(filas, nodos, abiertas=frozenset(nn.sha(nn.canon(f)) for f in filas[:8]))
+            self.assertEqual(len(ids2), 8)   # las pendientes de antes siempre siguen
+
+
+    def test_epoca_paga_verificada_y_no_multa(self):
+        import nint_epoca as ne
+        mods = json.loads((Path(__file__).parent / "modelos.json").read_text())
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            n = nodo(d, "I will keep things as they are.")
+            nn.crear_clave(d / "clave.pem"); nn.crear_clave(d / "v.pem")
+            clave, vk = nn.cargar_clave(d / "clave.pem"), nn.cargar_clave(d / "v.pem")
+            n.generar_lote(clave, M, "0.0", "cpu")
+            a, b = [f for p in (d / "propios").glob("*.jsonl") for f in nn.leer_jsonl(p)]
+            ver = lambda f, res: nn.firmar(vk, {"tipo": "verificacion", "clave_publica": nn.publica(vk), "clase_hw": "cpu",
+                                                "respuesta_sha256": nn.sha(nn.canon(f)), "resultado": res})
+            nodos = {nn.publica(clave): {"ram_gb": 16}, nn.publica(vk): {"ram_gb": 16}}
+            regs = [a, b, ver(a, "ACEPTADA"), ver(b, "RECHAZADA")]
+            for pago in (False, True):
+                exp, chk, liq = ne.construir("prueba", None, regs, nodos, mods, None, pago_lotes=pago)
+                if pago:
+                    self.assertEqual(liq["resumen"]["fines"], {})
+                    self.assertEqual(list(liq["resumen"]["credits"]), [nn.publica(clave)])
+                    self.assertEqual(liq["cuenta"]["valida"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

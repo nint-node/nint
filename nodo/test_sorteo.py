@@ -369,3 +369,25 @@ class PanelMixto(Base):
         p1 = out["asignaciones"][self.rid(r)]
         self.assertEqual(len(p1), 3)
         self.assertEqual(len(set(p0) | set(p1)), 4)       # 4 candidatos: entra el que faltaba
+
+
+class SinMulta(Base):
+    """Lotes dirigidos (pago_lotes): siempre en la muestra, se pagan si otro nodo acepta y un rechazo no multa."""
+    def test_lote_paga_solo_verificada_y_no_multa(self):
+        rs = [self.resp("a", i) for i in range(3)]
+        ids = frozenset(self.rid(r) for r in rs)
+        vs = [self.verif("b", rs[0], "ACEPTADA"), self.verif("b", rs[1], "RECHAZADA")]
+        out = s.liquidar(rs, vs, "faro", self.nodos, MODELOS, ids, sin_multa=ids)
+        u = s.unidades(CFG, 20, 10)
+        self.assertEqual(out["en_muestra"], 3)
+        self.assertEqual(out["resumen"]["credits"], {self.pub["a"]: u})
+        self.assertEqual(out["resumen"]["fines"], {})
+        self.assertEqual(out["detalle"][self.rid(rs[1])]["decision"], "anulada")
+        self.assertFalse(any(e["disputa"] for e in out["detalle"].values()))
+        self.assertEqual(out["cuenta"]["pendiente"], 1)
+
+    def test_sin_lotes_igual_que_antes(self):
+        rs = [self.resp("a", i) for i in range(50)]
+        vs = [self.verif("b", rs[0], "RECHAZADA")]
+        self.assertEqual(s.liquidar(rs, vs, "faro", self.nodos, MODELOS),
+                         s.liquidar(rs, vs, "faro", self.nodos, MODELOS, sin_multa=frozenset()))

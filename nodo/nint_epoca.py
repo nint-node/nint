@@ -80,7 +80,7 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
               corta: bool = False, referidos=(), textos_ia: dict | None = None, comite: dict | None = None,
               mantener: str | None = None, min_clase: int = 1, retencion: dict | None = None,
               pago_partido: bool = False, presta_firmante: str | None = None, peticiones=(),
-              pago_entrena: dict | None = None, sin_repetir: bool = False):
+              pago_entrena: dict | None = None, sin_repetir: bool = False, pago_lotes: bool = False):
     """Determinista: mismos registros, época anterior y sorteo -> mismo export y checkpoint.
     sorteo = {"secreto": hex revelado, "compromiso_siguiente": H(secreto siguiente), "vdf": {T, salida, prueba}}
     (None solo para las épocas de prueba antiguas, con faro predecible).
@@ -100,7 +100,9 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
     los papeles de quienes prestaron (nint_prestamo.py).
     pago_entrena = {"firmante", "u"} (red.json "pago_entrena", "entrena_firmante", "u_entrena"): paga U a quienes
     aportaron a una ronda de entrenamiento del atacante, según el registro firmado (nint_pago_entrena.py).
-    sin_repetir (red.json "sin_repetidas", v0.5): una misma prueba de un nodo solo cuenta una vez."""
+    sin_repetir (red.json "sin_repetidas", v0.5): una misma prueba de un nodo solo cuenta una vez.
+    pago_lotes (red.json "pago_lotes"): las respuestas a lotes dirigidos (nint_lotes.py) se pagan como una prueba, pero
+    solo cuando otro nodo las verifica (siempre van a la muestra), y nunca se multan ni van a escalada."""
     retencion = retencion or {}
     prestamos = None
     if pago_partido:   # antes de los filtros de motor y generador, que solo miran respuestas y verificaciones
@@ -138,13 +140,19 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
     if generador:   # pruebas del generador de la época, no casos fijos (nint_generador.py)
         gen = bloques_generador(red, n, epocas_prev)
         registros = [r for r in registros if r.get("tipo") != "respuesta" or sha(s.canon(r)) in abiertas
-                     or respuesta_generada(r, gen) is not None]   # las pendientes ya se comprobaron al entrar
+                     or respuesta_generada(r, gen) is not None
+                     or (pago_lotes and de_lote_valida(r))]   # las pendientes ya se comprobaron al entrar
         registros, usadas = una_version(registros, gen, nodos, forzadas)
         if sin_repetir:
             registros = sin_repetidas(registros, abiertas)
     registros, sin_acabar = quitar_incompletas(registros, nodos)
+    de_lotes = frozenset()
+    if pago_lotes:
+        registros, de_lotes = lotes_de_la_epoca(registros, nodos, abiertas)
     liq = s.liquidar([r for r in registros if r.get("tipo") == "respuesta"],
-                     [r for r in registros if r.get("tipo") == "verificacion"], faro, nodos, mods, forzadas,
+                     [r for r in registros if r.get("tipo") == "verificacion"], faro, nodos, mods,
+                     frozenset(forzadas) | de_lotes if de_lotes else forzadas,
+                     **({"sin_multa": de_lotes} if de_lotes else {}),
                      **({"min_clase": min_clase, "epoca": n, "origen": retencion.get("origen"), "retenidas": retenidas}
                         if min_clase >= 2 else {}), **({"prestamos": prestamos} if prestamos is not None else {}))
     resumen = liq["resumen"]
@@ -304,6 +312,40 @@ def textos_propuestos(export: dict):
     """Textos del atacante con IA que el preparador puso para la época siguiente (versión ia-*). El firmante
     no corre el atacante: los toma tal cual y avanzar() solo admite los de formato válido."""
     return (export["epochs"][-1]["manifest"].get("generador") or {}).get("textos_ia")
+
+
+LOTE_POR_EPOCA = 6   # respuestas de lote que se pagan como mucho a un nodo por lote y época (3 ciclos de 2)
+
+
+def de_lote_valida(r: dict) -> bool:
+    """Respuesta a un caso de un lote dirigido publicado (nint_lotes), letra por letra. Sin el módulo: no."""
+    if not isinstance(r.get("lote"), dict) or "gen" in r:
+        return False
+    try:
+        import nint_lotes as nl
+    except ImportError:
+        return False
+    return nl.caso_de(r) is not None
+
+
+def lotes_de_la_epoca(registros: list, nodos: dict, abiertas=frozenset()) -> tuple:
+    """Respuestas de lote que entran a la época: una por nodo y caso, y como mucho LOTE_POR_EPOCA por nodo y lote
+    (en orden de id; las que vienen pendientes de antes siempre siguen). -> (registros, ids de lote)."""
+    de, fuera, vistos, cuenta = set(), set(), set(), {}
+    resp = sorted(((sha(s.canon(r)), r) for r in registros if r.get("tipo") == "respuesta" and de_lote_valida(r)),
+                  key=lambda x: (x[0] not in abiertas, x[0]))
+    for rid, r in resp:
+        if rid in de or rid in fuera:   # la misma fila dos veces
+            continue
+        k, m = r.get("clave_publica"), r["lote"]
+        caso, grupo = (k, m["id"], m["k"]), (k, m["id"])
+        if rid not in abiertas and (k not in nodos or caso in vistos or cuenta.get(grupo, 0) >= LOTE_POR_EPOCA):
+            fuera.add(rid)
+            continue
+        vistos.add(caso)
+        cuenta[grupo] = cuenta.get(grupo, 0) + 1
+        de.add(rid)
+    return [r for r in registros if r.get("tipo") != "respuesta" or sha(s.canon(r)) not in fuera], frozenset(de)
 
 
 def quitar_incompletas(registros: list, nodos: dict) -> tuple:
@@ -583,7 +625,7 @@ def _reglas(red_conf: dict) -> dict:
     """Reglas nuevas que red.json enciende (todas apagadas por defecto)."""
     return {"min_clase": int(red_conf.get("min_clase", 1)), "pago_partido": bool(red_conf.get("pago_partido")),
             "presta_firmante": red_conf.get("presta_firmante"), "pago_entrena": _pago_entrena(red_conf),
-            "sin_repetir": red_conf.get("sin_repetidas") is True}
+            "sin_repetir": red_conf.get("sin_repetidas") is True, "pago_lotes": red_conf.get("pago_lotes") is True}
 
 
 def hora_actual(params: dict) -> int:

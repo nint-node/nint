@@ -158,7 +158,7 @@ def asignado(faro: str, rid: str, elegibles: list, intento: int):
 
 def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, modelos: dict, forzadas=frozenset(),
              min_clase: int = 1, epoca: int = 0, origen=None, retenidas=frozenset(), duenos=None,
-             panel: bool = False, prestamos=None) -> dict:
+             panel: bool = False, prestamos=None, sin_multa=frozenset()) -> dict:
     """forzadas: respuestas que quedaron pendientes en la muestra de una época anterior: siguen en la
     muestra aunque el faro nuevo no las elija (si no, bastaría esperar a otra época para librarse).
     min_clase >= 2 activa la v0.4.3; origen: id -> [época, faro] en que entró en la muestra;
@@ -166,7 +166,8 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
     duenos: clave -> cuenta de cobro (ver duenos_de); None = sin regla de mismo dueño;
     panel: v0.5, una clase sin quórum se revisa con un panel mixto de 3 (ver arriba);
     prestamos: papeles y asignaciones de préstamo ya validados (nint_prestamo.validos), solo en la red definitiva: la U de
-    una respuesta partida válida se reparte entre coordinador y prestadores. None = sin reparto (piloto)."""
+    una respuesta partida válida se reparte entre coordinador y prestadores. None = sin reparto (piloto).
+    sin_multa: respuestas (lotes dirigidos) que se pagan si se validan pero nunca se multan ni van a escalada."""
     origen = dict(origen or {})
     v043 = min_clase >= 2
     dueno = (lambda k: duenos.get(k) or k) if duenos is not None else (lambda k: k)
@@ -270,6 +271,10 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
         else:
             disputa = muestra and any(v.get("resultado") != "ACEPTADA" for v in verifs.get(rid, [])
                                       if v.get("clave_publica") != autor and dueno(v.get("clave_publica")) != dueno(autor))
+        if rid in sin_multa:   # lote dirigido: un rechazo solo deja de pagarla
+            disputa = False
+            if decision == "falta":
+                decision = "anulada"
         estado[rid] = {"autor": autor, "u": u, "muestra": muestra, "completo": completo, "decision": decision, "disputa": disputa}
         if verificador:
             estado[rid]["verificador"] = verificador
