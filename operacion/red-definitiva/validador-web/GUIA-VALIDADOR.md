@@ -16,6 +16,7 @@ Nadie más entra en tu servidor. Sus llaves se crean dentro de él y nunca salen
 - Como en todos los nodos, al principio se aparta el **29 %** de lo que recibes para formar el depósito de tu nodo, hasta llegar a 1.500 NINT. A partir de ahí recibes el **100 %**.
 - **Cuánto:** depende del reparto de cada hora y de cuántos validadores haya. Hoy el 5 % son como mucho unos **70 NINT al día** en total (menos si esa hora la red trabajó poco); con 2 validadores, hasta unos 35 al día para cada uno. Cuantos más validadores entren, más se reparte esa parte.
 - No es una inversión ni un sueldo fijo: es la parte de la red que reconoce el trabajo de mantener el registro.
+- Ten en cuenta que el servidor se paga en euros y lo que recibes es en NINT, cuyo valor en euros no está garantizado.
 
 ## Antes de empezar
 
