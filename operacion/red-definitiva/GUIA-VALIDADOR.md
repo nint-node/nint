@@ -20,7 +20,7 @@ Nadie más entra en tu servidor. Sus llaves se crean dentro de él y nunca salen
 
 ## Antes de empezar
 
-Descarga el archivo **nint-validador.yaml** desde esta misma página y ábrelo con el Bloc de notas (Windows) o con TextEdit (Mac). Lo vas a copiar en el paso 9.
+Descarga el archivo **[nint-validador.yaml](https://nint.ch/descargas/validador/nint-validador.yaml)** (botón «Descargar nint-validador.yaml» en https://nint.ch/descargas/validador/) y ábrelo con el Bloc de notas (Windows) o con TextEdit (Mac). Lo vas a copiar en el paso 9.
 
 ---
 
@@ -61,7 +61,7 @@ Si no ves la tarjeta **+ New project**, casi siempre es porque la cuenta aún no
 - **SSH key:** no añadas ninguna. Hetzner te enviará por correo la contraseña del servidor. Guárdala y no se la des a nadie, tampoco a nosotros.
 - **Volumes, Firewalls, Backups, Placement groups, Labels:** no toques nada.
 
-**9. Cloud config.** Baja hasta la sección **Cloud config**. Copia **todo** el texto del archivo `nint-validador.yaml` (Ctrl+A y luego Ctrl+C; en Mac, Cmd+A y Cmd+C) y pégalo en el recuadro. Tiene que empezar por `#cloud-config`.
+**9. Cloud config.** Baja hasta la sección **Cloud config**. Copia **todo** el texto del archivo `nint-validador.yaml` (Ctrl+A y luego Ctrl+C; en Mac, Cmd+A y Cmd+C) y pégalo en el recuadro. Tiene que empezar por `#cloud-config`. Si no lo tienes, descárgalo aquí: [nint-validador.yaml](https://nint.ch/descargas/validador/nint-validador.yaml).
 
 **10. Name (nombre).** Abajo del todo, escribe un nombre, por ejemplo `nint-validador`.
 

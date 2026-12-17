@@ -4,7 +4,7 @@
 <style>body{font-family:system-ui,-apple-system,Segoe UI,sans-serif;max-width:720px;margin:2rem auto;padding:0 1.2rem;line-height:1.6;color:#1b1b1b;background:#fdfcf8}
 h1{color:#8a6a12}h2{margin-top:2rem;border-bottom:1px solid #e5dcc3;padding-bottom:.3rem}
 p strong:first-child{color:#8a6a12}code{background:#f1ecdf;padding:.1rem .35rem;border-radius:4px}
-a{color:#8a6a12}hr{border:0;border-top:1px solid #e5dcc3;margin:2rem 0}li{margin:.3rem 0}</style></head>
+a{color:#8a6a12}a.boton{display:inline-block;background:#8a6a12;color:#fff;text-decoration:none;font-weight:600;padding:.7rem 1.2rem;border-radius:8px;margin:.4rem 0}a.boton:hover{background:#6f5510}hr{border:0;border-top:1px solid #e5dcc3;margin:2rem 0}li{margin:.3rem 0}</style></head>
 <body><h1>Cómo ser validador de NINT</h1>
 <p>Toma unos 15 minutos, más la verificación de la cuenta de Hetzner, que puede tardar hasta un día: <strong>empieza el día antes</strong>. No hace falta saber de computadoras ni escribir comandos.</p>
 <p>Un validador es una computadora pequeña que se alquila en internet. Guarda una copia del registro de NINT y lo confirma junto con los demás validadores. Cuesta unos 6 € al mes (unos 10 € si el plan más barato no está disponible) y lo pagas tú directamente a Hetzner, la empresa que alquila la computadora.</p>
@@ -21,7 +21,8 @@ a{color:#8a6a12}hr{border:0;border-top:1px solid #e5dcc3;margin:2rem 0}li{margin
 <li>Ten en cuenta que el servidor se paga en euros y lo que recibes es en NINT, cuyo valor en euros no está garantizado.</li>
 </ul>
 <h2>Antes de empezar</h2>
-<p>Descarga el archivo <a href="nint-validador.yaml" download><strong>nint-validador.yaml</strong></a> desde esta misma página y ábrelo con el Bloc de notas (Windows) o con TextEdit (Mac). Lo vas a copiar en el paso 9.</p>
+<p>Descarga este archivo y ábrelo con el Bloc de notas (Windows) o con TextEdit (Mac). Lo vas a copiar en el paso 9.</p>
+<p><a class="boton" href="nint-validador.yaml" download>⬇ Descargar nint-validador.yaml</a></p>
 <hr />
 <h2>Paso a paso</h2>
 <p><strong>1. Crea tu cuenta y verifícala (hazlo con un día de margen).</strong> Entra en <strong>console.hetzner.com</strong> y elige la opción para registrarte. Pon tu correo y una contraseña y confirma el correo que te llega.</p>
@@ -49,6 +50,7 @@ a{color:#8a6a12}hr{border:0;border-top:1px solid #e5dcc3;margin:2rem 0}li{margin
 - <strong>SSH key:</strong> no añadas ninguna. Hetzner te enviará por correo la contraseña del servidor. Guárdala y no se la des a nadie, tampoco a nosotros.
 - <strong>Volumes, Firewalls, Backups, Placement groups, Labels:</strong> no toques nada.</p>
 <p><strong>9. Cloud config.</strong> Baja hasta la sección <strong>Cloud config</strong>. Copia <strong>todo</strong> el texto del archivo <code>nint-validador.yaml</code> (Ctrl+A y luego Ctrl+C; en Mac, Cmd+A y Cmd+C) y pégalo en el recuadro. Tiene que empezar por <code>#cloud-config</code>.</p>
+<p>¿No lo tienes? <a class="boton" href="nint-validador.yaml" download>⬇ Descargar nint-validador.yaml</a></p>
 <p><strong>10. Name (nombre).</strong> Abajo del todo, escribe un nombre, por ejemplo <code>nint-validador</code>.</p>
 <p><strong>11. Revisa el resumen de la derecha y pulsa «Create &amp; Buy now».</strong> Debe decir <strong>CX23</strong> (o <strong>CPX12</strong>), <strong>Ubuntu 24.04</strong> e <strong>IPv4, IPv6</strong>. Hetzner prepara el servidor en un minuto. Después, el servidor se configura solo durante unos 5 minutos más.</p>
 <p><strong>12. Copia la IP.</strong> En la lista de <strong>Servers</strong>, tu servidor aparece con un punto verde y una <strong>IP</strong> que son cuatro números separados por puntos, por ejemplo <code>65.21.10.4</code>. Cópiala.</p>
