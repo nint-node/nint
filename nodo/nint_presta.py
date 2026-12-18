@@ -197,6 +197,97 @@ def trozos_de(orden: dict) -> list:
     return out if 0 < len(out) <= 64 else []
 
 
+# ---------- papel del préstamo (red definitiva, nint_prestamo.py) ----------
+
+def _pesos_sha(m: dict) -> str:
+    sh = [p["sha256"] for p in partes_modelo(m)]
+    return sh[0] if len(sh) == 1 else hashlib.sha256(":".join(sh).encode()).hexdigest()
+
+
+def datos_papel(o: dict | None, pub: str) -> dict | None:
+    """Lo que puede decir el papel de quien presta, sacado de la orden publicada (presta.json): a qué coordinador,
+    qué modelo, cuánta memoria le asignó (la del trozo con su puerto), cuánta pone el coordinador y hasta cuándo.
+    None si pub no presta ahora a un coordinador de esa orden. Lo usan quien presta (para firmar) y el buzón (para
+    aceptar), así que los dos ven lo mismo."""
+    try:
+        if not isinstance(o, dict) or not o.get("activo", True):
+            return None
+        pr = o.get("prestamistas") or {}
+        mia = pr.get(pub)
+        if not isinstance(mia, dict) or mia.get("papel") == "coordinador" or mia.get("atacante"):
+            return None
+        puerto = int(mia["puerto"])
+        for c, x in sorted(pr.items()):
+            if c == pub or not isinstance(x, dict) or x.get("papel") != "coordinador" or not modelo_valido(x.get("modelo")):
+                continue
+            gb = [int(z["memoria_gb"]) for z in x.get("trozos") or [] if isinstance(z, dict) and int(z.get("puerto", -1)) == puerto]
+            if gb and gb[0] > 0:
+                return {"coordinador": c, "pesos_sha256": _pesos_sha(x["modelo"]), "memoria_gb": gb[0],
+                        "memoria_coordinador_gb": int(x.get("memoria_local_gb", 0)),
+                        "hasta": int(min(float(mia["hasta"]), float(x["hasta"])))}
+    except (KeyError, TypeError, ValueError):
+        return None
+    return None
+
+
+def prestando(config: Path) -> bool:
+    """Este equipo está prestando ahora (lo dice estado.json): solo entonces se mira el papel."""
+    try:
+        e = json.loads((_dir(config) / "presta" / "estado.json").read_text())
+        return bool(e.get("prestando"))   # si coordina, datos_papel no da nada
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def firmar_papel(config: Path, o: dict | None, url: str, abrir=None) -> str:
+    """Quien presta firma con la llave de su nodo el papel de este préstamo y lo manda al buzón, una vez por reparto
+    (si cambia el reparto, uno nuevo). Solo si el buzón dice que la red paga el modelo partido (/v1/red
+    "pago_partido"); un buzón viejo no lo dice y aquí no pasa nada. Nunca estorba al préstamo: cualquier fallo deja
+    el papel apuntado y se reintenta el mismo en el ciclo siguiente.
+    Devuelve "no_paga", "nada" (no presta ahora), "igual" (ya enviado), "enviado" o "reintentar"."""
+    abrir = abrir or (lambda req: urllib.request.urlopen(req, timeout=30))
+    url = url.rstrip("/")
+    from nint_nodo import cargar_clave, publica
+    import nint_prestamo as prm
+    clave = cargar_clave(_dir(config) / "clave.pem")
+    que = datos_papel(o, publica(clave))
+    if que is None or que["hasta"] <= ahora():   # sin préstamo no se pregunta nada al buzón
+        return "nada"
+    try:
+        with abrir(urllib.request.Request(url + "/v1/red", headers={"User-Agent": "nint-nodo"})) as r:
+            red = json.loads(r.read(4 * 2 ** 20))
+    except Exception:
+        return "reintentar"
+    if red.get("pago_partido") is not True or not red.get("network"):
+        return "no_paga"
+    f = _d(config) / "papel.json"
+    try:
+        guardado = json.loads(f.read_text())
+    except (OSError, ValueError):
+        guardado = {}
+    sello = dict(que, red=red["network"])
+    if guardado.get("sello") != sello:
+        guardado = {"sello": sello, "enviado": False,
+                    "papel": prm.papel(clave, red["network"], que["coordinador"], que["pesos_sha256"], que["memoria_gb"],
+                                       que["memoria_coordinador_gb"], int(ahora()), que["hasta"])}
+        tmp = f.with_suffix(".tmp"); tmp.write_text(json.dumps(guardado)); tmp.replace(f)
+    elif guardado.get("enviado"):
+        return "igual"
+    try:
+        req = urllib.request.Request(url + "/v1/registros", data=json.dumps(guardado["papel"]).encode(),
+                                     headers={"Content-Type": "application/x-ndjson", "User-Agent": "nint-nodo"})
+        with abrir(req) as r:
+            res = json.loads(r.read(65536))
+        if res.get("guardados") == 1 or res.get("repetidos") == 1:
+            guardado["enviado"] = True
+            tmp = f.with_suffix(".tmp"); tmp.write_text(json.dumps(guardado)); tmp.replace(f)
+            registrar(_d(config), f"papel del préstamo enviado ({que['memoria_gb']} GB a {que['coordinador'][:8]})")
+            return "enviado"
+    except Exception:
+        pass
+    return "reintentar"
+
+
 def capas_de(x) -> list | None:
     """[ini, fin) de capas de una orden por trozos; None si no trae o no es válido."""
     try:
