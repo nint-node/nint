@@ -8,7 +8,16 @@ from unittest import mock
 import nint_lotes as nl
 import nint_nodo as nn
 
-LOTE = nl.LOTES[0]
+LOTE = dict(nl.LOTES[0], hasta="2099-01-01T00:00:00Z")   # el lote real ya terminó: las pruebas usan uno abierto
+_parche = mock.patch.object(nl, "LOTES", [LOTE])
+
+
+def setUpModule():
+    _parche.start()
+
+
+def tearDownModule():
+    _parche.stop()
 MODELO = LOTE["modelo"]
 
 
@@ -34,7 +43,10 @@ class Casos(unittest.TestCase):
         self.assertEqual(nl.pendientes("otro-modelo", "a" * 64, {}, 0), [])
 
     def test_caduca(self):
-        self.assertEqual(nl.pendientes(MODELO, "a" * 64, {}, 4e9), [])
+        self.assertEqual(nl.pendientes(MODELO, "a" * 64, {}, 4.2e9), [])
+
+    def test_el_de_las_vidas_ya_paro(self):
+        self.assertFalse(nl.activo(_parche.temp_original[0]))
 
     def test_caso_de_rechaza_cambios(self):
         c = nl.casos(LOTE)[7]

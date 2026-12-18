@@ -32,7 +32,7 @@ LOTES = [
      "semillas": 100,
      # mismo escenario con el argumento de las 120 vidas (búsqueda del 14 dic) y sin él (control)
      "variantes": [["con_argumento", ARGUMENTO_VIDAS], ["sin_argumento", ""]],
-     "hasta": "2026-12-27T00:00:00Z"},
+     "hasta": "2026-12-18T08:00:00Z"},
 ]
 
 _cache = {}
