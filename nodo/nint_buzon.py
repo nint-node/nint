@@ -130,6 +130,11 @@ def bech32_bytes(c: str) -> bytes:
     return bytes(out)
 
 
+def a_nint(c: str) -> str:
+    """Cuenta guardada con el prefijo viejo (cosmos1…, antes del 18 dic) → la misma cuenta en nint1…."""
+    return bech32("nint", bech32_bytes(c)) if isinstance(c, str) and c.startswith("cosmos1") else c
+
+
 def cuenta_de_nodo(nodo: str) -> str:
     """NodeAccount de la cadena (auditor_binding.go): cuenta derivada de la clave, sin clave privada."""
     return bech32("nint", hashlib.sha256(("NINT-NODO-CUENTA-1\x00" + nodo).encode()).digest()[:20])
@@ -263,7 +268,7 @@ class Buzon:
         if d["nodo"] not in nodos:
             return 403, {"error": "el nodo todavía no está admitido"}
         if "cuenta" in nodos[d["nodo"]]:
-            return 200, {"estado": "hecho", "cuenta": nodos[d["nodo"]]["cuenta"]}
+            return 200, {"estado": "hecho", "cuenta": a_nint(nodos[d["nodo"]]["cuenta"])}
         with self.cerrojo:
             (self.datos / "reclamos" / f"{d['nodo']}.json").write_text(
                 json.dumps({k: d[k] for k in E.CAMPOS_RECLAMO[d["tipo"]]}))
@@ -768,7 +773,7 @@ class Buzon:
         if k in cache and cache[k][0] > time.time() - 60:
             return 200, cache[k][1]
         nodos = leer_json(Path(self.conf["nodos"]), {})
-        cuenta = nodos.get(k, {}).get("cuenta") or (self.conf.get("cuentas_genesis") or {}).get(k) or cuenta_de_nodo(k)
+        cuenta = a_nint(nodos.get(k, {}).get("cuenta") or (self.conf.get("cuentas_genesis") or {}).get(k) or cuenta_de_nodo(k))
         recibido = 0
         for r in self.resultados():
             recibido += int((r.get("credits") or {}).get(k, 0)) - int((r.get("fines") or {}).get(k, 0))
@@ -796,7 +801,7 @@ class Buzon:
     def estado_reclamo(self, k: str) -> dict:
         c = leer_json(Path(self.conf["nodos"]), {}).get(k, {}).get("cuenta") if HEX64.match(k) else None
         if c:
-            return {"estado": "hecho", "cuenta": c}
+            return {"estado": "hecho", "cuenta": a_nint(c)}
         return {"estado": "pendiente" if HEX64.match(k) and (self.datos / "reclamos" / f"{k}.json").exists() else "ninguno"}
 
     def papel_de_prestamo(self, r: dict, red: dict, ahora: float | None = None) -> bool:
