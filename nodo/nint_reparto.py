@@ -1209,7 +1209,16 @@ def _auto(conf: dict, simulacro: bool = True, nodos: dict | None = None, ahora: 
     # trozo, por su túnel (caidos); el coordinador, por HORAS_COORD_AUSENTE. Así no se para un trabajo en marcha.
     dentro = (set(pub.get("prestamistas") or {}) if pub.get("activo") else set()) | {k for k in (fijo, res_antes) if k} \
         | ({k for k in rep_pub if k in nodos} if pub.get("activo") else set())   # los repuestos ya tienen su parte: entran
-    nodos = {k: d for k, d in nodos.items() if k in dentro or d.get("ultima", 0) >= ahora - HORAS_SENAL * 3600}
+    # Pero un prestamista o repuesto que lleva más de SENAL_REPUESTO_S sin señal y sin túnel abierto está apagado: si se
+    # le mete en el grupo, nadie abre su conexión, a los MIN_TUNEL_S cae y hay que cargar todo otra vez (18 dic: grupos
+    # con equipos callados desde hacía 4 h, 5 recargas en una tarde). Los nuevos, igual: solo con señal reciente.
+    puertos_pub = {k: int(v["puerto"]) for k, v in {**rep_pub, **(pub.get("prestamistas") or {})}.items() if "puerto" in v}
+    senal = lambda k: nodos.get(k, {}).get("ultima", 0) >= ahora - SENAL_REPUESTO_S
+    for k in [k for k in dentro if k not in (fijo, res_antes) and k not in caidos and not senal(k)
+              and not (k in puertos_pub and escucha_fn(puertos_pub[k]))]:
+        caidos[k] = ahora + HORAS_CAIDO * 3600      # como un túnel caído: fuera HORAS_CAIDO, vuelve si da señal
+    dentro -= set(caidos)
+    nodos = {k: d for k, d in nodos.items() if k in dentro or senal(k)}
     base = dict(conf, prestamistas={**rep_pub, **(pub.get("prestamistas") or {})})   # así el repuesto conserva su puerto (y sus capas)
     if fijo and fijo == coord_antes and fijo in tienen:
         # El modelo ya funciona: cambiar la lista obliga a volver a cargarlo entero. Los nuevos esperan a que haya que

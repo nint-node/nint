@@ -40,6 +40,10 @@ class T(unittest.TestCase):
         s.guarda({"completos":D["est"]["completos"],"caidos":{X:s.t+6*3600}}); s.hay|={X}; s.pasa(); s.assertNotIn(X,s.o())
     def test_dirige_quien_ya_tiene_el_modelo(s):
         m=max((k for k in s.hay),key=lambda k:N[k]["disco_gb"]); s.assertEqual(m,F); s.pasa(); s.assertEqual(s.o()[LIV].get("papel"),"coordinador")   # F tiene más disco
+    def test_no_mete_prestamistas_callados(s):
+        s.c.pop("atacante"); s.pasa(); s.assertEqual(set(s.q4()),{LIV,MIG,F,G})
+        s.hay={LIV,KAY}; r=s.pasa(2500)                         # 18 dic: callados desde hace 40 min y sin túnel
+        s.assertNotEqual(r["accion"],"espera"); s.assertEqual(set(s.q4()),{LIV,KAY})
     def test_coge_del_atacante_lo_ultimo(s):
         s.c["atacante"]["margen"]=1.0; s.hay={LIV,KAY}; s.pasa(); s.hay={LIV,KAY,F}; s.pasa(); s.assertEqual(s.at(),{F})
         s.hay={LIV,F,MIG,G}; s.pasa(2500); r=s.pasa()                                                 # F sola bastaría, pero la usa el atacante
