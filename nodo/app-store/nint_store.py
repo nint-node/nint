@@ -1346,18 +1346,148 @@ def ciclo():
         poner_estado(fase="waiting", error=None, error_detalle=None, ciclo_ok=ahora())
 
 
+RELEVO_CADA = 30 * 60                     # s entre miradas a la versión instalada (Get-AppxPackage)
+RELEVO_SALIR = threading.Event()          # otro proceso de NINT más nuevo pide a este fondo que se retire
+
+
+def _num(v) -> list:
+    return [int(x) for x in re.findall(r"\d+", str(v or ""))]
+
+
+def version_instalada() -> str | None:
+    """Versión de NINT registrada ahora para esta persona (la que la Store dejó instalada), que puede ser más
+    nueva que la de este proceso: la Store instala la nueva al lado, pero el proceso viejo sigue corriendo
+    desde la carpeta de su versión hasta que alguien lo cierra."""
+    if os.name != "nt" or VERSION == "dev":
+        return None
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                            "(Get-AppxPackage -Name NINT.NINT | Sort-Object Version -Descending | "
+                            "Select-Object -First 1).Version.ToString()"],
+                           capture_output=True, text=True, timeout=60, creationflags=0x08000000)
+        v = (r.stdout or "").strip()
+        return v if re.fullmatch(r"\d+(\.\d+){1,3}", v) else None
+    except Exception as exc:
+        log(f"versión instalada: {type(exc).__name__}: {exc}")
+        return None
+
+
+def hay_version_nueva() -> str | None:
+    """La versión instalada si es mayor que la que corre aquí (como mucho una mirada cada 30 min)."""
+    e = leer_estado()
+    if time.time() - float(e.get("relevo_mirada") or 0) < RELEVO_CADA:
+        return None
+    poner_estado(relevo_mirada=time.time())
+    v = version_instalada()
+    return v if v and _num(v) > _num(VERSION) else None
+
+
+def abrir_fondo_nuevo():
+    """Abre el trabajo de fondo con la versión instalada. Se abre por el enlace nint:fondo (el protocolo del
+    paquete), que Windows lanza siempre con la versión registrada y con la identidad del paquete (la misma carpeta
+    de datos); si eso falla, una tarea de un solo uso abre NINT en 1-2 min."""
+    try:
+        os.startfile("nint:fondo")
+        return
+    except Exception as exc:
+        log(f"relevo: nint:fondo: {type(exc).__name__}: {exc}")
+    reabrir_por_si_acaso(minutos=2)
+
+
+def preguntar_fondo() -> str | None:
+    """Versión del fondo que está corriendo ("" si es uno anterior a la 0.1.22, que no la dice; None si no hay)."""
+    try:
+        s = socket.create_connection(("127.0.0.1", PUERTO_UNICO), timeout=2)
+    except OSError:
+        return None
+    try:
+        s.settimeout(3)
+        m = re.match(rb"NINT (\S+)", s.recv(64) or b"")
+        return m.group(1).decode() if m else ""
+    except OSError:
+        return ""
+    finally:
+        s.close()
+
+
+def retirar_fondo_viejo(espera: int = 120) -> bool:
+    """Si el fondo que corre es de una versión anterior a esta, se retira para que trabaje esta. Los de la 0.1.22
+    en adelante terminan lo que están haciendo y salen cuando se les pide; los anteriores no saben, así que se
+    cierran (solo si su programa no está en la carpeta de esta versión). Devuelve True si el puerto quedó libre."""
+    v = preguntar_fondo()
+    if v is None:
+        return True
+    if VERSION == "dev":
+        return False
+    if v and _num(v) >= _num(VERSION):
+        return False                                    # ya trabaja uno igual o más nuevo
+    log(f"relevo: el fondo que corre es de la versión {v or 'anterior a la 0.1.22'}; esta es la {VERSION}")
+    if v:
+        try:
+            s = socket.create_connection(("127.0.0.1", PUERTO_UNICO), timeout=2)
+            s.settimeout(3); s.recv(64); s.sendall(b"salir\n"); s.close()
+        except OSError:
+            pass
+    elif os.name == "nt":
+        try:
+            r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                                "Get-CimInstance Win32_Process -Filter \"Name='pythonw.exe'\" | "
+                                "Where-Object { $_.CommandLine -like '*nint_store*--fondo*' } | "
+                                "ForEach-Object { \"$($_.ProcessId)`t$($_.ExecutablePath)\" }"],
+                               capture_output=True, text=True, timeout=60, creationflags=0x08000000)
+            for linea in (r.stdout or "").splitlines():
+                pid, _, exe = linea.strip().partition("\t")
+                if pid.isdigit() and int(pid) != os.getpid() and exe and \
+                        not exe.lower().startswith(str(PAQ).lower()) and "\\windowsapps\\nint.nint_" in exe.lower():
+                    log(f"relevo: se cierra el fondo viejo (proceso {pid})")
+                    subprocess.run(["taskkill", "/PID", pid, "/T", "/F"], capture_output=True, timeout=60,
+                                   creationflags=0x08000000)
+        except Exception as exc:
+            log(f"relevo: cerrar el fondo viejo: {type(exc).__name__}: {exc}")
+    fin = time.time() + espera
+    while time.time() < fin:
+        if preguntar_fondo() is None:
+            return True
+        time.sleep(2)
+    log("relevo: el fondo viejo no se retiró")
+    return False
+
+
+def retirarse(unico, motivo: str, abrir_nuevo: bool):
+    """Sale sin perder trabajo: se llama solo entre ciclos (lo hecho ya se subió). Suelta el préstamo y el motor,
+    libera el puerto y abre el fondo con la versión instalada (nint:fondo siempre abre la registrada)."""
+    log(f"relevo: {motivo}; este fondo ({VERSION}) se cierra")
+    parar_presta(); parar_motor()
+    try:
+        unico.close()
+    except OSError:
+        pass
+    if abrir_nuevo:
+        abrir_fondo_nuevo()
+    os._exit(0)
+
+
 def fondo():
+    retirar_fondo_viejo()                               # si corre uno de una versión anterior, se retira
     try:
         unico = socket.socket(); unico.bind(("127.0.0.1", PUERTO_UNICO)); unico.listen(8)
     except OSError:
         return                                          # ya hay uno trabajando
 
-    def atender():                                      # la ventana pregunta "¿hay fondo?": se contesta y se cierra
-        while True:
+    def atender():                                      # la ventana pregunta "¿hay fondo?": se contesta con la
+        while True:                                     # versión; un NINT más nuevo puede pedir "salir"
             try:
-                c, _ = unico.accept(); c.close()
+                c, _ = unico.accept()
             except OSError:
-                time.sleep(1)
+                time.sleep(1); continue
+            try:
+                c.settimeout(2); c.sendall(f"NINT {VERSION}\n".encode())
+                if (c.recv(16) or b"").startswith(b"salir"):
+                    RELEVO_SALIR.set()
+            except OSError:
+                pass
+            finally:
+                c.close()
     threading.Thread(target=atender, daemon=True).start()
     tope = limitar_cpu()
     log(f"NINT {VERSION} en marcha (tope de procesador {CPU_MAX} %: {'sí' if tope else 'no disponible'})")
@@ -1375,6 +1505,7 @@ def fondo():
     threading.Thread(target=hilo_vigia, daemon=True).start()
     if solo_firmante():
         log(f"equipo con {ram_total_gb():.1f} GB de memoria: modo solo firmante (sin modelo)")
+    relevo_desde = None                                 # (versión nueva, desde cuándo espera a no prestar)
     while True:
         marcas_presta()
         if solo_firmante():
@@ -1402,6 +1533,14 @@ def fondo():
             log(f"Store: {type(exc).__name__}: {exc}")
         fin = time.time() + CADA
         while time.time() < fin:
+            # Entre ciclos (lo hecho ya está subido): ¿la Store dejó instalada una versión más nueva?
+            if RELEVO_SALIR.is_set():
+                retirarse(unico, "lo pide una versión más nueva de NINT", abrir_nuevo=True)
+            nueva = hay_version_nueva() if relevo_desde is None else relevo_desde[0]
+            if nueva:
+                relevo_desde = relevo_desde or (nueva, time.time())
+                if not prestando_ahora(DATA) or time.time() - relevo_desde[1] >= TIENDA_PLAZO:
+                    retirarse(unico, f"está instalada la versión {nueva}", abrir_nuevo=True)
             time.sleep(15)
             if (DATA / "ya").exists():                  # la ventana pide un ciclo ahora (tras reanudar)
                 (DATA / "ya").unlink(missing_ok=True); break
@@ -1418,6 +1557,8 @@ def fondo_vivo() -> bool:
 
 
 def lanzar_fondo():
+    if fondo_vivo() and VERSION != "dev":
+        retirar_fondo_viejo()                           # la ventana nueva retira el fondo de una versión anterior
     if not fondo_vivo():
         try:
             subprocess.Popen([str(PYW), "-m", "nint_store", "--fondo"], cwd=str(APP), env=ENV,
@@ -2303,4 +2444,9 @@ def ventana():
 
 
 if __name__ == "__main__":
-    fondo() if "--fondo" in sys.argv[1:] else ventana()
+    # nint:fondo = el relevo tras una actualización (abrir_fondo_nuevo): trabajo de fondo, sin ventana.
+    if "--fondo" in sys.argv[1:] or any(str(a).lower().startswith("nint:") and "fondo" in str(a).lower()
+                                         for a in sys.argv[1:]):
+        fondo()
+    else:
+        ventana()

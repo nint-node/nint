@@ -412,5 +412,30 @@ def ajustes_extra(v, ui):
     boton(f, T("uninstall"), preguntar).pack(side="left")
 
 
+def version_en_disco() -> str | None:
+    try:
+        return plistlib.loads((R.parent / "Info.plist").read_bytes())["CFBundleShortVersionString"]
+    except Exception:
+        return None                                     # justo mientras se cambia la app
+
+
+def vigilar_version(cada: int = 300):
+    """actualizar.sh cambia NINT.app y recarga las tareas de fondo, pero esta ventana seguía con el código viejo
+    hasta cerrarla a mano. Si la app de Aplicaciones ya es otra versión, se abre la nueva y esta se cierra."""
+    while True:
+        time.sleep(cada)
+        v = version_en_disco()
+        if v and v != VERSION and VERSION != "dev" and not PRUEBA:
+            log(f"ventana: la app es ahora la {v} (esta era la {VERSION}); se abre la nueva")
+            time.sleep(20)                              # que actualizar.sh termine de recargar las tareas
+            try:
+                subprocess.Popen(["open", "-n", str(R.parent.parent)], start_new_session=True)
+            except OSError as exc:
+                log(f"ventana: no se pudo abrir la nueva: {exc}")
+                continue
+            os._exit(0)
+
+
 if __name__ == "__main__":
+    threading.Thread(target=vigilar_version, daemon=True).start()
     V.ventana(sys.modules[__name__])
