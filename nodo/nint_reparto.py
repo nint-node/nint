@@ -420,11 +420,18 @@ def elegir(conf: dict, nodos: dict, horas_prestamo: float = 24, ahora: float | N
     viejos = conf.get("prestamistas", {})
     usados = {int(p["puerto"]) for k, p in viejos.items() if k in nodos} | {int(x) for x in conf.get("_puertos_atacante") or ()}
     libres = (x for x in range(50101, 51000) if x not in usados)
+    puerto_de = conf.get("_puertos_de") or {}
     prest = {}
     for k, d in sorted(nodos.items()):
         if k == coord or k in fuera or d.get("ram_gb", 0) < min_ram or not puede(d, "rpc"):
             continue
-        puerto = int(viejos[k]["puerto"]) if k in viejos else next(libres)
+        if k in viejos:
+            puerto = int(viejos[k]["puerto"])
+        elif 50101 <= int(puerto_de.get(k, 0)) <= 50999 and int(puerto_de[k]) not in usados:
+            puerto = int(puerto_de[k])      # el que tuvo antes (p. ej. con el atacante): su nint_presta no nota cambios
+        else:
+            puerto = next(libres)
+        usados.add(puerto)
         prest[k] = {"puerto": puerto, "memoria_gb": presta_gb(k, d), "hasta": int(ahora + horas_prestamo * 3600)}
     nueva = {k: v for k, v in conf.items() if k not in ("prestamistas", "coordinador", "_propuesta")}
     nueva["prestamistas"] = prest
@@ -965,7 +972,8 @@ def _auto_todo(conf: dict, simulacro: bool = True, nodos: dict | None = None, ah
     suyos = set(tiene) if pide else set()
     try:
         linea = _auto({**conf, "_del_atacante": sorted(set(tiene) | set(sale)),
-                       "_puertos_atacante": sorted({int(x["puerto"]) for x in list(tiene.values()) + list(sale.values())})}, False,
+                       "_puertos_atacante": sorted({int(x["puerto"]) for x in list(tiene.values()) + list(sale.values())}),
+                       "_puertos_de": {k: int(x) for k, x in (est.get("puerto_de") or {}).items() if k not in tiene and k not in sale}}, False,
                       {k: d for k, d in nodos.items() if k not in atascados and k not in suyos}, ahora, publicar_fn=pub_grande,
                       vivo_fn=vivo_fn, **resto)
     except _Espera as e:

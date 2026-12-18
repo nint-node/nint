@@ -115,5 +115,18 @@ class PuertoFijo(unittest.TestCase):
         e = pa.elegir(self.conf, self.nodos, ahora=1000, previos={"a" * 64: 22})
         self.assertEqual(e["a" * 64]["puerto"], 50800)
 
+
+    def test_del_atacante_al_modelo_partido_conserva_su_puerto(self):
+        import test_presta as TP
+        nodos = {"a" * 64: {"ram_gb": 32, "disco_gb": 80, "ultima": 1, "presta": {"rpc": True, "llama": True}},
+                 "b" * 64: {"ram_gb": 16, "disco_gb": 10, "ultima": 1, "presta": {"rpc": True, "llama": True}},
+                 "c" * 64: {"ram_gb": 16, "disco_gb": 10, "ultima": 1, "presta": {"rpc": True, "llama": True}}}
+        conf = {"modelo": TP.MODELO, "ssh": TP.SSH, "motor": TP.MOTOR, "_puertos_de": {"b" * 64: 50801}}
+        pr = R.elegir(conf, nodos)["prestamistas"]
+        self.assertEqual(pr["b" * 64]["puerto"], 50801)
+        self.assertNotEqual(pr["c" * 64]["puerto"], 50801)
+        conf["_puertos_atacante"] = [50801]                     # si el atacante lo sigue usando, uno nuevo
+        self.assertNotEqual(R.elegir(conf, nodos)["prestamistas"]["b" * 64]["puerto"], 50801)
+
 if __name__ == "__main__":
     unittest.main()
