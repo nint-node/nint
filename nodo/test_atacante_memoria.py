@@ -70,6 +70,12 @@ class Reparto(TC.EnReparto):
         con = s.pasa(dict(s.conf, activo=False, atacante=s.conf_at(s.ah + 3600)), nodos=n, pub=lambda c: None)
         s.assertEqual(con.get("atacante"), [TC.L1[:16]]); s.assertEqual(con.get("atacante_pide"), "qwen3:4b-instruct-2507")
 
+    def test_con_peticion_no_le_da_un_nodo_que_le_falla_al_modelo_partido(s):
+        n = {TC.L1: dict(s.n[TC.L1])}
+        (s.t / "est.json").write_text(json.dumps({"caidos": {TC.L1: s.ah + 1000}}))
+        r = s.pasa(dict(s.conf, activo=False, atacante=s.conf_at(s.ah + 3600)), nodos=n, pub=lambda c: None)
+        s.assertEqual(r.get("atacante"), [])
+
     def _con_l1_del_atacante(s, pide: bool):
         n = {TC.LIV: dict(s.n[TC.LIV]), TC.L1: dict(s.n[TC.L1])}      # el modelo partido necesita a L1
         est = json.loads((s.t / "est.json").read_text())

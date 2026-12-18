@@ -1008,11 +1008,13 @@ def _atacante(conf, est, nodos, tiene, sale, quiere, ahora, estado_f, publicar_f
         for k, p in tiene.items():
             if ahora - p["desde"] > pa.MIN_TUNEL_S and not vivo_fn(int(p["puerto"])):
                 caidos[k] = ahora + pa.HORAS_CAIDO * 3600
-        del_grande = {k for v in (est.get("completos") or {}).values() for k in v} \
-            | set(vigentes(est.get("caidos") or {}, nodos, ahora))     # quien puede dirigir, y los que le fallan
+        dirigen = {k for v in (est.get("completos") or {}).values() for k in v}     # quien puede dirigir el modelo partido
+        fallan = set(vigentes(est.get("caidos") or {}, nodos, ahora))             # los que le fallan al modelo partido
+        del_grande = dirigen | fallan
         # con petición vigente, el atacante también puede usar los que podrían dirigir el modelo partido (sin quitárselos
         # si ya los usa: «grande» sigue fuera) y los que el modelo partido querría pero aún no tiene
-        no = grande | set(sale) | set(caidos) | set(conf.get("fuera") or []) | (set() if pide else quiere | del_grande)
+        # (un nodo que le falla al modelo partido tampoco le sirve al atacante: queda fuera siempre)
+        no = grande | set(sale) | set(caidos) | fallan | set(conf.get("fuera") or []) | (set() if pide else quiere | dirigen)
         cerca = {k: d for k, d in nodos.items() if d.get("ultima", 0) >= ahora - HORAS_SENAL * 3600}
         if conf.get("carga"):
             import nint_carga as nc
