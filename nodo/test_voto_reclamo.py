@@ -142,6 +142,18 @@ class Buzon(unittest.TestCase):
         self.assertEqual((g["mi_voto"], g["via_delegado"], g["si_pct"], g["no_pct"]), (False, False, 20.0, 40.0))
 
 
+
+class PrefijoViejoEnSaldo(unittest.TestCase):
+    def test_cuenta_cosmos_pasa_a_nint(self):
+        import nint_buzon as b
+        datos = bytes(range(20))
+        vieja = b.bech32("cosmos", datos)
+        nueva = b.a_nint(vieja)
+        self.assertTrue(nueva.startswith("nint1"))
+        self.assertEqual(b.bech32_bytes(nueva), datos)
+        self.assertEqual(b.a_nint(nueva), nueva)
+        self.assertIsNone(b.a_nint(None))
+
 if __name__ == "__main__":
     unittest.main()
 
