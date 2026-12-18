@@ -224,7 +224,7 @@ elif command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >
   loginctl enable-linger "$(id -un)" 2>/dev/null || true
   { cabecera_des; printf 'systemctl --user disable --now nint-nodo-red.timer nint-presta-vigia.timer 2>/dev/null; rm -f %q/nint-nodo-red.*; systemctl --user daemon-reload 2>/dev/null\n' "$U"; } > "$DIR/desinstalar.sh"
 else
-  ( crontab -l 2>/dev/null | grep -v nint-nodo/ciclo-nodo.sh; echo "@reboot sleep 120; nice -n 10 /bin/bash $DIR/ciclo-nodo.sh"; echo "*/20 * * * * nice -n 10 /bin/bash $DIR/ciclo-nodo.sh" ) | crontab - \
+  ( crontab -l 2>/dev/null | grep -v nint-nodo/ciclo-nodo.sh || true; echo "@reboot sleep 120; nice -n 10 /bin/bash $DIR/ciclo-nodo.sh"; echo "*/20 * * * * nice -n 10 /bin/bash $DIR/ciclo-nodo.sh" ) | crontab - \
     || falla "$(t 'no hay systemd de usuario ni cron para programar el trabajo' 'there is neither a systemd user session nor cron to schedule the work')"
   { cabecera_des; printf '%s\n' "crontab -l 2>/dev/null | grep -v 'nint-nodo/ciclo-nodo.sh' | grep -v 'nint_presta.py vigia' | crontab -"; } > "$DIR/desinstalar.sh"
 fi

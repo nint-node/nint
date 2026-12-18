@@ -45,9 +45,9 @@ class Prestamo(Base):
 
     def test_reparto_por_memoria_asignada_sin_crear_nint(self):
         r = self.partida()
-        out = self.liq([r], [self.asig({"b": 12, "c": 4}, gb_coord=4), self.papel("b"), self.papel("c")])
-        if out["detalle"][self.rid(r)]["decision"] != "valida":
-            self.skipTest("la respuesta cayó en la muestra con este faro")
+        out = self.liq([r], [self.asig({"b": 12, "c": 4}, gb_coord=4), self.papel("b"), self.papel("c")],
+                       [self.verif("prestado", r, "ACEPTADA")])
+        self.assertEqual(out["detalle"][self.rid(r)]["decision"], "valida")
         u, cr = s.unidades(CFG, 20, 10), out["resumen"]["credits"]
         self.assertEqual(sum(cr.values()), u)                       # la misma U, repartida
         self.assertEqual(cr[self.pub["b"]], u * 12 // 20)
@@ -93,7 +93,7 @@ class Prestamo(Base):
         r = self.partida()
         regs = [self.asig({"b": 12}), self.papel("b")]
         piloto = s.liquidar([r], [], "faro", self.nodos, MODELOS)
-        con = self.liq([r], regs)
+        con = self.liq([r], regs, [self.verif("c", r, "ACEPTADA")])
         if piloto["detalle"][self.rid(r)]["decision"] != "valida":
             self.skipTest("en la muestra")
         self.assertEqual(list(piloto["resumen"]["credits"]), [self.pub["a"]])
@@ -140,7 +140,8 @@ class Prestamo(Base):
         r, regs = self.partida(), [self.asig({"b": 12}), self.papel("b")]
         modelos = {"modelos": [MODELOS["m"]]}
         _, _, sin = E.construir(RED, None, [r] + regs, self.nodos, modelos)
-        _, _, con = E.construir(RED, None, [r] + regs, self.nodos, modelos, pago_partido=True, presta_firmante=self.firmante)
+        _, _, con = E.construir(RED, None, [r] + regs + [self.verif("c", r, "ACEPTADA")], self.nodos, modelos,
+                                pago_partido=True, presta_firmante=self.firmante)
         if sin["detalle"][self.rid(r)]["decision"] != "valida":
             self.skipTest("en la muestra")
         self.assertEqual(list(sin["resumen"]["credits"]), [self.pub["a"]])
@@ -153,7 +154,8 @@ class Prestamo(Base):
         em = {"tope_1_nint": 1_000_000, "inicio_hora": 0, "tau_bps": 700}
         modelos = {"modelos": [MODELOS["m"]]}
         _, _, sin = E.construir(RED, None, [r] + regs, self.nodos, modelos, emision=em, hora=0)
-        _, _, con = E.construir(RED, None, [r] + regs, self.nodos, modelos, emision=em, hora=0, pago_partido=True,
+        _, _, con = E.construir(RED, None, [r] + regs + [self.verif("c", r, "ACEPTADA")], self.nodos, modelos, emision=em,
+                                hora=0, pago_partido=True,
                                 presta_firmante=self.firmante)
         if sin["detalle"][self.rid(r)]["decision"] != "valida":
             self.skipTest("en la muestra")
@@ -163,6 +165,53 @@ class Prestamo(Base):
         self.assertLessEqual(sum(cs.values()) - sum(cc.values()), len(cc))
         self.assertLessEqual(sum(cc.values()), sum(cs.values()))
         self.assertGreater(cc[self.pub["b"]], cc[self.pub["a"]])      # 12 GB frente a 4
+
+    # ---- muestreo completo y caducidad del modelo partido (red definitiva)
+    def test_partida_sin_comprobar_no_se_paga(self):
+        r = self.partida()
+        out = self.liq([r], [self.asig({"b": 12}), self.papel("b")])
+        e = out["detalle"][self.rid(r)]
+        self.assertTrue(e["muestra"]); self.assertEqual(e["decision"], "pendiente"); self.assertEqual(out["resumen"]["credits"], {})
+        self.assertIn(self.rid(r), out["origen"])                                 # sigue esperando en la época siguiente
+
+    def test_partida_pendiente_no_retiene_lo_demas(self):
+        r, otra = self.partida(), self.resp("a", 0)
+        out = s.liquidar([r, otra], [], "faro", self.nodos, MODELOS, min_clase=1, epoca=1,
+                         prestamos=self.val([self.asig({"b": 12}), self.papel("b")]))
+        if out["detalle"][self.rid(otra)]["muestra"]:
+            self.skipTest("la normal cayó en la muestra")
+        self.assertEqual(out["detalle"][self.rid(otra)]["decision"], "valida")
+        self.assertIn(self.pub["a"], out["resumen"]["credits"])
+
+    def test_partida_nunca_se_pierde(self):
+        r = self.partida(); rid = self.rid(r); prest = self.val([self.asig({"b": 12}), self.papel("b")])
+        kw = dict(prestamos=prest, forzadas={rid}, origen={rid: [1, "faro"]})
+        tarde = s.liquidar([r], [], "faro", self.nodos, MODELOS, epoca=10_000, **kw)   # más de un año esperando
+        self.assertEqual(tarde["detalle"][rid]["decision"], "pendiente"); self.assertIn(rid, tarde["origen"])
+        self.assertEqual(tarde["resumen"]["fines"], {})
+        out = s.liquidar([r], [self.verif("c", r, "ACEPTADA")], "faro", self.nodos, MODELOS, epoca=10_001, **kw)
+        self.assertEqual(out["detalle"][rid]["decision"], "valida")                   # y se paga cuando la comprueban
+        self.assertEqual(set(out["resumen"]["credits"]), {self.pub["a"], self.pub["b"]})
+
+    def test_partida_rechazada_multa_solo_al_coordinador(self):
+        r = self.partida()
+        out = self.liq([r], [self.asig({"b": 12}), self.papel("b")], [self.verif("c", r, "RECHAZADA")])
+        self.assertEqual(out["detalle"][self.rid(r)]["decision"], "falta")
+        self.assertEqual(list(out["resumen"]["fines"]), [self.pub["a"]])
+
+    def test_piloto_igual_que_antes(self):
+        r = self.partida()
+        self.assertNotIn("partido", s.liquidar([r], [], "faro", self.nodos, MODELOS)["detalle"][self.rid(r)])
+
+    def test_motor_partido(self):
+        import nint_epoca as E
+        m = {"version": "b1", "huella": "1" * 64}; mp = {"version": "llama.cpp", "huella": "2" * 64}
+        mods = {"m": dict(MODELOS["m"], motor_partido=mp)}
+        r = lambda h, partido=True: {"tipo": "respuesta", "modelo": "m", "motor_huella": h, **({"partido": True} if partido else {})}
+        self.assertTrue(E.motor_admitido(r(mp["huella"]), m, [], mods))
+        self.assertFalse(E.motor_admitido(r(m["huella"]), m, [], mods))         # partida: solo con la huella partida
+        self.assertFalse(E.motor_admitido(r(mp["huella"], False), m, [], mods)) # la huella partida no vale para lo normal
+        self.assertFalse(E.motor_admitido(r(mp["huella"]), m, []))              # sin "motor_partido": como siempre
 
 
 if __name__ == "__main__":
