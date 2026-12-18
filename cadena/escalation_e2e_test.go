@@ -132,7 +132,7 @@ func TestEscalationEndToEndWithSignedPythonEpochs(t *testing.T) {
 	must(t, app.Bank.SendCoinsFromModuleToAccount(c, module, TreasuryAddress(), treasury))
 	must(t, app.Engine.advanceTreasury(c, 1+VotingEpochs))
 	must(t, app.Engine.advanceTreasury(c, 1+VotingEpochs+TimelockEpochs))
-	to := sdk.MustAccAddressFromBech32("cosmos1qypqxpq9qcrsszg2pvxq6rs0zqg3yyc5lzv7xu")
+	to := sdk.MustAccAddressFromBech32("nint1qypqxpq9qcrsszg2pvxq6rs0zqg3yyc5z0q9n8")
 	if st, _ := app.Engine.Proposal(c, "auditoria-1"); st != "paid" || app.Bank.GetBalance(c, to, Denom).Amount.Int64() != 5_000_000 {
 		t.Fatalf("treasury payout: %s %d", st, app.Bank.GetBalance(c, to, Denom).Amount.Int64())
 	}

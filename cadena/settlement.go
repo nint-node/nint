@@ -242,7 +242,7 @@ func (e Engine) Apply(ctx sdk.Context, packet CertifiedExport) error {
 	// Reclamos de cuenta certificados por el comité: van antes del pago, para que lo de esta época
 	// llegue ya a la cuenta elegida. Uno que la cadena no acepte se salta sin tumbar la época.
 	for _, c := range summary.Claims {
-		account, err1 := sdk.AccAddressFromBech32(c.Account)
+		account, err1 := parseClaimAccount(c.Account)
 		proof, err2 := hex.DecodeString(c.Proof)
 		one, keep := cache.CacheContext()
 		bind := func() error { return e.BindAuditor(one, account, c.Node, proof) }

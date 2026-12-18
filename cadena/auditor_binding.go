@@ -35,7 +35,7 @@ func (e Engine) BindAuditorWithPermit(ctx sdk.Context, account sdk.AccAddress, a
 	if err1 != nil || err2 != nil || len(public) != ed25519.PublicKeySize || len(ck) != ed25519.PublicKeySize ||
 		claimKey == auditKey ||
 		!ed25519.Verify(ed25519.PublicKey(public), permissionMessage(ctx.ChainID(), auditKey, claimKey), permit) ||
-		!ed25519.Verify(ed25519.PublicKey(ck), claimAccountMessage(ctx.ChainID(), auditKey, account.String()), proof) {
+		!signedAccount(ed25519.PublicKey(ck), account, func(a string) []byte { return claimAccountMessage(ctx.ChainID(), auditKey, a) }, proof) {
 		return errors.New("invalid claim permit")
 	}
 	return e.bindVerified(ctx, account, auditKey, public)
@@ -47,7 +47,7 @@ func (e Engine) BindAuditor(ctx sdk.Context, account sdk.AccAddress, auditKey st
 	}
 	public, err := hex.DecodeString(auditKey)
 	if err != nil || len(public) != ed25519.PublicKeySize ||
-		!ed25519.Verify(ed25519.PublicKey(public), bindingMessage(ctx.ChainID(), auditKey, account.String()), proof) {
+		!signedAccount(ed25519.PublicKey(public), account, func(a string) []byte { return bindingMessage(ctx.ChainID(), auditKey, a) }, proof) {
 		return errors.New("invalid auditor proof")
 	}
 	return e.bindVerified(ctx, account, auditKey, public)

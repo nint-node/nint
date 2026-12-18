@@ -23,7 +23,7 @@ PODER = 10
 
 
 def bech32_ok(a):
-    return isinstance(a, str) and re.fullmatch(r"cosmos1[02-9ac-hj-np-z]{38}", a) is not None
+    return isinstance(a, str) and re.fullmatch(r"(?:nint|cosmos)1[02-9ac-hj-np-z]{38}", a) is not None
 
 
 def crear(plantilla, identidades, hora, minimo=4, puerto=PUERTO_P2P, solo_validadores=False):
@@ -83,11 +83,11 @@ def crear(plantilla, identidades, hora, minimo=4, puerto=PUERTO_P2P, solo_valida
               file=sys.stderr)
     pol = red.get("policy") or {}
     if pol.get("treasury_bps") and not bech32_ok(pol.get("treasury_account")):
-        errores.append("policy.treasury_account: la tesorería necesita una cuenta cosmos1…")
+        errores.append("policy.treasury_account: la tesorería necesita una cuenta nint1…")
     acc = red.get("accounts") or {}
     for etiqueta in ["relayer"] + sorted(set((red.get("nodes") or {}).values())):
         if not bech32_ok(acc.get(etiqueta)):
-            errores.append(f"accounts.{etiqueta}: falta la cuenta cosmos1…")
+            errores.append(f"accounts.{etiqueta}: falta la cuenta nint1…")
     if red.get("test_balances"):
         errores.append("la red definitiva empieza con saldos a cero: quita test_balances")
     n = red.get("nintred") or {}

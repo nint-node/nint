@@ -12,9 +12,9 @@ let account;
 const chainInfo = {
   chainId, chainName:"NINT Local", rpc:location.protocol==="https:" ? location.origin+"/rpc" : "http://127.0.0.1:27657", rest:location.origin,
   bip44:{coinType:118},
-  bech32Config:{bech32PrefixAccAddr:"cosmos",bech32PrefixAccPub:"cosmospub",
-    bech32PrefixValAddr:"cosmosvaloper",bech32PrefixValPub:"cosmosvaloperpub",
-    bech32PrefixConsAddr:"cosmosvalcons",bech32PrefixConsPub:"cosmosvalconspub"},
+  bech32Config:{bech32PrefixAccAddr:"nint",bech32PrefixAccPub:"nintpub",
+    bech32PrefixValAddr:"nintvaloper",bech32PrefixValPub:"nintvaloperpub",
+    bech32PrefixConsAddr:"nintvalcons",bech32PrefixConsPub:"nintvalconspub"},
   currencies:[nint],feeCurrencies:[{...nint,gasPriceStep:{low:0,average:0,high:0}}],
   stakeCurrency:nint,features:[],
 };

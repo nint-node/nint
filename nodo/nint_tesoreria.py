@@ -1,7 +1,7 @@
 """Tesorería votada por los nodos (nint-cosmos/treasury_gov.go), lado de los nodos y del preparador.
 
 La cuenta de tesorería no tiene clave privada: solo paga una propuesta que aprueban los nodos.
-- propuesta firmada: "NINT:TESORERIA-PROPUESTA:1\\0" chain_id "\\0" id "\\0" cosmos1… "\\0" unint "\\0" motivo
+- propuesta firmada: "NINT:TESORERIA-PROPUESTA:1\\0" chain_id "\\0" id "\\0" nint1… "\\0" unint "\\0" motivo
 - voto firmado:      "NINT:TESORERIA-VOTO:1\\0" chain_id "\\0" id "\\0" si|no
 - propuesta de versión de software (motor de inferencia o app; no paga, la registra):
                      "NINT:SOFTWARE-PROPUESTA:1\\0" chain_id "\\0" id "\\0" motor|app "\\0" versión "\\0" sha256 "\\0" motivo
@@ -61,7 +61,7 @@ def propuesta_valida(p, chain_id: str) -> bool:
             return isinstance(p["denom"], str) and bool(DENOM.match(p["denom"])) and \
                 firma_ok(p["node"], mensaje_propuesta(chain_id, p), p["sig"])
         return (isinstance(p["to"], str)
-                and p["to"].startswith("cosmos1") and isinstance(p["amount_unint"], int) and p["amount_unint"] > 0
+                and p["to"].startswith("nint1") and isinstance(p["amount_unint"], int) and p["amount_unint"] > 0
                 and (not p.get("coin") or (isinstance(p["coin"], str) and not p["coin"].startswith("-") and bool(DENOM.match(p["coin"]))))
                 and firma_ok(p["node"], mensaje_propuesta(chain_id, p), p["sig"]))
     except (KeyError, TypeError):

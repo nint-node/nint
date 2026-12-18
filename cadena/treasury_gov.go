@@ -5,7 +5,7 @@ package settlement
 // La cuenta de tesorería es TreasuryAddress(): una dirección derivada sin clave privada, así que
 // nadie (ni el fundador ni ningún firmante) puede mover sus fondos. Solo sale dinero de ella con una
 // propuesta aprobada por los nodos:
-//   - Propuesta: un nodo con peso de voto firma "pagar X unint a cosmos1… por <motivo>". Llega en una
+//   - Propuesta: un nodo con peso de voto firma "pagar X unint a nint1… por <motivo>". Llega en una
 //     época certificada; la cadena comprueba la firma, guarda la propuesta y fija los pesos de voto.
 //   - Votos: cada nodo firma sí o no. Cuenta el primer voto válido de cada cuenta; los demás se
 //     ignoran. Pesa el peso de voto (depósito propio + préstamos del génesis no devueltos).

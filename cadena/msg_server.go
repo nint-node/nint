@@ -48,7 +48,7 @@ func (s SettlementServer) BindAuditor(ctx context.Context, msg *MsgBindAuditor) 
 	if msg == nil {
 		return nil, errors.New("missing auditor binding")
 	}
-	account, err := sdk.AccAddressFromBech32(msg.Account)
+	account, err := parseClaimAccount(msg.Account)
 	if err != nil {
 		return nil, err
 	}

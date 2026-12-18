@@ -9,8 +9,8 @@
 //	nintred api --rpc-port P --api-port A   (API REST para monederos y /rpc filtrado, junto a un nodo en marcha; no toca la cadena)
 //
 // Red con varios validadores: red.json lleva además "genesis_time" (RFC 3339, igual para todos),
-// "validators": [{"name","pub_key" (ed25519 en base64),"power"}], "accounts": {"relayer": "cosmos1…",
-// "<etiqueta de nodo>": "cosmos1…"} (las cuentas las elige cada operador: así todos los validadores
+// "validators": [{"name","pub_key" (ed25519 en base64),"power"}], "accounts": {"relayer": "nint1…",
+// "<etiqueta de nodo>": "nint1…"} (las cuentas las elige cada operador: así todos los validadores
 // arrancan con el mismo estado), "peers": ["id@host:puerto", …] y "p2p_listen" ("tcp://0.0.0.0:26656").
 //
 // red.json: {"chain_id": "...", "network": "...", "committee": ["hex", ...], "threshold": 2,
@@ -22,12 +22,14 @@ package main
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/signal"
@@ -70,9 +72,18 @@ type redConfig struct {
 	Accounts    map[string]string `json:"accounts,omitempty"`
 	Peers       []string          `json:"peers,omitempty"`
 	P2PListen   string            `json:"p2p_listen,omitempty"`
-	// Solo redes de prueba: saldos del génesis ("cosmos1…": "1000unint"). La cadena los rechaza si la
+	// Solo redes de prueba: saldos del génesis ("nint1…": "1000unint"). La cadena los rechaza si la
 	// tesorería es gobernada.
 	TestBalances map[string]string `json:"test_balances,omitempty"`
+	// Continuación de una cadena anterior (cambio de prefijo): estado exportado con `nintred exportar`
+	// ({"url": "https://nint.ch/…", "sha256"}) y la altura en que sigue (la exportada + 1).
+	InitialState  *stateRef `json:"estado_inicial,omitempty"`
+	InitialHeight int64     `json:"initial_height,omitempty"`
+}
+
+type stateRef struct {
+	URL    string `json:"url"`
+	SHA256 string `json:"sha256"`
 }
 
 type validatorConfig struct {
@@ -83,7 +94,7 @@ type validatorConfig struct {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "uso: nintred run|settle|status|identidad|pesos|api ...")
+		fmt.Fprintln(os.Stderr, "uso: nintred run|settle|status|identidad|pesos|api|exportar ...")
 		os.Exit(2)
 	}
 	fs := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
@@ -93,6 +104,8 @@ func main() {
 	port := fs.Int("rpc-port", 27757, "puerto RPC local")
 	apiPort := fs.Int("api-port", 0, "con run: API REST para monederos (Keplr) en 127.0.0.1; 0 = apagada")
 	epoca := fs.Uint64("epoca", 0, "con generador: época de la que se pregunta la versión activa")
+	salida := fs.String("salida", "", "con exportar: fichero del estado exportado")
+	prefijoViejo := fs.String("prefijo-viejo", "cosmos", "con exportar: prefijo de las direcciones de la cadena exportada")
 	_ = fs.Parse(os.Args[2:])
 	if *home == "" && os.Args[1] != "api" {
 		fmt.Fprintln(os.Stderr, "--home es obligatorio")
@@ -118,6 +131,8 @@ func main() {
 		err = generador(ctx, *epoca, *port)
 	case "software":
 		err = software(ctx, *epoca, *port)
+	case "exportar":
+		err = exportar(*home, *config, *salida, *prefijoViejo)
 	default:
 		err = errors.New("orden desconocida")
 	}
@@ -316,12 +331,24 @@ func run(ctx context.Context, home, configPath string, port, apiPort int) error 
 		policy.GenesisReferrals = refs
 	}
 	state := map[string]any{"nint_policy": policy}
+	if c.InitialState != nil {
+		raw, err := initialState(home, *c.InitialState)
+		if err != nil {
+			return err
+		}
+		state = map[string]any{"nint_importado": json.RawMessage(raw)}
+	}
 	if len(c.TestBalances) > 0 {
 		state["test_balances"] = c.TestBalances
 	}
 	appState, err := json.Marshal(state)
 	if err != nil {
 		return err
+	}
+	if multi {
+		if err := archiveOldChain(home, conf, c); err != nil {
+			return err
+		}
 	}
 	db, err := dbm.NewGoLevelDB("app", filepath.Join(home, "data"), nil)
 	if err != nil {
@@ -341,7 +368,7 @@ func run(ctx context.Context, home, configPath string, port, apiPort int) error 
 		// Todos los validadores escriben el mismo génesis a partir del mismo red.json.
 		t, _ := time.Parse(time.RFC3339, c.GenesisTime)
 		genesis := cmttypes.GenesisDoc{ChainID: c.ChainID, GenesisTime: t.UTC(), AppState: appState,
-			ConsensusParams: cmttypes.DefaultConsensusParams()}
+			ConsensusParams: cmttypes.DefaultConsensusParams(), InitialHeight: c.InitialHeight}
 		for _, v := range c.Validators {
 			b, _ := base64.StdEncoding.DecodeString(v.PubKey)
 			genesis.Validators = append(genesis.Validators, cmttypes.GenesisValidator{Name: v.Name, PubKey: cmted25519.PubKey(b), Power: v.Power})
@@ -676,4 +703,134 @@ func walletAPI(ctx context.Context, port, apiPort int) error {
 		return err
 	}
 	return nil
+}
+
+// initialState: el estado exportado de la cadena anterior. Se guarda en config/estado-inicial.json; si no
+// está, se baja de nint.ch (o se lee de una ruta local, en los ensayos) y se comprueba su huella.
+func initialState(home string, ref stateRef) ([]byte, error) {
+	path := filepath.Join(home, "config", "estado-inicial.json")
+	check := func(b []byte) bool {
+		h := sha256.Sum256(b)
+		return hex.EncodeToString(h[:]) == strings.ToLower(ref.SHA256)
+	}
+	if b, err := os.ReadFile(path); err == nil && check(b) {
+		return b, nil
+	}
+	var b []byte
+	switch {
+	case strings.HasPrefix(ref.URL, "https://nint.ch/"):
+		r, err := http.Get(ref.URL)
+		if err != nil {
+			return nil, err
+		}
+		defer r.Body.Close()
+		if r.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("estado inicial: %s", r.Status)
+		}
+		if b, err = io.ReadAll(io.LimitReader(r.Body, 1<<30)); err != nil {
+			return nil, err
+		}
+	case strings.HasPrefix(ref.URL, "/"):
+		var err error
+		if b, err = os.ReadFile(ref.URL); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, errors.New("url del estado inicial no admitida (solo https://nint.ch/)")
+	}
+	if !check(b) {
+		return nil, errors.New("huella del estado inicial distinta")
+	}
+	return b, os.WriteFile(path, b, 0o644)
+}
+
+// archiveOldChain: si el génesis guardado es de otra cadena (otra hora de génesis u otra altura de
+// partida), aparta data/ y genesis.json a archivo-<hora>/ para arrancar la nueva. No borra nada, y deja
+// en su sitio el último voto del validador (priv_validator_state.json) para no firmar dos veces.
+func archiveOldChain(home string, conf *cfg.Config, c redConfig) error {
+	old, err := cmttypes.GenesisDocFromFile(conf.GenesisFile())
+	if err != nil {
+		return nil // no hay génesis guardado: se crea más abajo
+	}
+	t, _ := time.Parse(time.RFC3339, c.GenesisTime)
+	want := c.InitialHeight
+	if want == 0 {
+		want = 1
+	}
+	have := old.InitialHeight
+	if have == 0 {
+		have = 1
+	}
+	if old.GenesisTime.Equal(t.UTC()) && have == want {
+		return nil
+	}
+	dir := filepath.Join(home, "archivo-"+old.GenesisTime.UTC().Format("20060102T150405Z"))
+	if _, err := os.Stat(dir); err == nil {
+		return fmt.Errorf("ya existe %s", dir)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	if err := os.Rename(conf.GenesisFile(), filepath.Join(dir, "genesis.json")); err != nil {
+		return err
+	}
+	data := filepath.Join(home, "data")
+	if err := os.Rename(data, filepath.Join(dir, "data")); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(data, 0o700); err != nil {
+		return err
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "data", "priv_validator_state.json")); err == nil {
+		if err := os.WriteFile(conf.PrivValidatorStateFile(), b, 0o600); err != nil {
+			return err
+		}
+	}
+	fmt.Fprintln(os.Stderr, "cadena anterior apartada en", dir)
+	return nil
+}
+
+// exportar: el estado de la cadena parada (sin el validador en marcha), con las direcciones pasadas a
+// nint1…, para el génesis de la continuación. Imprime la altura, el app_hash y la huella del fichero.
+func exportar(home, configPath, salida, from string) error {
+	if salida == "" {
+		return errors.New("--salida es obligatorio")
+	}
+	// La configuración de la cadena vieja aún tiene direcciones cosmos1…: aquí solo hacen falta su
+	// identificador, su red y su comité, sin comprobar las cuentas.
+	if configPath == "" {
+		configPath = filepath.Join(home, "config", "red.json")
+	}
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		return err
+	}
+	var c redConfig
+	if err := json.Unmarshal(raw, &c); err != nil || c.ChainID == "" {
+		return errors.New("red.json ilegible")
+	}
+	db, err := dbm.NewGoLevelDB("app", filepath.Join(home, "data"), nil)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	app, err := nint.NewDevnetApp(db, c.ChainID, c.Network, committeeKeys(c.Committee), c.Threshold,
+		nint.Head{Height: 0, Tip: "genesis"}, map[string]sdk.AccAddress{}, nil)
+	if err != nil {
+		return err
+	}
+	st, err := nint.ExportState(app, from)
+	if err != nil {
+		return err
+	}
+	b, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(salida, b, 0o644); err != nil {
+		return err
+	}
+	h := sha256.Sum256(b)
+	return json.NewEncoder(os.Stdout).Encode(map[string]any{"altura": st.Height, "app_hash": st.AppHash,
+		"sha256": hex.EncodeToString(h[:]), "bytes": len(b)})
 }

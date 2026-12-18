@@ -11,7 +11,7 @@ import nint_tesoreria as te
 from nint_nodo import publica
 
 CHAIN = "nint-nodos-test"
-CUENTA = "cosmos1r7thtz9lxke9v90kcxark2acptc50deav4cprh"
+CUENTA = "nint1r7thtz9lxke9v90kcxark2acptc50dea3c56kv"
 
 
 def clave(i):
@@ -27,7 +27,7 @@ class Reclamo2(unittest.TestCase):
         r = R.reclamo_para_cuenta(c[:40] + "\n " + c[40:], CUENTA, CHAIN)
         self.assertEqual(r["nodo"], publica(k))
         self.assertTrue(E.reclamo_valido(r, CHAIN))
-        self.assertFalse(E.reclamo_valido(dict(r, cuenta="cosmos1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqnrql8a"), CHAIN))
+        self.assertFalse(E.reclamo_valido(dict(r, cuenta="nint1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqwwvyjx"), CHAIN))
         self.assertFalse(E.reclamo_valido(r, "otra-cadena"))
         otro = R.reclamo_para_cuenta(R.codigo_reclamo(clave(1), CHAIN), CUENTA, CHAIN)
         self.assertFalse(E.reclamo_valido(dict(r, permiso=otro["permiso"]), CHAIN))
@@ -101,7 +101,7 @@ class Buzon(unittest.TestCase):
         r = R.reclamo_para_cuenta(R.codigo_reclamo(self.k[2], CHAIN), CUENTA, CHAIN)
         self.assertEqual(self.b.reclamo(r), (200, {"estado": "pendiente"}))
         self.assertEqual(self.b.estado_reclamo(self.pub[2])["estado"], "pendiente")
-        self.assertEqual(self.b.reclamo(dict(r, cuenta="cosmos1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqnrql8a"))[0], 400)
+        self.assertEqual(self.b.reclamo(dict(r, cuenta="nint1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqwwvyjx"))[0], 400)
 
     def delegar(self, i, j, hora):
         dl = self.pub[j] if j is not None else ""
@@ -163,5 +163,5 @@ class Comite(unittest.TestCase):
 class Saldo(unittest.TestCase):
     def test_cuenta_derivada_igual_que_la_cadena(self):
         # NodeAccount("ab"*32) calculada con la cadena Go
-        self.assertEqual(B.cuenta_de_nodo("ab" * 32), "cosmos1k27wch73vlv5rpynmy3akwz2prhsckc7dtpeng")
-        self.assertEqual(B.bech32("cosmos", B.bech32_bytes(CUENTA)), CUENTA)
+        self.assertEqual(B.cuenta_de_nodo("ab" * 32), "nint1k27wch73vlv5rpynmy3akwz2prhsckc7sxdzxn")
+        self.assertEqual(B.bech32("nint", B.bech32_bytes(CUENTA)), CUENTA)

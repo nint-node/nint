@@ -842,11 +842,21 @@ def _polymod(v):
     return c
 
 
-def cuenta_valida(c) -> bool:
-    """Dirección cosmos1… de 20 bytes, en minúsculas y con la suma de control bech32 correcta."""
-    if not isinstance(c, str) or c != c.lower() or not c.startswith("cosmos1") or len(c) != 45:
+HRP = "nint"            # direcciones "nint1…" (antes "cosmos1…": la misma cuenta, otras letras)
+HRP_LEGADO = "cosmos"   # solo en reclamos: un código firmado antes del cambio sigue valiendo
+
+
+def cuenta_valida(c, legado=False) -> bool:
+    """Dirección nint1… de 20 bytes, en minúsculas y con la suma de control bech32 correcta.
+    Con legado=True vale también la misma cuenta escrita cosmos1… (reclamos firmados antes del cambio)."""
+    if not isinstance(c, str) or c != c.lower():
         return False
-    hrp, datos = "cosmos", c[7:]
+    for hrp in (HRP, HRP_LEGADO) if legado else (HRP,):
+        if c.startswith(hrp + "1") and len(c) == len(hrp) + 39:
+            break
+    else:
+        return False
+    datos = c[len(hrp) + 1:]
     if any(ch not in _B32 for ch in datos):
         return False
     v = [_B32.index(ch) for ch in datos]
@@ -878,7 +888,7 @@ def reclamo_valido(r, chain_id: str) -> bool:
     if isinstance(r, dict) and r.get("tipo") == "reclamo2":
         try:
             if not (re.fullmatch(r"[0-9a-f]{64}", r["nodo"]) and re.fullmatch(r"[0-9a-f]{64}", r["llave"])
-                    and r["llave"] != r["nodo"] and cuenta_valida(r["cuenta"])
+                    and r["llave"] != r["nodo"] and cuenta_valida(r["cuenta"], legado=True)
                     and re.fullmatch(r"[0-9a-f]{128}", r["permiso"]) and re.fullmatch(r"[0-9a-f]{128}", r["prueba"])):
                 return False
             Ed25519PublicKey.from_public_bytes(bytes.fromhex(r["nodo"])).verify(
@@ -890,7 +900,7 @@ def reclamo_valido(r, chain_id: str) -> bool:
             return False
     try:
         if not (isinstance(r, dict) and r.get("tipo") == "reclamo" and re.fullmatch(r"[0-9a-f]{64}", r["nodo"])
-                and cuenta_valida(r["cuenta"]) and re.fullmatch(r"[0-9a-f]{128}", r["prueba"])):
+                and cuenta_valida(r["cuenta"], legado=True) and re.fullmatch(r"[0-9a-f]{128}", r["prueba"])):
             return False
         Ed25519PublicKey.from_public_bytes(bytes.fromhex(r["nodo"])).verify(
             bytes.fromhex(r["prueba"]), mensaje_reclamo(chain_id, r["nodo"], r["cuenta"]))

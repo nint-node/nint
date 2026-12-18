@@ -2,7 +2,7 @@
 
 Un laboratorio registra un trabajo (id, cartera de devolución, cuántas respuestas verificadas hacen
 falta) y paga a la caja del trabajo: una dirección sin clave privada, la misma que calcula la cadena,
-    caja = bech32("cosmos", SHA-256("NINT-TAREA-1\\0" id "\\0" cartera)[:20]).
+    caja = bech32("nint", SHA-256("NINT-TAREA-1\\0" id "\\0" cartera)[:20]).
 Puede pagar en USDC, NINT u otra moneda, desde cualquier cartera. El preparador abre el trabajo en la
 cadena y, cuando hay suficientes respuestas válidas firmadas con "trabajo": id, lo da por hecho con
 el peso (U) de cada nodo. La cadena reparte la caja: 80 % a esos nodos y 20 % a la tesorería votada.
@@ -53,7 +53,7 @@ def bech32(hrp: str, data: bytes) -> str:
 
 
 def caja(id_: str, cartera: str) -> str:
-    return bech32("cosmos", hashlib.sha256(("NINT-TAREA-1\x00" + id_ + "\x00" + cartera).encode()).digest()[:20])
+    return bech32("nint", hashlib.sha256(("NINT-TAREA-1\x00" + id_ + "\x00" + cartera).encode()).digest()[:20])
 
 
 def modelo_valido(m) -> bool:
