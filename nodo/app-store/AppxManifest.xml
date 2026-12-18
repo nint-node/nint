@@ -23,7 +23,7 @@
   <Applications>
     <Application Id="NINT" Executable="python\pythonw.exe" uap10:Parameters="-m nint_store" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements DisplayName="NINT" Description="NINT node: safety tests for open AI models"
-                          BackgroundColor="#050507" Square150x150Logo="assets\Square150x150Logo.png"
+                          BackgroundColor="transparent" Square150x150Logo="assets\Square150x150Logo.png"
                           Square44x44Logo="assets\Square44x44Logo.png">
         <uap:DefaultTile Wide310x150Logo="assets\Wide310x150Logo.png"/>
       </uap:VisualElements>

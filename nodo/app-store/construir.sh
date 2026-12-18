@@ -7,7 +7,7 @@
 #   trozo\       llama.cpp oficial b12977 (CPU): ggml-rpc-server.exe para prestar memoria y llama-server.exe
 #                para coordinar un modelo partido (0.1.7), con sus DLL y el runtime de Visual C++
 #   app\         nint_store.py (ventana + trabajo de fondo) y app\nodo\ (código del nodo, fijo)
-#   assets\      logotipos dorados (app-store/assets, hechos con dibujar_iconos.py)
+#   assets\      logotipos dorados (app-store/assets, hechos con hacer_iconos.py)
 set -eu
 AQUI="$(cd "$(dirname "$0")" && pwd)"; NODO="$(cd "$AQUI/.." && pwd)"
 B="$1"; VERSION="${2:-0.1.0.0}"; URL="${3:-https://nint.ch}"
@@ -97,7 +97,7 @@ cp "$NODO/nint_novedades.py" "$W/app/"       # 0.1.16: aviso de versión nueva e
 cp "$NODO/nint_estilo.py" "$NODO/nint_proponer.py" "$W/app/"   # ventana nueva: formas redondeadas, anillo, «Proponer»
 mkdir -p "$W/app/letras"; cp "$NODO"/letras/* "$W/app/letras/"  # Spectral e IBM Plex Mono (OFL), las letras de nint.ch
 printf '%s' "$URL" > "$W/app/url"; printf '%s' "$VERSION" > "$W/app/version"
-cp "$AQUI"/assets/*.png "$W/assets/"        # logotipos dorados (dibujar_iconos.py)
+cp "$AQUI"/assets/*.png "$W/assets/"        # logotipos dorados (hacer_iconos.py)
 sed "s/__VERSION__/$VERSION/" "$AQUI/AppxManifest.xml" > "$W/AppxManifest.xml"
 
 # Nombres de fichero que la tienda no acepta (espacios y otros raros se codifican, pero mejor saberlo).
