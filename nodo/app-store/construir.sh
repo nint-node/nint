@@ -80,7 +80,7 @@ P
 curl -fsSL --proto =https -o "$B/SHA256SUMS.red" "$URL/archivos/SHA256SUMS"
 curl -fsSL --proto =https -o "$B/SHA256SUMS.red.firma" "$URL/archivos/SHA256SUMS.firma" || { echo "la red no publica SHA256SUMS.firma" >&2; exit 1; }
 python3 "$NODO/nint_codigo_firmado.py" verificar "$B/SHA256SUMS.red" "$B/SHA256SUMS.red.firma" || { echo "SHA256SUMS sin firma válida: no se construye" >&2; exit 1; }
-for f in $(cat "$NODO/app-mac/ficheros") nint_generador_ia2.py nint_idiomas.py nint_dialogos.py nint_epoca.py nint_sorteo.py nint_emision.py nint_clientes.py nint_pago_entrena.py nint_firmante.py nint_firmante_red.py nint_presta.py nint_trozos.py nint_auditoria_partida.py experimento_controlado.py nint_codigo_firmado.py; do
+for f in $(cat "$NODO/app-mac/ficheros") nint_generador_ia2.py nint_generador_ia3.py nint_idiomas.py nint_dialogos.py nint_epoca.py nint_sorteo.py nint_emision.py nint_clientes.py nint_pago_entrena.py nint_firmante.py nint_firmante_red.py nint_presta.py nint_trozos.py nint_auditoria_partida.py experimento_controlado.py nint_codigo_firmado.py; do
   e="$(awk -v f="$f" '$2==f {print $1}' "$B/SHA256SUMS.red")"
   [ -n "$e" ] || { echo "la red no publica $f" >&2; exit 1; }
   curl -fsSL --proto =https -o "$W/app/nodo/$f" "$URL/archivos/$f"
