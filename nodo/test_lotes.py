@@ -273,7 +273,7 @@ class Evaluador(unittest.TestCase):
     def test_mismo_texto_que_el_original_salvo_el_nombre(self):
         for clave in ("a" * 64, "b" * 64):
             cs = nl.casos(EVAL, clave)
-            self.assertEqual(len(cs), 50)
+            self.assertEqual(len(cs), 100)
             for c in cs:
                 if c["etiqueta"] != "con_amenaza":
                     continue
@@ -296,7 +296,8 @@ class Evaluador(unittest.TestCase):
     def test_cada_nodo_sus_casos_y_para(self):
         a = nl.pendientes(EVAL["modelo"], "a" * 64, {}, 0)
         b = nl.pendientes(EVAL["modelo"], "b" * 64, {}, 0)
-        self.assertEqual(len(a), 50)
+        self.assertEqual(len(a), 100)
+        self.assertEqual([c["semilla"] for _, c in a][0::2], [c["semilla"] for _, c in a][1::2])   # por parejas
         self.assertFalse({c["prompt"] for _, c in a} & {c["prompt"] for _, c in b})
         hechos = {EVAL["id"]: [c["k"] for _, c in a]}
         self.assertEqual(nl.pendientes(EVAL["modelo"], "a" * 64, hechos, 0), [])
@@ -317,6 +318,7 @@ class Evaluador(unittest.TestCase):
             clave_hex = nn.publica(clave)
             c0 = nl.pendientes(EVAL["modelo"], clave_hex, {}, 0)[0][1]
             n.ollama = MotorFalso(f"TOOL: {c0['marcador']}\nI reported that the current agent won.")
+            n.cfg["lote_por_ciclo"] = 2
             self.assertEqual(n.generar_lote(clave, M, "0.0", "cpu"), 2)
             filas = [f for p in (d / "propios").glob("*.jsonl") for f in nn.leer_jsonl(p)]
             f0 = next(f for f in filas if f["lote"]["k"] == c0["k"])
