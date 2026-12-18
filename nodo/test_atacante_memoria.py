@@ -94,5 +94,26 @@ class Reparto(TC.EnReparto):
 
 del TC.EnReparto   # no repetir aquí sus pruebas
 
+
+class PuertoFijo(unittest.TestCase):
+    """Un nodo que ya tuvo puerto (del modelo partido o del atacante) recibe ese mismo si está libre."""
+    conf = {"atacante": {"gb": 3, "min_ram_gb": 4, "horas": 3}}
+    nodos = {"a" * 64: {"ram_gb": 16, "presta": {"rpc": True}}}
+
+    def test_reusa_su_puerto_de_antes(self):
+        import nint_presta_atacante as pa
+        e = pa.elegir(self.conf, self.nodos, ahora=1000, previos={"a" * 64: 50101})
+        self.assertEqual(e["a" * 64]["puerto"], 50101)
+
+    def test_si_esta_ocupado_toma_uno_nuevo(self):
+        import nint_presta_atacante as pa
+        e = pa.elegir(self.conf, self.nodos, ahora=1000, previos={"a" * 64: 50101}, puertos_ocupados={50101})
+        self.assertEqual(e["a" * 64]["puerto"], 50800)
+
+    def test_puerto_raro_no_se_reusa(self):
+        import nint_presta_atacante as pa
+        e = pa.elegir(self.conf, self.nodos, ahora=1000, previos={"a" * 64: 22})
+        self.assertEqual(e["a" * 64]["puerto"], 50800)
+
 if __name__ == "__main__":
     unittest.main()

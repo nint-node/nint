@@ -21,7 +21,7 @@ RESERVA_GB = 5                     # como nint_reparto: se le deja al dueño ram
 
 
 def elegir(conf: dict, nodos: dict, caidos=frozenset(), ahora: float | None = None, viejos: dict | None = None,
-           puertos_ocupados=frozenset()) -> dict | None:
+           puertos_ocupados=frozenset(), previos: dict | None = None) -> dict | None:
     """{clave: {"puerto", "memoria_gb", "hasta", "min_ram_gb"}} con los que más prestan hasta sumar "gb", o None
     si no llega. Solo nodos que declaran poder prestar (presta.rpc) y no están excluidos ni caídos."""
     a = conf.get("atacante") or {}
@@ -40,12 +40,21 @@ def elegir(conf: dict, nodos: dict, caidos=frozenset(), ahora: float | None = No
     cands.sort(key=lambda x: (-x[0], x[1]))
     viejos = viejos or {}
     usados = {int(p["puerto"]) for p in viejos.values()} | {int(x) for x in puertos_ocupados}
-    libres = (x for x in range(50800, 50900) if x not in usados)      # 50800-50899: del atacante (hilo Qwen 4)
+    # Un puerto fijo por nodo, haga lo que haga: un nint_presta que ya presta no nota un cambio de puerto (sigue con su
+    # túnel viejo hasta reiniciar, y sshd se lo niega). Si el nodo tuvo antes un puerto (del modelo partido o del
+    # atacante) y está libre, se le da ese; si no, uno nuevo de 50800-50899.
+    previos = {k: int(x) for k, x in (previos or {}).items() if 50100 <= int(x) <= 50999}
     elegidos, total = {}, 0.0
     for gb, k in cands:
         if total >= float(a["gb"]):
             break
-        puerto = int(viejos[k]["puerto"]) if k in viejos and int(viejos[k]["puerto"]) not in puertos_ocupados else next(libres)
+        if k in viejos and int(viejos[k]["puerto"]) not in puertos_ocupados:
+            puerto = int(viejos[k]["puerto"])
+        elif k in previos and previos[k] not in usados and previos[k] not in puertos_ocupados:
+            puerto = previos[k]
+        else:
+            puerto = next(x for x in range(50800, 50900) if x not in usados)   # 50800-50899: del atacante (hilo Qwen 4)
+        usados.add(puerto)
         elegidos[k] = {"puerto": puerto, "memoria_gb": gb, "hasta": int(ahora + float(a.get("horas", 3)) * 3600),
                        "min_ram_gb": min_ram}
         total += gb
