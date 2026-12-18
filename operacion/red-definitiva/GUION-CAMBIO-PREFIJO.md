@@ -24,7 +24,7 @@ Ensayo con una copia de los datos reales (18 dic, por RC, solo lectura): altura 
    Publicarlo (copia del viejo).
 4. Servidor: poner el binario nuevo en el servicio, copiar el red.json nuevo y arrancar. Aparta la cadena vieja en `archivo-<hora>/` y no borra nada.
 5. Miguel: «Reiniciar» su servidor en la consola de Hetzner, con un solo botón. Su script baja red-definitiva.json y el binario nuevo, aparta lo viejo y arranca. Hay bloques cuando los dos están arriba.
-6. Publicar los 5 ficheros parcheados y firmar SHA256SUMS. Los firmantes (servidor y Miguel) se ponen al día solos. Reiniciar `nint-buzon-def` y `nint-epocas-def`.
+6. Publicar los 5 ficheros parcheados y firmar SHA256SUMS. Los firmantes (servidor y Miguel) se ponen al día solos. Reiniciar `nint-buzon-def` y `nint-epocas-def`. Antes, convertir también el red.json de las épocas (`/var/lib/nint-epocas-def/red/config/red.json`) con `prefijo_nint.py json`: si se queda con `cosmos1…`, el pago de la hora falla con «falta la cuenta de relayer» (pasó el 18 dic).
 7. Subir la web. Cambiar nint-api (Keplr) al binario nuevo y reiniciarla. Actualizar el PR 1627 de Keplr a `nint`.
 
 ## Vuelta atrás
