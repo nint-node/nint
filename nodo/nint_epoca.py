@@ -140,6 +140,8 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
     gen = None
     if generador:   # pruebas del generador de la época, no casos fijos (nint_generador.py)
         gen = bloques_generador(red, n, epocas_prev)
+        if mantener:   # versión fija que se quiere mantener pero ya no venía de la época anterior: revivirla
+            revivir_fija(gen, n, mantener, epocas_prev)
         registros = [r for r in registros if r.get("tipo") != "respuesta" or sha(s.canon(r)) in abiertas
                      or respuesta_generada(r, gen) is not None
                      or (pago_lotes and de_lote_valida(r))]   # las pendientes ya se comprobaron al entrar
@@ -475,6 +477,26 @@ def bloques_generador(red: str, n: int, epocas_prev: list) -> dict:
     out.anterior, out.usadas = {e: v for e, v in ant.items() if e >= n - 1}, usadas
     out.media, out.con3 = {e: v for e, v in med.items() if e >= n - 1}, con3
     return out
+
+
+def revivir_fija(gen, n: int, mantener: str, epocas_prev: list) -> None:
+    """Si «mantener» nombra una versión del generador FIJO (p. ej. lineas-rojas-2, la de las apps que aún no traen la
+    versión ia) que ya no sigue viva como «anterior», la vuelve a poner como anterior de la época n con el último
+    estado certificado de esa versión. Así quien tenga la app anterior vuelve a tener pruebas que cuentan. Lo
+    calcula igual quien prepara y quien firma (el firmante recibe «mantener» de la propia propuesta)."""
+    import nint_generador as g
+    if getattr(gen, "anterior", {}).get(n) or n not in gen:
+        return
+    vivas = [x for x in mantener.split(",") if x]
+    for x in reversed(epocas_prev):
+        b = x["manifest"].get("generador") or {}
+        for cand in (b.get("anterior"), b):
+            if not cand or cand.get("version") not in vivas:
+                continue
+            rec = cand["estado"].get("receta") or g.RECETA_BASE
+            if g.receta_valida(rec):
+                gen.anterior = {**getattr(gen, "anterior", {}), n: (cand["estado"], gen[n][1])}
+                return
 
 
 def respuesta_generada(r: dict, gen: dict):
