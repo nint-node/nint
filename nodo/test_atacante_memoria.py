@@ -1,0 +1,92 @@
+"""python test_atacante_memoria.py: el atacante grande pide memoria prestada y espera por ella al renovarse (nint_coordinador),
+y el reparto se la guarda mientras la pide (nint_reparto)."""
+import copy, json, sys, tempfile, time, unittest
+from pathlib import Path
+from unittest import mock
+A = Path(__file__).resolve().parent; sys.path.insert(0, str(A))
+import nint_coordinador as NC, nint_reparto as R, nint_rsi as RSI
+import test_carga as TC
+
+GGUF4 = "/no/existe/4b.gguf"
+
+
+def base_con_rsi(t: Path, prestamo: dict | None = None) -> Path:
+    (t / "conf").mkdir(parents=True)
+    (t / "presta.json").write_text(json.dumps(prestamo or {"hasta": 0, "trozos": []}))
+    (t / "conf" / "rsi.json").write_text(json.dumps({
+        "auditado_b": 4.0, "prestamo_json": str(t / "presta.json"),
+        "bases": [{"modelo": "qwen3:1.7b", "tamano_b": 1.7},
+                  {"modelo": "qwen3:4b-instruct-2507", "tamano_b": 4.0, "ram_gb": 3, "gguf": GGUF4}]}))
+    return t
+
+
+class Coordinador(unittest.TestCase):
+    def test_pide_y_espera_y_al_final_escribe_con_lo_que_quepa(self):
+        t = base_con_rsi(Path(tempfile.mkdtemp()))
+        red = {"atacante_espera_memoria_s": 900, "atacante_max_s": 1200}
+        g = NC.grande_que_falta(t)
+        self.assertEqual((g["modelo"], g["cabe"]), ("qwen3:4b-instruct-2507", False))
+        self.assertTrue(NC.esperar_memoria(t, red, 30, ahora=1000))
+        p = json.loads((t / NC.PIDE_MEMORIA).read_text())
+        self.assertEqual((p["modelo"], p["gb"]), ("qwen3:4b-instruct-2507", 3.0))
+        self.assertGreater(p["hasta"], 1000 + 900 + 1200)
+        self.assertTrue(NC.esperar_memoria(t, red, 30, ahora=1600))
+        self.assertFalse(NC.esperar_memoria(t, red, 30, ahora=1950))      # 15 min: escribe el pequeño
+
+    def test_con_memoria_no_espera(self):
+        t = base_con_rsi(Path(tempfile.mkdtemp()))
+        with mock.patch.object(RSI, "cabe", return_value=(True, ["127.0.0.1:50800"])):
+            self.assertFalse(NC.esperar_memoria(t, {}, 30, ahora=1000))
+        self.assertTrue((t / NC.PIDE_MEMORIA).exists())                   # la sigue pidiendo mientras escribe
+
+    def test_sin_atacante_grande_no_pide(self):
+        t = Path(tempfile.mkdtemp())
+        self.assertFalse(NC.esperar_memoria(t, {}, 30, ahora=1000))       # sin rsi.json
+        t = base_con_rsi(Path(tempfile.mkdtemp()))
+        c = json.loads((t / "conf" / "rsi.json").read_text()); c["auditado_b"] = 1.5
+        (t / "conf" / "rsi.json").write_text(json.dumps(c))
+        self.assertIsNone(NC.grande_que_falta(t))                        # el pequeño basta y corre en el servidor
+        NC.pedir_memoria(t, {"modelo": "x", "ram_gb": 3}, 9e9); NC.pedir_memoria(t, None, 0)
+        self.assertFalse((t / NC.PIDE_MEMORIA).exists())
+
+
+class Reparto(TC.EnReparto):
+    def conf_at(s, pide_hasta=None):
+        f = s.t / "pide.json"
+        if pide_hasta:
+            f.write_text(json.dumps({"modelo": "qwen3:4b-instruct-2507", "gb": 3, "hasta": pide_hasta}))
+        return {"gb": 3.3, "salida": str(s.t / "at.json"), "min_ram_gb": 4, "horas": 3, "pide": str(f)}
+
+    def test_pide_vigente(s):
+        s.assertIsNone(R.pide_atacante({"atacante": s.conf_at()}, s.ah))
+        s.assertTrue(R.pide_atacante({"atacante": s.conf_at(s.ah + 60)}, s.ah))
+        s.assertIsNone(R.pide_atacante({"atacante": s.conf_at(s.ah - 1)}, s.ah))
+
+    def test_con_peticion_usa_tambien_los_que_podrian_dirigir(s):
+        n = {TC.L1: dict(s.n[TC.L1])}
+        (s.t / "est.json").write_text(json.dumps({"completos": {s.mod: [TC.L1]}}))
+        sin = s.pasa(dict(s.conf, activo=False, atacante=s.conf_at()), nodos=n, pub=lambda c: None)
+        s.assertEqual(sin.get("atacante"), [])                            # sin petición: se guarda para el modelo partido
+        con = s.pasa(dict(s.conf, activo=False, atacante=s.conf_at(s.ah + 3600)), nodos=n, pub=lambda c: None)
+        s.assertEqual(con.get("atacante"), [TC.L1[:16]]); s.assertEqual(con.get("atacante_pide"), "qwen3:4b-instruct-2507")
+
+    def _con_l1_del_atacante(s, pide: bool):
+        n = {TC.LIV: dict(s.n[TC.LIV]), TC.L1: dict(s.n[TC.L1])}      # el modelo partido necesita a L1
+        est = json.loads((s.t / "est.json").read_text())
+        est["atacante"] = {TC.L1: {"puerto": 50800, "memoria_gb": 11, "hasta": s.ah + 9000, "min_ram_gb": 4, "desde": s.ah - 60}}
+        (s.t / "est.json").write_text(json.dumps(est))
+        return s.pasa(dict(s.conf, atacante=s.conf_at(s.ah + 3600 if pide else None)), nodos=n, pub=lambda c: None)
+
+    def test_sin_peticion_el_modelo_partido_le_quita_el_nodo(s):
+        r = s._con_l1_del_atacante(False)
+        s.assertEqual((r["accion"], r["espera_a"], r["atacante"]), ("espera", [TC.L1[:16]], []))
+
+    def test_con_peticion_el_modelo_partido_no_le_quita_sus_nodos(s):
+        r = s._con_l1_del_atacante(True)
+        s.assertNotEqual(r["accion"], "espera"); s.assertEqual(r["atacante"], [TC.L1[:16]])
+
+
+del TC.EnReparto   # no repetir aquí sus pruebas
+
+if __name__ == "__main__":
+    unittest.main()

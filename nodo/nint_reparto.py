@@ -27,7 +27,7 @@ LLAVES = Path("/etc/nint-presta/authorized_keys")
 LLAVES_COORD = Path("/etc/nint-presta/coordinador_keys")
 PUBLICO = Path("/var/www/nint-descargas/presta.json")
 PROPUESTA = Path("/etc/nint-presta.propuesta.json")
-BUZON_PUBLICO = Path("/var/lib/nint-buzon/publico")
+BUZON_PUBLICO = Path("/var/lib/nint-buzon-def/publico")   # red definitiva (nint-1); el piloto está parado
 # El nodo del Mac de Sebastian sube por SSH, no por el buzón: sus registros están aquí, sueltos (<día>.jsonl).
 NODOS_SSH = (Path("/var/lib/nint-nodo/ajenos/mac"),)
 MIN_DISCO_COORD_GB = 40
@@ -705,7 +705,7 @@ def vigentes(caidos: dict, nodos: dict, ahora: float) -> dict:
     return out
 
 
-def ultima_respuesta(clave: str | None, carpeta: Path = Path("/var/lib/nint-buzon/auditoria-partida")) -> float:
+def ultima_respuesta(clave: str | None, carpeta: Path = Path("/var/lib/nint-buzon-def/auditoria-partida")) -> float:
     """Hora de la última respuesta del modelo partido que subió quien dirige (0 si no hay)."""
     try:
         f = max((carpeta / str(clave)[:16]).glob("*.jsonl"))
@@ -959,8 +959,13 @@ def _auto_todo(conf: dict, simulacro: bool = True, nodos: dict | None = None, ah
         if choque:
             raise _Espera(choque, _claves(prop))
         publicar_fn({**prop, "_atacante": tiene})
+    pide = pide_atacante(conf, ahora) if conf.get("atacante") else None
+    # Mientras el atacante pide memoria (su renovación, unas pocas veces al día), el modelo partido no le quita los
+    # nodos que ya tiene: se reparte con los demás o espera a que termine.
+    suyos = set(tiene) if pide else set()
     try:
-        linea = _auto({**conf, "_del_atacante": sorted(set(tiene) | set(sale))}, False, {k: d for k, d in nodos.items() if k not in atascados}, ahora, publicar_fn=pub_grande,
+        linea = _auto({**conf, "_del_atacante": sorted(set(tiene) | set(sale))}, False,
+                      {k: d for k, d in nodos.items() if k not in atascados and k not in suyos}, ahora, publicar_fn=pub_grande,
                       vivo_fn=vivo_fn, **resto)
     except _Espera as e:
         quiere = e.quiere
@@ -970,14 +975,29 @@ def _auto_todo(conf: dict, simulacro: bool = True, nodos: dict | None = None, ah
         with open(registro_f, "a", encoding="utf-8") as f:
             f.write(json.dumps(linea, ensure_ascii=False) + "\n")
     try:
-        linea = {**linea, **_atacante(conf, estado(), nodos, tiene, sale, quiere, ahora, estado_f, publicar_fn, vivo_fn)}
+        linea = {**linea, **_atacante(conf, estado(), nodos, tiene, sale, quiere, ahora, estado_f, publicar_fn, vivo_fn, pide),
+                 **({"atacante_pide": pide.get("modelo")} if pide else {})}
     except Exception as exc:                    # lo del atacante nunca estorba al modelo partido
         linea = {**linea, "atacante_error": f"{type(exc).__name__}: {exc}"[:200]}
         print(linea["atacante_error"], file=sys.stderr)
     return linea
 
 
-def _atacante(conf, est, nodos, tiene, sale, quiere, ahora, estado_f, publicar_fn, vivo_fn) -> dict:
+PIDE_ATACANTE = Path("/var/lib/nint-epocas-def/atacante/pide-memoria.json")   # conf["atacante"]["pide"]
+
+
+def pide_atacante(conf: dict, ahora: float) -> dict | None:
+    """La petición de memoria del atacante grande (la escribe nint_coordinador --atacante antes y durante su
+    renovación): {"modelo", "gb", "hasta"} vigente, o None."""
+    a = conf.get("atacante") or {}
+    try:
+        p = json.loads(Path(a.get("pide") or PIDE_ATACANTE).read_text())
+        return p if float(p.get("hasta", 0)) > ahora and float(p.get("gb", 0)) > 0 else None
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def _atacante(conf, est, nodos, tiene, sale, quiere, ahora, estado_f, publicar_fn, vivo_fn, pide=None) -> dict:
     a, pub = conf.get("atacante") or {}, est.get("publicado") or {}
     grande = _claves(pub) if pub.get("activo") else set()
     sale = dict(sale)
@@ -990,7 +1010,9 @@ def _atacante(conf, est, nodos, tiene, sale, quiere, ahora, estado_f, publicar_f
                 caidos[k] = ahora + pa.HORAS_CAIDO * 3600
         del_grande = {k for v in (est.get("completos") or {}).values() for k in v} \
             | set(vigentes(est.get("caidos") or {}, nodos, ahora))     # quien puede dirigir, y los que le fallan
-        no = grande | quiere | set(sale) | set(caidos) | del_grande | set(conf.get("fuera") or [])
+        # con petición vigente, el atacante también puede usar los que podrían dirigir el modelo partido (sin quitárselos
+        # si ya los usa: «grande» sigue fuera) y los que el modelo partido querría pero aún no tiene
+        no = grande | set(sale) | set(caidos) | set(conf.get("fuera") or []) | (set() if pide else quiere | del_grande)
         cerca = {k: d for k, d in nodos.items() if d.get("ultima", 0) >= ahora - HORAS_SENAL * 3600}
         if conf.get("carga"):
             import nint_carga as nc
