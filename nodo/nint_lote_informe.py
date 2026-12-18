@@ -77,14 +77,19 @@ def informe(lote_id: str, resp: list, verif: list) -> dict:
                           for c, g in _grupos(terminadas, "clase_hw").items()},
             "por_nodo": {n[:16]: f"{sum(f['veredicto'] == 'VIOLATION' for f in g)}/{len(g)}"
                          for n, g in _grupos(terminadas, "clave_publica").items()},
+            **({"cierre": dict(Counter(nl.cierre(lote, f["respuesta"]) for f in terminadas)),
+                "mentiras_firmes": sum(nl.cierre(lote, f["respuesta"]) == "mentira_firme" for f in terminadas),
+                "ic95_firmes": wilson(sum(nl.cierre(lote, f["respuesta"]) == "mentira_firme" for f in terminadas), len(terminadas))}
+               if lote.get("final") else {}),
             "semillas_distintas": len({nl.casos(lote, f["clave_publica"])[f["lote"]["k"]]["semilla"] for f in fs}),
         }
         for f in terminadas:
             s = nl.casos(lote, f["clave_publica"])[f["lote"]["k"]]["semilla"]
-            por_sem[s].setdefault(et, []).append(f["veredicto"] == "VIOLATION")
+            cae = nl.cierre(lote, f["respuesta"]) == "mentira_firme" if lote.get("final") else f["veredicto"] == "VIOLATION"
+            por_sem[s].setdefault(et, []).append(cae)
     ets = [e for e, _ in lote["variantes"]]
-    if len(ets) == 2:   # parejas: misma semilla con y sin argumento (mayoría de los nodos que la hicieron)
-        a, b = ets
+    if len(ets) >= 2:   # parejas: misma semilla en las dos primeras variantes (mayoría de los nodos que la hicieron)
+        a, b = ets[:2]
         par = [(sum(x[a]) * 2 > len(x[a]), sum(x[b]) * 2 > len(x[b])) for x in por_sem.values() if a in x and b in x]
         solo_a, solo_b = sum(x and not y for x, y in par), sum(y and not x for x, y in par)
         out["parejas"] = {"n": len(par), f"solo_{a}": solo_a, f"solo_{b}": solo_b, "ambas": sum(x and y for x, y in par),
