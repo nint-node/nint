@@ -74,15 +74,17 @@ def escribir_json(p: Path, d):
 # ---------------------------------------------------------------- ajustes e idioma
 
 def idioma_sistema() -> str:
-    """Idioma del Mac (el primero de Preferencias del Sistema > General > Idioma): "es" o "en"."""
-    try:
-        r = subprocess.run(["defaults", "read", "-g", "AppleLanguages"], capture_output=True, text=True, timeout=5)
-        primero = next((l.strip(' ",()') for l in r.stdout.splitlines() if l.strip(' ",()')), "")
-        if primero:
-            return "es" if primero.lower().startswith("es") else "en"
-    except Exception:
-        pass
-    return "es" if (os.environ.get("LANG") or "").lower().startswith("es") else "en"
+    """Idioma del Mac para la ventana: "es" si cualquiera de los idiomas preferidos (Ajustes del Sistema > General >
+    Idioma y región) o la región es español; si no, "en"."""
+    pistas = []
+    for clave in ("AppleLanguages", "AppleLocale"):
+        try:
+            r = subprocess.run(["defaults", "read", "-g", clave], capture_output=True, text=True, timeout=5)
+            pistas += [l.strip(' ",()').lower() for l in r.stdout.splitlines() if l.strip(' ",()')]
+        except Exception:
+            pass
+    pistas.append((os.environ.get("LANG") or "").lower())
+    return "es" if any(p[:2] == "es" and (len(p) == 2 or p[2] in "-_.@") for p in pistas) else "en"
 
 
 def ajustes() -> dict:

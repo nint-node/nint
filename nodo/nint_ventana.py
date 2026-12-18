@@ -950,7 +950,7 @@ def ventana(P):
         # Aviso: error > mensaje pasajero > hito nuevo de la red.
         texto, fondo_av, con_boton = "", None, False
         if fase == "error":
-            texto, fondo_av, con_boton = T("err_" + (e.get("error") or "other")), ROJO, True
+            texto, fondo_av, con_boton = T("err_" + (e.get("error") if ("err_" + str(e.get("error"))) in TEXTOS["en"] else "other")), ROJO, True
         elif st["aviso"] and time.time() < st["aviso_hasta"]:
             texto, fondo_av = st["aviso"], ORO
         else:

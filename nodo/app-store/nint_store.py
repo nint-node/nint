@@ -262,30 +262,61 @@ def poner_compartir_idioma(si: bool):
     log("idioma del equipo: " + ("se comparte" if si else "no se comparte"))
 
 
+def pistas_idioma_windows() -> list:
+    """Idiomas (códigos primarios de Windows, 0x0A = español) que dice el equipo, del más fuerte al más débil:
+    idioma de Windows, idiomas preferidos, formato regional y teclados instalados."""
+    import ctypes
+    k, u = ctypes.windll.kernel32, ctypes.windll.user32
+    pistas = [k.GetUserDefaultUILanguage() & 0x3FF]
+    try:                                                 # idiomas preferidos: "es-MX\0en-US\0\0"
+        n, tam = ctypes.c_ulong(0), ctypes.c_ulong(0)
+        if k.GetUserPreferredUILanguages(0x8, ctypes.byref(n), None, ctypes.byref(tam)):
+            b = ctypes.create_unicode_buffer(tam.value)
+            if k.GetUserPreferredUILanguages(0x8, ctypes.byref(n), b, ctypes.byref(tam)):
+                for nombre in ctypes.wstring_at(ctypes.addressof(b), tam.value).split("\0"):
+                    if nombre[:2].lower() == "es":
+                        pistas.append(0x0A)
+    except Exception:
+        pass
+    pistas.append(k.GetUserDefaultLCID() & 0x3FF)        # formato regional (fechas, números)
+    try:                                                 # teclados instalados
+        n = u.GetKeyboardLayoutList(0, None)
+        if n > 0:
+            arr = (ctypes.c_void_p * n)()
+            n = u.GetKeyboardLayoutList(n, arr)
+            pistas += [(int(h or 0) & 0x3FF) for h in arr[:n]]
+    except Exception:
+        pass
+    return pistas
+
+
 def idioma_sistema() -> str:
-    """Idioma del ordenador: "es" si Windows (o el sistema) está en español; si no, "en"."""
+    """Idioma del ordenador para la ventana: "es" si el equipo da cualquier pista de español (Windows, idiomas
+    preferidos, formato regional o un teclado en español); si no, "en". Muchas personas que hablan español tienen
+    Windows en inglés pero la región o el teclado en español (18 dic: un nodo salía entero en inglés)."""
     try:
         if os.name == "nt":
-            import ctypes
-            return "es" if (ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF) == 0x0A else "en"
+            return "es" if 0x0A in pistas_idioma_windows() else "en"
         import locale
-        loc = (locale.getlocale()[0] or os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES")
-               or os.environ.get("LANG") or "")
-        return "es" if loc.lower().startswith("es") else "en"
+        loc = " ".join(filter(None, [locale.getlocale()[0], os.environ.get("LC_ALL"), os.environ.get("LC_MESSAGES"),
+                                     os.environ.get("LANG"), os.environ.get("LANGUAGE")]))
+        return "es" if re.search(r"(^|[\s:])es([_.-]|$|[\s:])", loc.lower()) else "en"
     except Exception:
         return "en"
 
 
 def ajustes() -> dict:
-    a = {"idioma": idioma_sistema(), "solo_enchufado": False}
-    a.update(leer_json(AJUSTES, {}))   # lo que eligió la persona (botón ES/EN) manda
-    if a.get("idioma") not in ("es", "en"):
+    a = {"solo_enchufado": False}
+    a.update(leer_json(AJUSTES, {}))
+    # El idioma guardado solo manda si lo eligió la persona con el botón ES/EN («idioma_elegido»). Hasta la 0.1.22
+    # cualquier ajuste guardaba también el idioma calculado, y así un equipo quedaba en inglés para siempre.
+    if not a.get("idioma_elegido") or a.get("idioma") not in ("es", "en"):
         a["idioma"] = idioma_sistema()
     return a
 
 
 def poner_ajuste(**k):
-    a = ajustes(); a.update(k)
+    a = leer_json(AJUSTES, {}); a.update(k)              # solo lo que cambia (no el idioma calculado)
     escribir_json(AJUSTES, a)
 
 
@@ -2007,7 +2038,7 @@ def ventana():
 
     # ---- acciones
     def cambiar_idioma():
-        poner_ajuste(idioma="es" if ajustes()["idioma"] == "en" else "en")
+        poner_ajuste(idioma="es" if ajustes()["idioma"] == "en" else "en", idioma_elegido=True)
         construir()
 
     def pausar():
@@ -2314,7 +2345,7 @@ def ventana():
         # Aviso: error > mensaje pasajero > hito nuevo de la red.
         texto, fondo_av, con_boton = "", None, False
         if fase == "error":
-            texto, fondo_av, con_boton = T("err_" + (e.get("error") or "other")), ROJO, True
+            texto, fondo_av, con_boton = T("err_" + (e.get("error") if ("err_" + str(e.get("error"))) in TEXTOS["en"] else "other")), ROJO, True
         elif st["aviso"] and time.time() < st["aviso_hasta"]:
             texto, fondo_av = st["aviso"], ORO
         else:
