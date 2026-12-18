@@ -164,6 +164,46 @@ class CambiaGrande(Exception):
     """Publicar solo lo del atacante habría cambiado los papeles del modelo partido."""
 
 
+ASIGNACION_PENDIENTE = Path("/var/lib/nint-presta/asignacion-pendiente.json")
+
+
+def asignacion_de_orden(orden: dict, coord: str, clave, red: str) -> dict | None:
+    """Quién presta cuánto en este reparto, firmado por la red (nint_prestamo.asignacion). Sale de la misma orden que
+    se publica: solo los trozos de quien dirige (ni el atacante ni la reserva). None si no hay nada que asignar
+    (quien dirige aún espera las descargas: su único trozo es el de la reserva)."""
+    import nint_prestamo as pr
+    c = orden["prestamistas"][coord]
+    gb = {int(x["puerto"]): int(x["memoria_gb"]) for x in c["trozos"] if int(x["puerto"]) != PUERTO_RESERVA}
+    mem = {k: gb[int(p["puerto"])] for k, p in orden["prestamistas"].items()
+           if k != coord and "puerto" in p and not p.get("atacante") and int(p["puerto"]) in gb and gb[int(p["puerto"])] > 0}
+    if not mem:
+        return None
+    sh = [p["sha256"] for p in partes_modelo(c["modelo"])]
+    pesos = sh[0] if len(sh) == 1 else hashlib.sha256(":".join(sh).encode()).hexdigest()
+    hasta = int(min([float(c["hasta"])] + [float(orden["prestamistas"][k]["hasta"]) for k in mem]))
+    return pr.asignacion(clave, red, coord, pesos, mem, int(c.get("memoria_local_gb", 0)), orden["publicado"], hasta)
+
+
+def subir_asignacion(pago: dict, pendiente: Path = ASIGNACION_PENDIENTE, abrir=None) -> bool:
+    """Manda al buzón la asignación apuntada. Si falla, queda apuntada y se reintenta en la pasada siguiente (es la
+    misma, con la misma firma: mandarla dos veces no cambia nada). Nunca rompe la publicación."""
+    try:
+        a = json.loads(pendiente.read_text())
+    except (OSError, ValueError):
+        return True
+    try:
+        req = urllib.request.Request(pago["buzon"].rstrip("/") + "/v1/registros", data=json.dumps(a).encode(),
+                                     headers={"Content-Type": "application/x-ndjson", "User-Agent": "nint-reparto"})
+        with (abrir or urllib.request.urlopen)(req, timeout=30) as r:
+            res = json.loads(r.read())
+        if res.get("guardados") == 1 or res.get("repetidos") == 1:
+            pendiente.unlink(missing_ok=True)
+            return True
+    except Exception as e:        # buzón caído, red, respuesta rara: otra vez en la pasada siguiente
+        sys.stderr.write(f"asignación sin subir: {type(e).__name__}\n")
+    return False
+
+
 def publicar(conf: dict, llaves: Path = LLAVES, publico: Path = PUBLICO, llaves_coord: Path = LLAVES_COORD):
     """conf["_atacante"]: papeles del atacante IA (prestamistas aparte, que quien dirige el modelo partido no ve).
     conf["_solo_atacante"]: no escribe nada si los papeles del modelo partido no quedan como están."""
@@ -229,6 +269,17 @@ def publicar(conf: dict, llaves: Path = LLAVES, publico: Path = PUBLICO, llaves_
     _escribir(llaves, "\n".join(filas) + "\n")
     _escribir(llaves_coord, "\n".join(filas_c) + "\n")
     _escribir(publico, json.dumps(orden, indent=1, ensure_ascii=False))
+    pago = conf.get("pago_partido")   # {"red", "firmante": llave .pem, "buzon": url[, "pendiente"]}; solo en la red definitiva
+    if pago and coord.get("clave") and coord["clave"] in orden["prestamistas"]:
+        try:
+            from nint_nodo import cargar_clave
+            a = asignacion_de_orden(orden, coord["clave"], cargar_clave(Path(pago["firmante"])), pago["red"])
+            if a:
+                f = Path(pago.get("pendiente", ASIGNACION_PENDIENTE))
+                _escribir(f, json.dumps(a))
+                subir_asignacion(pago, f, pago.get("_abrir"))
+        except Exception as e:       # la orden ya está publicada: un fallo aquí no la deshace
+            sys.stderr.write(f"asignación: {type(e).__name__}: {e}\n")
     return orden
 
 
@@ -286,7 +337,7 @@ def declarados(buzon: Path = BUZON_PUBLICO, horas: float = 24, ahora: float | No
                 d["ram_gb"], d["_hr"] = r["ram_gb"], h            # un nodo puede pasar a otro equipo: vale el último
             if isinstance(r.get("disco_gb"), (int, float)) and h >= d.get("_hd", 0):
                 d["disco_gb"], d["_hd"] = r["disco_gb"], h        # el disco libre cambia: vale el último
-            if h >= d.get("_hp", 0):                             # qué puede hacer al prestar: vale el último
+            if "presta" in r and h >= d.get("_hp", 0):         # qué puede hacer al prestar: vale el último que lo dice
                 pr = r.get("presta")
                 d["presta"] = {"rpc": pr.get("rpc") is True, "llama": pr.get("llama") is True} if isinstance(pr, dict) else {}
                 d["_hp"] = h
@@ -994,6 +1045,8 @@ def _auto(conf: dict, simulacro: bool = True, nodos: dict | None = None, ahora: 
     en_uso_fn = en_uso_fn or en_uso
     escucha_fn = escucha_fn or escucha
     respuesta_fn = respuesta_fn or ultima_respuesta
+    if conf.get("pago_partido") and not simulacro:   # la asignación que no llegó al buzón en la pasada anterior
+        subir_asignacion(conf["pago_partido"], Path(conf["pago_partido"].get("pendiente", ASIGNACION_PENDIENTE)), conf["pago_partido"].get("_abrir"))
     try:
         est = json.loads(estado_f.read_text())
     except (OSError, ValueError):

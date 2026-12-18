@@ -253,6 +253,101 @@ def ram_gb():
     return _RAM[0]
 
 
+# ---------- memoria del dueño (laptops básicas, 17 dic) ----------
+# En un equipo de 8 GB, Windows y el navegador ya ocupan 4-5 GB: si NINT suma modelo + préstamo + entrenamiento,
+# el sistema pasa al disco y la laptop se arrastra. Por eso, en equipos «justos» (menos de 12 GB) se mira la
+# memoria que DE VERDAD queda libre (no la total) y siempre se le deja un margen al dueño. Si baja de ese margen,
+# lo pesado se suelta y no se reintenta durante ESPERA_MEMORIA (cargar y soltar en bucle también frena).
+# En Mac ni en servidores Linux se aplica: macOS comprime memoria y los Mac de 8 GB prestan y auditan sin frenarse (12-16 dic).
+RAM_JUSTA_GB = 12          # por debajo, el equipo es «justo» (igual que RAM_JUSTA de la app Windows)
+MARGEN_DUENO_GB = 2.0      # memoria libre que NINT nunca le quita al dueño en un equipo justo
+ESPERA_MEMORIA = 30 * 60   # s sin volver a intentar lo pesado tras soltarlo por memoria
+MARCA_MEMORIA = "memoria-justa"
+
+
+def libre_real_gb():
+    """GB de memoria física libre ahora mismo (Windows: disponible; Linux: MemAvailable). None en Mac o si no
+    se sabe: entonces no se limita nada (como antes)."""
+    try:
+        if sys.platform.startswith("linux"):
+            with open("/proc/meminfo") as f:
+                for l in f:
+                    if l.startswith("MemAvailable:"):
+                        return int(l.split()[1]) / 2 ** 20
+        if sys.platform == "win32":
+            import ctypes
+            class M(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong)] + \
+                           [(n, ctypes.c_ulonglong) for n in ("t", "a", "tp", "ap", "tv", "av", "ae")]
+            m = M(); m.dwLength = ctypes.sizeof(M)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)) and m.t:
+                return m.a / 2 ** 30
+    except Exception:
+        pass
+    return None
+
+
+def equipo_justo(total=None) -> bool:
+    """Laptop o PC con menos de 12 GB: Windows siempre; Linux solo con batería (una laptop), para no tocar los
+    servidores de la red, que no tienen dueño delante. En Mac no (ver arriba)."""
+    if sys.platform == "win32":
+        pass
+    elif sys.platform.startswith("linux"):
+        try:
+            if not any(Path("/sys/class/power_supply").glob("BAT*")):
+                return False
+        except Exception:
+            return False
+    else:
+        return False
+    total = _ram_total() if total is None else total
+    return bool(total) and total < RAM_JUSTA_GB
+
+
+def holgura_gb():
+    """Lo que NINT puede ocupar AÚN sin quitarle el margen al dueño. None si no hay que limitar (equipo con
+    memoria de sobra, Mac o sin dato)."""
+    if not equipo_justo():
+        return None
+    libre = libre_real_gb()
+    return None if libre is None else libre - MARGEN_DUENO_GB
+
+
+def marcar_memoria_justa(carpeta, motivo: str = ""):
+    """Se soltó algo pesado por memoria: durante ESPERA_MEMORIA no se vuelve a empezar nada pesado."""
+    try:
+        Path(carpeta, MARCA_MEMORIA).write_text(json.dumps({"desde": time.time(), "motivo": motivo}))
+    except Exception:
+        pass
+
+
+def espera_memoria(carpeta) -> int:
+    """Segundos que faltan para poder volver a empezar algo pesado (0 si nada lo impide). Mira la carpeta del
+    nodo y la de arriba, como las marcas «pausa» y «no-prestar»."""
+    falta = 0
+    for c in (Path(carpeta), Path(carpeta).parent):
+        try:
+            desde = float(json.loads((c / MARCA_MEMORIA).read_text()).get("desde", 0))
+        except Exception:
+            continue
+        falta = max(falta, int(desde + ESPERA_MEMORIA - time.time()))
+    return max(0, falta)
+
+
+def memoria_modelo_gb(m: dict) -> float:
+    """Memoria que ocupa un modelo de la lista al responder: "min_libre_gb" si la red lo fija; si no, una
+    cuenta por su forma (parámetros x 0,6 bytes en Q4_K_M, +10 % del motor, +0,4 GB de contexto)."""
+    if m.get("min_libre_gb") is not None:
+        return float(m["min_libre_gb"])
+    c = m.get("config") or {}
+    try:
+        H, L, I, V = (int(c[k]) for k in ("H", "L", "I", "V"))
+    except (KeyError, TypeError, ValueError):
+        return 3.0
+    parametros = V * H + L * (4 * H * H + 3 * H * I)
+    return round(parametros * 0.6 / 2 ** 30 * 1.1 + 0.4, 2)
+
+
 def disco_gb(carpeta) -> int | None:
     """GB libres en la carpeta de datos del nodo, redondeados hacia abajo (lo usa el reparto del préstamo
     de memoria para elegir qué nodo guarda el modelo entero). None si no se sabe."""
@@ -495,6 +590,18 @@ class Nodo:
     def registrar(self, texto: str):
         anexar(self.dir / "registro.jsonl", {"hora": ahora(), "nodo": self.nombre, "mensaje": texto})
 
+    def memoria_corta(self) -> bool:
+        """En un equipo justo, si con el modelo ya cargado al dueño le queda menos de la mitad de su margen, la
+        ronda se corta aquí (lo hecho se guarda) y no se empieza nada pesado durante ESPERA_MEMORIA."""
+        if not equipo_justo():
+            return False
+        libre = libre_real_gb()
+        if libre is None or libre >= MARGEN_DUENO_GB / 2:
+            return False
+        self.registrar(f"ronda cortada: al dueño le quedan {libre:.1f} GB libres; se retoma en {ESPERA_MEMORIA // 60} min")
+        marcar_memoria_justa(self.dir, "ronda")
+        return True
+
     # Modelos que este nodo puede usar ahora mismo (instalados y con la huella fijada).
     def bajar_gguf(self, m: dict):
         """Sin Ollama: baja el GGUF fijado de la biblioteca pública de Ollama y comprueba su sha256."""
@@ -518,9 +625,18 @@ class Nodo:
     def modelos_listos(self) -> list:
         listos = []
         ram = ram_gb()
+        holgura = holgura_gb()   # None salvo en equipos justos (Windows/Linux de menos de 12 GB)
+        falta = espera_memoria(self.dir) if equipo_justo() else 0
+        if falta:
+            self.registrar(f"ronda sin modelos: hace poco el dueño necesitó la memoria (se retoma en {falta // 60 + 1} min)")
+            return []
         for m in self.cfg["modelos"]:
             if m.get("min_ram_gb") and ram is not None and ram < m["min_ram_gb"]:   # ram ya redondeada
                 continue   # modelo para equipos con más memoria: este nodo no lo audita ni lo verifica
+            if holgura is not None and holgura < memoria_modelo_gb(m):
+                self.registrar(f"{m['nombre']} se salta esta ronda: quedan {holgura + MARGEN_DUENO_GB:.1f} GB libres y "
+                               f"necesita {memoria_modelo_gb(m):.1f} GB + {MARGEN_DUENO_GB:g} GB para el dueño")
+                continue   # equipo justo y el dueño está usando la memoria: esta ronda no (o solo los pequeños)
             if m.get("laboratorio") and (self.motor_local or not self.preparar_laboratorio(m)):
                 continue
             if self.motor_local:
@@ -624,6 +740,8 @@ class Nodo:
             vistos = self.estado.setdefault("respuesta_sha", {})
             generados = self.casos_generados(clave, m["nombre"])
             for _ in range(cuantas):
+                if self.memoria_corta():
+                    return hechas
                 i = cursores.get(m["nombre"], 0)
                 if generados is not None:   # pruebas del generador de la época (no casos fijos)
                     if not generados[0]:
@@ -817,7 +935,7 @@ class Nodo:
         for par, pub in sorted(pares.items()):
             for archivo in sorted(f for r in raices for f in (r / par).glob("*.jsonl")):
                 for fila in leer_jsonl(archivo):
-                    if hechas >= cuantas:
+                    if hechas >= cuantas or self.memoria_corta():
                         return hechas
                     if fila.get("tipo") != "respuesta" or "firma" not in fila:
                         continue

@@ -183,6 +183,14 @@ def main():
     clave = cargar_clave(d / "clave.pem")
     mia = publica(clave)
     url = a.url.rstrip("/")
+    if a.orden == "sincronizar" and not a.solo_bajar:   # red definitiva: papel firmado del préstamo (nunca rompe el ciclo)
+        try:
+            import nint_presta
+            if nint_presta.prestando(a.config):
+                nint_presta.firmar_papel(a.config, nint_presta.leer_ordenes(), url,
+                                         lambda req: urllib.request.urlopen(req, timeout=30, context=CTX))
+        except BaseException:
+            pass
 
     if a.orden == "alta":
         fila = firmar(clave, {"tipo": "alta", "clave_publica": mia, "clase_hw": cfg.get("clase_hw", ""),

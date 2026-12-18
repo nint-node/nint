@@ -547,14 +547,14 @@ class Heroe:
         tk = E.tk
         self.E, k = E, E.k
         self.k = k
-        self.izq = round(196 * k)                           # ancho de la zona del anillo
-        self.pad = round(20 * k)
-        self.cv = tk.Canvas(padre, bg=padre["bg"], highlightthickness=0, bd=0, height=round(190 * k))
+        self.izq = round(164 * k)                           # ancho de la zona del anillo
+        self.pad = round(14 * k)
+        self.cv = tk.Canvas(padre, bg=padre["bg"], highlightthickness=0, bd=0, height=round(150 * k))
         self.der = tk.Frame(self.cv, bg=PANEL)
         self.item = self.cv.create_window(self.izq, self.pad, window=self.der, anchor="nw")
         self.W, self.H = 600, round(190 * k)
         self.angulo, self.color, self.t = 90.0, ORO, 0.0
-        self.lado = round(140 * k)
+        self.lado = round(104 * k)
         self.cx, self.cy = self.izq / 2 + round(6 * k), self.H / 2
         rnd = random.Random(7)
         self.polvo = [[rnd.uniform(0, 1), rnd.uniform(0, 1), rnd.uniform(.2, 1), rnd.uniform(0, 6.3),
@@ -568,7 +568,7 @@ class Heroe:
 
     def _medidas(self, _e=None):
         W = max(self.cv.winfo_width(), 300)
-        H = max(round(176 * self.k), self.der.winfo_reqheight() + 2 * self.pad)
+        H = max(round(150 * self.k), self.der.winfo_reqheight() + 2 * self.pad)
         if int(self.cv["height"]) != H:
             self.cv.configure(height=H)
         self.cv.itemconfigure(self.item, width=max(100, W - self.izq - self.pad))

@@ -129,7 +129,8 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
                 and len(motor["huella"]) == 64):
             raise ValueError("motor de la época no válido")
         extra_motor = {"motor": {"version": motor["version"], "huella": motor["huella"]}}
-        registros = [r for r in registros if sha(s.canon(r)) in abiertas or motor_admitido(r, motor, epocas_prev)]
+        mods0 = {m["nombre"]: m for m in modelos["modelos"]}
+        registros = [r for r in registros if sha(s.canon(r)) in abiertas or motor_admitido(r, motor, epocas_prev, mods0)]
     mods = {m["nombre"]: m for m in modelos["modelos"]}
     if trabajos is not None:   # modelos de laboratorio con trabajo abierto: se auditan como los demás
         import nint_clientes as cl
@@ -186,6 +187,8 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
                           escaladas["pesos"], escaladas["chain_id"], faro_prev, r_e_de)
         for rid in esc["escaladas"]:
             liq["detalle"][rid]["decision"] = "escalada"
+        if emision:   # partida con su parte apartada que la escalada decide: se paga (o vuelve) la reserva, una sola vez
+            resueltas = reservas_resueltas(estado_emision_previo(emision, hora, epocas_prev), esc)
         if not emision:
             resumen["credits"], resumen["fines"] = resumen_u(liq["detalle"], _sumar(esc["creditos"], cred_entrena), esc["faltas"], multa)
         extra_esc = {"escaladas": {"abiertas": esc["abiertas"]}}
@@ -197,7 +200,8 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
         resumen["credits"], resumen["fines"] = resumen_u(liq["detalle"], cred_entrena, [], multa)
     if emision:   # calendario de emisión v0.7.4: el pago en unint sale de los tramos, no de U
         resumen["credits"], resumen["fines"], estado = pagos_emision(emision, hora, epocas_prev, liq["detalle"],
-                                                                     _sumar(esc["creditos"], cred_entrena), esc["faltas"], multa)
+                                                                     _sumar(esc["creditos"], cred_entrena), esc["faltas"], multa,
+                                                                     resueltas if escaladas is not None else None)
         extra_em = {"emision": {"params": emision, "hora": hora, "estado": estado}}
     extra_tr = {}
     if trabajos is not None:   # pagos de clientes: cajas por trabajo, 80 % nodos / 20 % tesorería
@@ -283,12 +287,17 @@ def para_liquidar(export: dict) -> dict:
             "result": {"chain_tip": export["result"]["chain_tip"], "epochs": export["result"]["epochs"][-1:]}}
 
 
-def motor_admitido(r: dict, motor: dict, epocas_prev: list) -> bool:
+def motor_admitido(r: dict, motor: dict, epocas_prev: list, modelos: dict | None = None) -> bool:
     """Un registro cuenta si se hizo con el motor de la época o con el de la época anterior (gracia de
     una época para lo que llega tarde). Si la anterior no fijaba motor, valen también los registros sin
-    motor (los de antes del cambio)."""
+    motor (los de antes del cambio).
+    El modelo partido corre con llama.cpp repartido, no con el motor de la época: si su entrada de modelos.json
+    trae "motor_partido": {"version", "huella"}, sus respuestas partidas cuentan con esa huella (y solo con esa)."""
     if r.get("tipo") not in ("respuesta", "verificacion"):
         return True
+    mp = ((modelos or {}).get(r.get("modelo")) or {}).get("motor_partido")
+    if r.get("tipo") == "respuesta" and r.get("partido") is True and isinstance(mp, dict) and isinstance(mp.get("huella"), str):
+        return r.get("motor_huella") == mp["huella"]
     previo = (epocas_prev[-1]["manifest"].get("motor") if epocas_prev else None)
     validas = {motor["huella"]} | ({previo["huella"]} if previo else set())
     h = r.get("motor_huella")
@@ -594,15 +603,40 @@ def resumen_u(detalle: dict, extra_creditos: dict, extra_faltas: list, multa: in
     return dict(sorted(credits.items())), dict(sorted(fines.items()))
 
 
+def reservas_resueltas(previo: dict, esc: dict) -> dict:
+    """Las escaladas que deciden esta época una respuesta partida con su parte apartada (estado «reservas»): rid ->
+    decisión. Se quitan de esc["creditos"] / esc["faltas"] (que van en U, sin la reserva) para no pagarlas dos veces."""
+    reservas = previo.get("reservas") or {}
+    out = {}
+    for d in esc.get("decisions", []):
+        rid, dec = d["receipt"], {"valid": "valida", "false": "falta", "annulled": "anulada"}.get(d["outcome"])
+        if rid not in reservas or dec is None:
+            continue
+        out[rid] = dec
+        u, prod = reservas[rid]["u"], d["producer"]
+        if dec == "valida":
+            esc["creditos"][prod] -= u
+            if esc["creditos"][prod] <= 0:
+                del esc["creditos"][prod]
+        elif dec == "falta":
+            esc["faltas"].remove(next(f for f in esc["faltas"] if f[0] == prod and f[1] == u))
+    return out
+
+
 def pagos_emision(params: dict, hora: int, epocas_prev: list, detalle: dict, extra_validos=None, extra_faltas=(),
-                  multa: int | None = None):
+                  multa: int | None = None, resueltas=None):
     """Pagos y multas de la época con las reglas 1 a 9 de la emisión v0.7.4 (nint_emision.py).
-    extra_validos / extra_faltas: lo que decidieron las escaladas en esta época."""
+    extra_validos / extra_faltas: lo que decidieron las escaladas en esta época; resueltas: rid -> decisión de las
+    partidas con reserva que decidió una escalada (reservas_resueltas)."""
+    resueltas = resueltas or {}
     em = emision_mod()
     previo = estado_emision_previo(params, hora, epocas_prev)
     validos, faltas = {}, []
+    reservas = dict(previo.get("reservas") or {})   # ver abajo: estas ya tienen su parte apartada en su época
     for rid in sorted(detalle):
         d = detalle[rid]
+        if rid in reservas or rid in resueltas:
+            continue
         if d["decision"] == "valida":
             for k, x in s.repartir(d).items():   # partida: también cobran quienes prestaron memoria
                 validos[k] = validos.get(k, 0) + x
@@ -612,8 +646,54 @@ def pagos_emision(params: dict, hora: int, epocas_prev: list, detalle: dict, ext
         validos[nodo] = validos.get(nodo, 0) + u
     faltas += [{"autor": a, "u": u, "completo": c} for a, u, c in extra_faltas]
     u_faltas = sum(d["u"] for d in faltas)
-    pagos, estado = em.pagar(previo, hora, validos, u_faltas)
-    multas = {}
+    # Modelo partido (red definitiva): una respuesta partida que queda pendiente se lleva YA su parte de esta época,
+    # apartada en «reservas» (rid -> unint): cuenta en el denominador como una falta (no la cobran los demás) y su parte
+    # de bonificación sale ahora de la bolsa. Cuando se comprueba, épocas después, se paga ese importe fijo, aparte del
+    # calendario de esa época; si se rechaza, vuelve al reparto de la época en que se resuelve. No se crea NINT.
+    nuevas = {rid: detalle[rid]["u"] for rid in sorted(detalle) if detalle[rid].get("partido")
+              and detalle[rid]["decision"] == "pendiente" and rid not in reservas}
+    u_nuevas = sum(nuevas.values())
+    pagos, estado = em.pagar(previo, hora, validos, u_faltas + u_nuevas)
+    if nuevas:
+        base = estado["tope"] * 80 // (100 * em.T_MAX)
+        tarifa = estado["tope"] * 20 // 100 * em.R // estado["N"]
+        den = sum(validos.values()) + u_faltas + u_nuevas
+        for rid, u in nuevas.items():
+            bono = min(tarifa * u // em.R, estado["bonif"])
+            estado["bonif"] -= bono
+            reservas[rid] = {"x": base * u // den + bono, "autor": detalle[rid]["autor"], "u": u,
+                             **({"reparto": detalle[rid]["reparto"]} if detalle[rid].get("reparto") else {})}
+    pagadas, vuelven, multas_res = {}, 0, {}
+    for rid in sorted(reservas):
+        dec = resueltas.get(rid) or (detalle[rid]["decision"] if rid in detalle and rid not in nuevas else None)
+        if dec not in ("valida", "falta", "anulada"):
+            continue
+        r = reservas.pop(rid)
+        x = r["x"]
+        if dec == "valida":
+            for k, v in s.repartir({"u": x, "autor": r["autor"], "reparto": r.get("reparto")}).items():   # repartido como la U
+                pagadas[k] = pagadas.get(k, 0) + v
+        else:                                               # rechazada o anulada: vuelve a la bolsa de esta época
+            vuelven += x
+            if dec == "falta":                              # multa sobre lo que se apartó (r_e de su época), muestreo completo
+                multas_res[r["autor"]] = multas_res.get(r["autor"], 0) + x * s.MULTA_COMPLETO
+    if vuelven:
+        u_val = sum(validos.values())
+        if u_val:
+            for k, u in validos.items():
+                pagos[k] = pagos.get(k, 0) + vuelven * u // u_val
+        else:
+            estado["exc"] += vuelven
+    for k, v in pagadas.items():
+        pagos[k] = pagos.get(k, 0) + v
+    pagos = {k: v for k, v in sorted(pagos.items()) if v > 0}
+    if reservas or "reservas" in previo:
+        estado["reservas"] = dict(sorted(reservas.items()))
+    if pagadas:
+        estado["reservas_pagadas"] = sum(pagadas.values())   # fuera del calendario de esta época (y de su tope)
+    else:
+        estado.pop("reservas_pagadas", None)
+    multas = dict(multas_res)
     for d in faltas:   # X = 21 x r_e (muestra normal) o X_c = r_e (muestreo completo)
         r = em.pago_estimado(previo, hora, d["u"], sum(validos.values()) + u_faltas, int(params.get("tau_bps", 700)))
         multas[d["autor"]] = multas.get(d["autor"], 0) + r * (s.MULTA_COMPLETO if d["completo"] else multa or s.MULTA_PILOTO)
