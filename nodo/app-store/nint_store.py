@@ -1990,6 +1990,9 @@ def ventana():
         w["calma"] = etiqueta(der, "", 9, ORO_SUAVE, wraplength=360, justify="left"); w["calma"].pack(anchor="w", pady=(6, 0))
         w["modelo"] = etiqueta(der, "", 10, ORO, wraplength=360, justify="left"); w["modelo"].pack(anchor="w", pady=(10, 0))
         w["ultimo"] = etiqueta(der, "", 9, TENUE); w["ultimo"].pack(anchor="w", pady=(3, 0))
+        # «Mi nodo en nint.ch» a la vista (Sebastian, 19 dic): antes solo estaba dentro de Detalles.
+        w["mi_nodo"] = etiqueta(der, T("account_web") + "  →", 10, ORO, cursor="hand2"); w["mi_nodo"].pack(anchor="w", pady=(10, 0))
+        w["mi_nodo"].bind("<Button-1>", lambda _e: abrir_mi_nodo())
 
         # Aviso de error (rojo) o de hito (dorado): tarjeta teñida, invisible si no hay nada.
         w["aviso"] = tarjeta(cuerpo, padx=16, pady=10)
@@ -2058,6 +2061,12 @@ def ventana():
         refrescar(animar=False)
 
     # ---- acciones
+    def abrir_mi_nodo():
+        """nint.ch/my-node con la clave tras «#»: el navegador no la manda al servidor, solo la usa la página."""
+        clave = (leer_estado().get("clave") or "")
+        pag = "/es/mi-nodo" if ajustes()["idioma"] == "es" else "/my-node"
+        webbrowser.open(f"{URL}{pag}" + (f"#{clave}" if len(clave) == 64 else ""))
+
     def cambiar_idioma():
         poner_ajuste(idioma="es" if ajustes()["idioma"] == "en" else "en", idioma_elegido=True)
         construir()
