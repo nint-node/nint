@@ -29,6 +29,8 @@ TEXTOS = {
         "ok": "Propuesta enviada. La votación dura una semana; si se aprueba, se aplica 3 días después.",
         "sin_peso": "Podrás proponer cuando tu nodo tenga depósito propio: se forma solo con parte de lo que cobra.",
         "datos": "Falta algo: {d}", "net": "No se pudo conectar con la red. Prueba en un rato.",
+        "rechazo": "La red no aceptó la propuesta: {d}",
+        "no_disponible": "Este nodo aún no puede enviar propuestas: llega solo con la próxima actualización del código.",
         "nint_bad": "Escribe cuántos NINT con números (por ejemplo 250).",
     },
     "en": {
@@ -48,6 +50,8 @@ TEXTOS = {
         "ok": "Proposal sent. Voting lasts one week; if it passes, it takes effect 3 days later.",
         "sin_peso": "You can propose once your node has its own deposit: it builds up by itself from part of what it earns.",
         "datos": "Something is missing: {d}", "net": "Couldn't reach the network. Try again in a while.",
+        "rechazo": "The network didn't accept the proposal: {d}",
+        "no_disponible": "This node can't send proposals yet: it arrives by itself with the next code update.",
         "nint_bad": "Write how many NINT using digits (for example 250).",
     },
 }
@@ -131,14 +135,18 @@ def abrir(tk, E, secundaria, idioma: str, enviar, log=lambda _t: None):
         def trabajo():
             try:
                 d = enviar(args) or {}
-            except Exception as exc:
-                log(f"proponer: {type(exc).__name__}: {exc}"); d = {"error": "red"}
+            except Exception as exc:   # sin respuesta JSON: el nint_app.py de este nodo aún no tiene «proponer»
+                log(f"proponer: {type(exc).__name__}: {exc}"); d = {"error": "no_disponible"}
             if d.get("estado") == "guardado" or (d.get("id") and not d.get("error")):
                 res = (L["ok"], NE.VERDE)
             elif d.get("error") == "sin_peso":
                 res = (L["sin_peso"], NE.ORO)
             elif d.get("error") == "datos":
                 res = (L["datos"].format(d=d.get("detalle", "")), NE.ROJO)
+            elif d.get("error") == "no_disponible":
+                res = (L["no_disponible"], NE.ORO)
+            elif isinstance(d.get("error"), int):   # el buzón respondió con un error: se dice cuál
+                res = (L["rechazo"].format(d=str(d.get("detalle", d["error"]))[:160]), NE.ROJO)
             else:
                 res = (L["net"], NE.ROJO)
             top.after(0, lambda: decir(*res))
