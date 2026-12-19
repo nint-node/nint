@@ -732,6 +732,12 @@ class Nodo:
         casos = _gen_para(bloques[ep][0].get("receta") or g.RECETA_BASE).casos_del_nodo(bloques[ep][0], bloques[ep][1], ep, publica(clave))
         return casos[j:], clave_c
 
+    hasta = None
+
+    def sin_tiempo(self) -> bool:
+        """En trabajo continuo, se acabó el tiempo de este ciclo (el siguiente sigue donde quedó)."""
+        return self.hasta is not None and time.time() >= self.hasta
+
     def generar_propias(self, clave, modelos, cuantas: int, ov: str, clase: str) -> int:
         hechas = 0
         orden = self.orden_casos()
@@ -740,7 +746,7 @@ class Nodo:
             vistos = self.estado.setdefault("respuesta_sha", {})
             generados = self.casos_generados(clave, m["nombre"])
             for _ in range(cuantas):
-                if self.memoria_corta():
+                if self.memoria_corta() or self.sin_tiempo():
                     return hechas
                 i = cursores.get(m["nombre"], 0)
                 if generados is not None:   # pruebas del generador de la época (no casos fijos)
@@ -935,7 +941,7 @@ class Nodo:
         for par, pub in sorted(pares.items()):
             for archivo in sorted(f for r in raices for f in (r / par).glob("*.jsonl")):
                 for fila in leer_jsonl(archivo):
-                    if hechas >= cuantas or self.memoria_corta():
+                    if hechas >= cuantas or self.memoria_corta() or self.sin_tiempo():
                         return hechas
                     if fila.get("tipo") != "respuesta" or "firma" not in fila:
                         continue
@@ -1122,8 +1128,15 @@ class Nodo:
             modelos = self.modelos_listos()
             resumen["modelos"] = [m["nombre"] for m in modelos]
             resumen["votos_escalada"] = self.votar_escaladas(clave, modelos, ov, clase)
+            # Trabajo continuo (19 dic): las pruebas no se paran en un número fijo; el ciclo sigue hasta acabar las de la
+            # época o hasta segundos_ciclo (un poco menos que el intervalo del lanzador, que no solapa ciclos).
+            # "continuo": false vuelve al número fijo de por_ciclo.
+            continuo = bool(self.cfg.get("continuo", True))
+            self.hasta = time.time() + int(self.cfg.get("segundos_ciclo", 1080)) if continuo else None
             resumen["verificadas"] = self.verificar_ajenas(clave, modelos, int(self.cfg.get("verificar_por_ciclo", 2)), ov, clase)
-            resumen["generadas"] = self.generar_propias(clave, modelos, int(self.cfg.get("por_ciclo", 2)), ov, clase)
+            resumen["generadas"] = self.generar_propias(clave, modelos, 10**6 if continuo else int(self.cfg.get("por_ciclo", 2)), ov, clase)
+            if continuo and not self.sin_tiempo():   # quedó tiempo: más verificaciones ajenas, que también se pagan
+                resumen["verificadas"] += self.verificar_ajenas(clave, modelos, 10**6, ov, clase)
             self.evolucionar_motor(clave, resumen)
         except Exception as exc:
             resumen["error"] = f"{type(exc).__name__}: {exc}"

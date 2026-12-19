@@ -78,6 +78,7 @@ VERSION = (APP / "version").read_text().strip() if (APP / "version").exists() el
 OL = "http://127.0.0.1:11436"
 PUERTO_UNICO = 11437                                   # un solo proceso de fondo a la vez
 CADA = 20 * 60
+PAUSA_CONTINUO = 60                                    # s entre ciclos con trabajo continuo
 FIRMA = DATA / "firmante"                               # firmante del comité (0.1.4): su llave y sus épocas
 FIRMA_COD = FIRMA / "codigo"                            # su código: copia del paquete (0.1.8: no se pone al día sola)
 FIRMA_CADA = 10 * 60
@@ -1562,7 +1563,8 @@ def fondo():
             actualizar_desde_tienda()
         except Exception as exc:
             log(f"Store: {type(exc).__name__}: {exc}")
-        fin = time.time() + CADA
+        # Trabajo continuo (19 dic): el ciclo ya trabaja ~18 min (segundos_ciclo); entre ciclos solo una pausa corta.
+        fin = time.time() + (PAUSA_CONTINUO if (leer_json(CONF, None) or {}).get("continuo", True) else CADA)
         while time.time() < fin:
             # Entre ciclos (lo hecho ya está subido): ¿la Store dejó instalada una versión más nueva?
             if RELEVO_SALIR.is_set():
