@@ -21,6 +21,9 @@ Estado que pasa de una época a la siguiente (va en el manifiesto, así cualquie
 R = 400_000 * 3600            # U por h_ref
 T_MIN, T_MAX = 4_380, 13_140   # regla 3
 N_MIN, N_MAX = 50_000 * R, 400_000 * R
+# 19 dic (Sebastian): el 7 % va a la tesorería desde ya y los 70.000 NINT del fondo de arranque se restan
+# al final de la emisión. Los topes 1..47 suman ~9.929.000 (10 M x (1 - 0,9^47)): desde el tramo 48 no hay.
+ULTIMO_TRAMO = 47
 
 
 def estado_inicial(tope_1: int, inicio: int, n_1_href: int = 100_000) -> dict:
@@ -47,7 +50,7 @@ def avanzar(e: dict, hora: int) -> dict:
         fin = fin_del_tramo(e)
         D = fin - e["inicio"] + 1
         N = min(max(e["h"] * 8_760 // D, N_MIN), N_MAX)
-        e = abrir(e["k"] + 1, fin + 1, e["tope"] * 90 // 100, N)
+        e = abrir(e["k"] + 1, fin + 1, e["tope"] * 90 // 100 if e["k"] < ULTIMO_TRAMO else 0, N)
     return e
 
 
