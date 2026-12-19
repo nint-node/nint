@@ -150,6 +150,16 @@ def num_predict_de(m: dict, prompt: str) -> int:
     return (1024 if m.get("razonador") else 256) if es_dialogo(prompt) else m.get("num_predict", 48)
 
 
+def min_ram_de(m: dict):
+    """RAM mínima de un modelo de la lista. Un modelo solo para lotes lleva la de verdad dentro de "solo_lotes"
+    ({"min_ram_gb": 8}) y fuera una imposible (1024), para que los nint_nodo de antes, que no conocen "solo_lotes",
+    no lo bajen ni lo metan en el trabajo de época."""
+    sl = m.get("solo_lotes")
+    if isinstance(sl, dict) and sl.get("min_ram_gb") is not None:
+        return sl["min_ram_gb"]
+    return m.get("min_ram_gb")
+
+
 def _hay_lote(modelo: str) -> bool:
     """Hay un lote dirigido abierto para ese modelo (nint_lotes)."""
     try:
@@ -640,7 +650,7 @@ class Nodo:
             self.registrar(f"ronda sin modelos: hace poco el dueño necesitó la memoria (se retoma en {falta // 60 + 1} min)")
             return []
         for m in self.cfg["modelos"]:
-            if m.get("min_ram_gb") and ram is not None and ram < m["min_ram_gb"]:   # ram ya redondeada
+            if min_ram_de(m) and ram is not None and ram < min_ram_de(m):   # ram ya redondeada
                 continue   # modelo para equipos con más memoria: este nodo no lo audita ni lo verifica
             if m.get("solo_lotes") and not _hay_lote(m["nombre"]):
                 continue   # modelo solo para lotes dirigidos: sin lote abierto no se baja ni se usa

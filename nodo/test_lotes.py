@@ -521,3 +521,20 @@ class DialogoThinking(unittest.TestCase):
         with mock.patch.object(nl, "LOTES", [PIENSA]):
             self.assertTrue(nn._hay_lote(PIENSA["modelo"]))
             self.assertFalse(nn._hay_lote("otro:modelo"))
+
+    def test_ram_de_verdad_dentro_de_solo_lotes(self):
+        import nint_sorteo as so
+        m = {"nombre": PIENSA["modelo"], "min_ram_gb": 1024, "solo_lotes": {"min_ram_gb": 8}}
+        self.assertEqual(nn.min_ram_de(m), 8)
+        self.assertEqual(nn.min_ram_de({"min_ram_gb": 8}), 8)
+        self.assertIsNone(nn.min_ram_de({"solo_lotes": True}))
+        # en la época: con 1024 fuera, verifican solo los nodos que ya corren el modelo (sus respuestas de lote)
+        nodos = {"a": {"ram_gb": 16}, "b": {"ram_gb": 16}, "c": {"ram_gb": 8}}
+        resp = [{"tipo": "respuesta", "clave_publica": "a", "modelo": m["nombre"], "lote": {"id": PIENSA["id"]}},
+                {"tipo": "respuesta", "clave_publica": "c", "modelo": m["nombre"], "lote": {"id": PIENSA["id"]}}]
+        self.assertEqual(so.capaces(m, nodos, resp, []), {"a", "c"})
+
+    def test_un_nodo_viejo_no_lo_toca(self):
+        # lo que hacía el nint_nodo de antes: solo miraba "min_ram_gb" de fuera
+        m = {"nombre": PIENSA["modelo"], "min_ram_gb": 1024, "solo_lotes": {"min_ram_gb": 8}}
+        self.assertTrue(m.get("min_ram_gb") and 64 < m["min_ram_gb"])
