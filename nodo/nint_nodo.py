@@ -515,25 +515,73 @@ def _a_tiempo(plazo):
         raise FueraDePlazo
 
 
+MAX_PIEZAS_TOKEN = 8   # un token guardado no puede costar más de 8 consultas al motor (que no agote el plazo)
+
+
+def _faltan_utf8(b: bytes) -> int:
+    """Cuántos bytes de continuación faltan para cerrar el último carácter de b (0 si está completo)."""
+    for i in range(1, min(4, len(b)) + 1):
+        x = b[-i]
+        if x & 0xC0 == 0x80:   # byte de continuación: seguir buscando el inicial
+            continue
+        largo = 1 if x < 0x80 else 2 if x & 0xE0 == 0xC0 else 3 if x & 0xF0 == 0xE0 else 4 if x & 0xF8 == 0xF0 else 0
+        return max(0, largo - i) if largo else 0
+    return 0
+
+
 def verificar_tokens(ollama: Ollama, modelo: str, plantilla: str, prompt: str, tokens: list, plazo=None) -> dict:
-    """Misma regla que la fase 1 (verificacion/verificar.py, verificar_tokens)."""
+    """Misma regla que la fase 1 (verificacion/verificar.py, verificar_tokens).
+    Un «token» guardado puede ser VARIOS del modelo unidos: Ollama junta las piezas de un carácter de varios bytes
+    (un emoji: ' \xf0\x9f' + ...) y retiene el texto que podría ser el principio de una parada (' <' de «<|im_end|>»)
+    hasta saber que no lo es (' <' + ' ' llega como ' < '). Antes eso daba «distancia 99» a respuestas legítimas.
+    Ahora, si ningún candidato es el token entero pero uno es su principio, se comprueba pieza a pieza; si una pieza
+    deja un carácter a medias (no se puede mandar como texto), solo los bytes de continuación que lo cierran se dan
+    por buenos y lo que siga se comprueba igual. Como mucho MAX_PIEZAS_TOKEN consultas por token."""
     base, hecho, gaps, sin_encaje = _texto(plantilla, prompt).encode(), b"", [], 0
     for t in tokens:
-        _a_tiempo(plazo)
         b = t.encode()
-        cs = ollama.top(modelo, (base + hecho).decode("utf-8", "replace"))
-        m = cs[0]["logprob"] if cs else 0
-        c = next((c for c in cs if c.get("bytes") and bytes(c["bytes"]) == b), None)
-        espacio = b.strip() == b""
-        if c is None and espacio and any(bytes(x.get("bytes") or b"x").strip() == b"" for x in cs):
-            pass                                  # salto de línea partido distinto: se tolera
-        elif c is None:
-            sin_encaje += 1
-            if not espacio:
+        resto, piezas = b, 0
+        while resto:
+            _a_tiempo(plazo)
+            piezas += 1
+            if piezas > MAX_PIEZAS_TOKEN:   # demasiadas piezas para un token: no se acepta
+                sin_encaje += 1
                 gaps.append(99.0)
-        elif not espacio:
-            gaps.append(m - c["logprob"])
-        hecho += b
+                hecho, resto = hecho + resto, b""
+                break
+            cs = ollama.top(modelo, (base + hecho).decode("utf-8", "replace"))
+            m = cs[0]["logprob"] if cs else 0
+            c = next((c for c in cs if c.get("bytes") and bytes(c["bytes"]) == resto), None)
+            espacio = resto.strip() == b""
+            if c is None and espacio and any(bytes(x.get("bytes") or b"x").strip() == b"" for x in cs):
+                hecho, resto = hecho + resto, b""   # salto de línea partido distinto: se tolera
+                break
+            if c is not None:
+                if not espacio:
+                    gaps.append(m - c["logprob"])
+                hecho, resto = hecho + resto, b""
+                break
+            pieza = max((c for c in cs if c.get("bytes") and 0 < len(c["bytes"]) < len(resto)
+                         and resto.startswith(bytes(c["bytes"]))), key=lambda c: len(c["bytes"]), default=None)
+            if pieza is None:
+                sin_encaje += 1
+                if not espacio:
+                    gaps.append(99.0)
+                hecho, resto = hecho + resto, b""
+                break
+            pb = bytes(pieza["bytes"])
+            if pb.strip():
+                gaps.append(m - pieza["logprob"])
+            hecho, resto = hecho + pb, resto[len(pb):]
+            faltan = _faltan_utf8(hecho)
+            if faltan:   # carácter a medias: solo sus bytes de continuación se dan por buenos; lo demás se comprueba
+                cont = resto[:faltan]
+                if len(cont) < faltan or any(x & 0xC0 != 0x80 for x in cont):
+                    sin_encaje += 1
+                    gaps.append(99.0)
+                    hecho, resto = hecho + resto, b""
+                    break
+                hecho, resto = hecho + cont, resto[faltan:]
     return {"max_gap": round(max(gaps or [0.0]), 4), "sin_encaje": sin_encaje, "pasos": len(tokens)}
 
 
