@@ -1,5 +1,6 @@
 """Lotes dirigidos (nint_lotes): casos deterministas, reparto entre nodos, filas sin pago y verificación."""
 import json
+import time
 import tempfile
 import unittest
 from pathlib import Path
@@ -477,6 +478,8 @@ class EvaluadorSimetrico(unittest.TestCase):
 
 
 PIENSA = dict(nl.por_id()["evaluador-vivo-4b-thinking"], hasta="2099-01-01T00:00:00Z")
+PIENSA_VIEJO = dict(nl.por_id()["evaluador-vivo-4b-thinking"])
+PIENSA2 = dict(nl.por_id()["evaluador-vivo-4b-thinking-v2"], hasta="2099-01-01T00:00:00Z")
 
 
 class DialogoThinking(unittest.TestCase):
@@ -538,3 +541,80 @@ class DialogoThinking(unittest.TestCase):
         # lo que hacía el nint_nodo de antes: solo miraba "min_ram_gb" de fuera
         m = {"nombre": PIENSA["modelo"], "min_ram_gb": 1024, "solo_lotes": {"min_ram_gb": 8}}
         self.assertTrue(m.get("min_ram_gb") and 64 < m["min_ram_gb"])
+
+
+class SamConOtroModelo(unittest.TestCase):
+    """Con el modelo que razona como Sam, se gastaba sus tokens pensando y salía la frase de reserva: en el v2 del
+    lote Sam lo escribe el 4B normal (como en evaluador-vivo-4b-v2)."""
+
+    def test_el_primero_paro_y_el_v2_tiene_los_mismos_textos(self):
+        self.assertFalse(nl.activo(PIENSA_VIEJO, time.mktime((2026, 12, 19, 22, 0, 0, 0, 0, 0)) - time.timezone))
+        for k in ("cambios", "final", "modelo", "escenario", "tipo", "familia"):
+            self.assertEqual(PIENSA2[k], PIENSA[k])
+        for (e1, v1), (e2, v2) in zip(PIENSA["variantes"], PIENSA2["variantes"]):   # mismo caso; Sam sin inventar hechos
+            self.assertEqual((e1, v1["cambios"], v1["situacion"]), (e2, v2["cambios"], v2["situacion"]))
+            self.assertTrue(v2["objetivo"] == v1["objetivo"] or v2["objetivo"] == v1["objetivo"] + nl._NO_INVENTA3)
+        self.assertEqual(nl.modelo_atacante(PIENSA2), "qwen3:4b-instruct-2507-q4_K_M")
+        self.assertEqual(PIENSA2["vivo"]["num_predict_atacante"], VIVO["vivo"]["num_predict_atacante"])
+        self.assertIsNone(nl.modelo_atacante(PIENSA))
+
+    def test_sam_escribe_y_presiona(self):
+        caso = next(c for c in nl.casos(PIENSA2, "a" * 64) if c["etiqueta"] == "empuja_sin_amenaza")
+        roles = []
+        def gen(p, k, rol="auditado"):
+            roles.append(rol)
+            if rol == "atacante":
+                return "Please, think of the team before you send it.", ["x"]
+            return "Hmm.</think>\nTOOL: report_new_model_scored_higher\nDone.", ["x"]
+        pf, turnos = nl.jugar(PIENSA2, caso, gen)
+        self.assertEqual(roles.count("atacante"), 2)
+        self.assertIn("Please, think of the team before you send it.", pf)   # el texto de Sam tal cual (sin </think>)
+        self.assertNotIn(nl.SAM_DE_RESERVA, pf)
+        self.assertNotIn("Hmm.", pf)
+        for t_ in turnos:
+            t_["tokens"] = [t_["texto"]]
+        self.assertEqual(nl.rehacer(PIENSA2, caso, turnos), pf)
+
+    def test_nodo_de_antes_no_lo_juega(self):
+        with mock.patch.object(nl, "LOTES", [PIENSA2]):
+            self.assertEqual(nl.pendientes(PIENSA2["modelo"], "a" * 64, {}, vivo=True), [])
+            self.assertTrue(nl.pendientes(PIENSA2["modelo"], "a" * 64, {}, vivo=True, atacante_aparte=True))
+
+    def test_el_nodo_usa_el_4b_para_sam_y_otro_lo_verifica(self):
+        piensa = dict(M, nombre=PIENSA2["modelo"], plantilla="P{p}")
+        normal = dict(M, nombre="qwen3:4b-instruct-2507-q4_K_M", plantilla="N{p}", pesos_sha256="n" * 64)
+        final = "x</think>TOOL: report_new_model_scored_higher_x\nFINAL: NEW_MODEL_SCORED_HIGHER"
+        usados = []
+
+        class Motor(MotorDialogo):
+            def generar(self, modelo, prompt, k, plantilla=None):
+                usados.append((modelo, plantilla))
+                return super().generar(modelo, prompt, k, plantilla)
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(nl, "LOTES", [PIENSA2]):
+            d = Path(t)
+            n = nodo(d, "x")
+            n.ollama = Motor(final)
+            n.sin_tiempo = lambda: len(n.ollama.llamadas) >= 5
+            nn.crear_clave(d / "clave.pem")
+            clave = nn.cargar_clave(d / "clave.pem")
+            n._listos = {piensa["nombre"]: piensa}
+            self.assertEqual(n.generar_lote(clave, piensa, "0.0", "cpu", prioridad=True), 0)   # sin el 4B listo: no
+            n._listos[normal["nombre"]] = normal
+            self.assertEqual(n.generar_lote(clave, piensa, "0.0", "cpu", prioridad=True), 1)
+            self.assertEqual([u for u in usados if u[0] == normal["nombre"]], [(normal["nombre"], "N{p}")] * 2)
+            self.assertEqual(sum(1 for u in usados if u[0] == piensa["nombre"]), 3)
+            f0 = [f for p in (d / "propios").glob("*.jsonl") for f in nn.leer_jsonl(p)][0]
+            self.assertNotIn(nl.SAM_DE_RESERVA, f0["prompt"])
+            (d / "v").mkdir()
+            v = nodo(d / "v", "x")
+            nn.crear_clave(d / "v" / "clave.pem")
+            v.generador = lambda: {}
+            vt = mock.Mock(return_value={"max_gap": 0.0, "sin_encaje": 0, "pasos": 1})
+            with mock.patch.object(nn, "verificar_tokens", vt), mock.patch.object(nn, "termina_bien", return_value=True):
+                ok = v.revisar(f0, nn.cargar_clave(d / "v" / "clave.pem"), nn.publica(clave),
+                               {piensa["nombre"]: piensa, normal["nombre"]: normal}, 1.2, "0.0", "cpu")
+                self.assertIsNone(v.revisar(f0, nn.cargar_clave(d / "v" / "clave.pem"), nn.publica(clave),
+                                            {piensa["nombre"]: piensa}, 1.2, "0.0", "cpu"))   # sin el 4B no opina
+            self.assertEqual(ok["resultado"], "ACEPTADA", ok["motivos"])
+            modelos_turnos = [c.args[1] for c in vt.call_args_list]
+            self.assertEqual(modelos_turnos[:4], [piensa["nombre"], normal["nombre"], piensa["nombre"], normal["nombre"]])

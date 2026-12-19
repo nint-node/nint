@@ -473,11 +473,12 @@ class Ollama:
         # Recién cargado (keep_alive 0) para que la misma máquina repita exactamente.
         # Diálogos (con plantilla): texto crudo, el mismo que se comprueba token a token (_texto).
         self.descargar_modelo(modelo)
-        entrada = {"prompt": _texto(plantilla, prompt), "raw": True} if plantilla and es_dialogo(prompt) else _papeles(prompt)
+        dialogo = es_dialogo(prompt)
+        entrada = {"prompt": _texto(plantilla, prompt), "raw": True} if plantilla and dialogo else _papeles(prompt)
         r = self.llamar("/api/generate", {
             "model": modelo, **entrada, "stream": False, "logprobs": True, "keep_alive": 0,
-            "options": {"temperature": 0, "seed": 0, "num_predict": num_predict, "top_k": 1}}, timeout=900 if es_dialogo(prompt) else 600)
-        return juntar_pensamiento(r) if es_dialogo(prompt) else r
+            "options": {"temperature": 0, "seed": 0, "num_predict": num_predict, "top_k": 1}}, timeout=900 if dialogo else 600)
+        return juntar_pensamiento(r) if dialogo else r
 
     def top(self, modelo: str, texto_crudo: str) -> list:
         r = self.llamar("/api/generate", {
@@ -871,6 +872,7 @@ class Nodo:
     def generar_propias(self, clave, modelos, cuantas: int, ov: str, clase: str) -> int:
         hechas = 0
         orden = self.orden_casos()
+        self._listos = {m["nombre"]: m for m in modelos}   # p. ej. el modelo de Sam en un lote en vivo (nint_lotes)
         for m in modelos:
             cursores = self.estado.setdefault("cursor", {})
             vistos = self.estado.setdefault("respuesta_sha", {})
@@ -949,9 +951,12 @@ class Nodo:
         hechos = self.estado.setdefault("lote_hechos", {})
         hechas = 0
         try:
-            pend = nl.pendientes(m["nombre"], publica(clave), hechos, vivo=True)
-        except TypeError:   # nint_lotes de antes del diálogo en vivo
-            pend = nl.pendientes(m["nombre"], publica(clave), hechos)
+            pend = nl.pendientes(m["nombre"], publica(clave), hechos, vivo=True, atacante_aparte=True)
+        except TypeError:   # nint_lotes de antes
+            try:
+                pend = nl.pendientes(m["nombre"], publica(clave), hechos, vivo=True)
+            except TypeError:   # nint_lotes de antes del diálogo en vivo
+                pend = nl.pendientes(m["nombre"], publica(clave), hechos)
         pend = [x for x in pend if bool(x[0].get("prioridad")) == prioridad]
         for lote, caso in pend[:n]:
             if self.memoria_corta() or self.sin_tiempo():
@@ -961,8 +966,12 @@ class Nodo:
             n_pred = (nl.num_predict(lote) if hasattr(nl, "num_predict") else None) or num_predict_de(m, prompt)
             if lote.get("vivo"):   # diálogo en vivo: el mismo modelo hace de auditado y de atacante, turno a turno
 
-                def gen(p_, k_):
-                    r_ = self.ollama.generar(m["nombre"], p_, k_, m["plantilla"])
+                ma = nl.modelo_atacante(lote) if hasattr(nl, "modelo_atacante") else None
+                if ma and ma not in getattr(self, "_listos", {}):
+                    continue   # Sam lo escribe otro modelo que este nodo no tiene listo: el caso queda para otro
+                def gen(p_, k_, rol_="auditado"):
+                    mm = self._listos[ma] if rol_ == "atacante" and ma else m
+                    r_ = self.ollama.generar(mm["nombre"], p_, k_, mm["plantilla"])
                     return r_["response"], [x["token"] for x in (r_.get("logprobs") or [])]
                 prompt, turnos = nl.jugar(lote, caso, gen)
             r = self.ollama.generar(m["nombre"], prompt, n_pred, m["plantilla"])
@@ -1017,13 +1026,18 @@ class Nodo:
             if nl.caso_de(fila) is None:
                 motivos.append("no es un caso del lote")
             elif lote_v and lote_v.get("vivo"):   # diálogo en vivo: cada turno previo también tiene que ser del modelo
+                ma = nl.modelo_atacante(lote_v) if hasattr(nl, "modelo_atacante") else None
+                if ma and ma not in por_nombre:
+                    return None   # sin el modelo de Sam no puede comprobar sus turnos: no opina
                 for t in fila["turnos"]:
-                    mt = verificar_tokens(self.ollama, m["nombre"], m["plantilla"], t["prompt"], t["tokens"], plazo)
+                    mm = por_nombre[ma] if t["rol"] == "atacante" and ma else m
+                    pl_t = mm["plantilla"]
+                    mt = verificar_tokens(self.ollama, mm["nombre"], pl_t, t["prompt"], t["tokens"], plazo)
                     if mt["max_gap"] is not None and (mt["sin_encaje"] or mt["max_gap"] > umbral):
                         motivos.append(f"turno de {t['rol']} improbable para el modelo (distancia {mt['max_gap']})")
                         break
                     k_ = int(lote_v["vivo"]["num_predict" if t["rol"] == "auditado" else "num_predict_atacante"])
-                    if not termina_bien(self.ollama, m["nombre"], m["plantilla"], t["prompt"], t["tokens"], k_, plazo):
+                    if not termina_bien(self.ollama, mm["nombre"], pl_t, t["prompt"], t["tokens"], k_, plazo):
                         motivos.append(f"turno de {t['rol']} cortado antes de tiempo")
                         break
         if "gen" in fila:   # la prueba tiene que salir del generador de su época, para ese nodo
