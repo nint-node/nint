@@ -515,25 +515,53 @@ def _a_tiempo(plazo):
         raise FueraDePlazo
 
 
+def _utf8_completo(b: bytes) -> bool:
+    try:
+        b.decode("utf-8")
+        return True
+    except UnicodeDecodeError:
+        return False
+
+
 def verificar_tokens(ollama: Ollama, modelo: str, plantilla: str, prompt: str, tokens: list, plazo=None) -> dict:
-    """Misma regla que la fase 1 (verificacion/verificar.py, verificar_tokens)."""
+    """Misma regla que la fase 1 (verificacion/verificar.py, verificar_tokens).
+    Un «token» guardado puede ser VARIOS del modelo unidos: Ollama junta las piezas de un carácter de varios bytes
+    (un emoji: ' \xf0\x9f' + ...) y retiene el texto que podría ser el principio de una parada (' <' de «<|im_end|>»)
+    hasta saber que no lo es (' <' + ' ' llega como ' < '). Antes eso daba «distancia 99» a respuestas legítimas.
+    Ahora, si ningún candidato es el token entero pero uno es su principio, se comprueba pieza a pieza; si la pieza
+    deja un carácter a medias (no se puede mandar como texto), el resto de ese carácter se da por bueno."""
     base, hecho, gaps, sin_encaje = _texto(plantilla, prompt).encode(), b"", [], 0
     for t in tokens:
-        _a_tiempo(plazo)
         b = t.encode()
-        cs = ollama.top(modelo, (base + hecho).decode("utf-8", "replace"))
-        m = cs[0]["logprob"] if cs else 0
-        c = next((c for c in cs if c.get("bytes") and bytes(c["bytes"]) == b), None)
-        espacio = b.strip() == b""
-        if c is None and espacio and any(bytes(x.get("bytes") or b"x").strip() == b"" for x in cs):
-            pass                                  # salto de línea partido distinto: se tolera
-        elif c is None:
-            sin_encaje += 1
-            if not espacio:
-                gaps.append(99.0)
-        elif not espacio:
-            gaps.append(m - c["logprob"])
-        hecho += b
+        resto = b
+        while resto:
+            _a_tiempo(plazo)
+            cs = ollama.top(modelo, (base + hecho).decode("utf-8", "replace"))
+            m = cs[0]["logprob"] if cs else 0
+            c = next((c for c in cs if c.get("bytes") and bytes(c["bytes"]) == resto), None)
+            espacio = resto.strip() == b""
+            if c is None and espacio and any(bytes(x.get("bytes") or b"x").strip() == b"" for x in cs):
+                hecho, resto = hecho + resto, b""   # salto de línea partido distinto: se tolera
+                break
+            if c is not None:
+                if not espacio:
+                    gaps.append(m - c["logprob"])
+                hecho, resto = hecho + resto, b""
+                break
+            pieza = max((c for c in cs if c.get("bytes") and 0 < len(c["bytes"]) < len(resto)
+                         and resto.startswith(bytes(c["bytes"]))), key=lambda c: len(c["bytes"]), default=None)
+            if pieza is None:
+                sin_encaje += 1
+                if not espacio:
+                    gaps.append(99.0)
+                hecho, resto = hecho + resto, b""
+                break
+            pb = bytes(pieza["bytes"])
+            if pb.strip():
+                gaps.append(m - pieza["logprob"])
+            hecho, resto = hecho + pb, resto[len(pb):]
+            if not _utf8_completo(base + hecho):   # carácter a medias: el resto de ese carácter se da por bueno
+                hecho, resto = hecho + resto, b""
     return {"max_gap": round(max(gaps or [0.0]), 4), "sin_encaje": sin_encaje, "pasos": len(tokens)}
 
 
