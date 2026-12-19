@@ -34,7 +34,7 @@ VERSION = "0.40.21"   # la de app-store/construir.sh y app-mac/construir.sh: al 
 PAQUETES = {"amd64": "cd138f8e33433ad7d5c227859e7dc04f6333e69fb1ad1729da5d972602064d7b"}
 URL = "https://github.com/ollama/ollama/releases/download/v{v}/ollama-linux-{a}.tar.zst"
 PUERTO = 11435
-DISCO_MIN_GB = 6        # paquete (1,7) + extraído (~0,2 sin CUDA, ~2,8 con) + margen para el dueño
+DISCO_MIN_GB = 1.5      # extraído en flujo (~0,12 GB sin CUDA; +2,7 con NVIDIA) + margen para el dueño
 REINTENTO_S = 6 * 3600  # un intento fallido no se repite antes de 6 h
 
 
@@ -125,23 +125,57 @@ def preparar_en_segundo_plano(dir_nodo: Path, python=None):
 
 # ---------- preparar (en el proceso aparte) ----------
 
-def _zstd_lector(f):
-    """Descompresor zstd: el módulo de Python 3.14, «zstandard» o el programa zstd."""
+class _Hasher:
+    """Lee el paquete de la red y calcula su sha256 mientras se descomprime (sin guardarlo entero en el disco)."""
+    def __init__(self, r):
+        self.r, self.h = r, hashlib.sha256()
+
+    def read(self, n=-1):
+        b = self.r.read(n if n and n > 0 else 1 << 20)
+        self.h.update(b)
+        return b
+
+    def readable(self):
+        return True
+
+    def resto(self):
+        while True:
+            b = self.read(1 << 20)
+            if not b:
+                return
+
+
+def _descomprimido(fuente):
+    """Flujo descomprimido (zstd) de un flujo comprimido: módulo de Python 3.14, «zstandard» o el programa zstd."""
     try:
         from compression import zstd   # Python 3.14+
-        return zstd.ZstdFile(f)
+        return zstd.ZstdFile(fuente), None
     except ImportError:
         pass
     try:
         import zstandard
     except ImportError:
+        zstandard = None
         if shutil.which("zstd"):
-            p = subprocess.Popen(["zstd", "-dc"], stdin=f, stdout=subprocess.PIPE)
-            return p.stdout
+            import threading
+            p = subprocess.Popen(["zstd", "-dc"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+
+            def alimentar():
+                try:
+                    while True:
+                        b = fuente.read(1 << 20)
+                        if not b:
+                            break
+                        p.stdin.write(b)
+                finally:
+                    p.stdin.close()
+            hilo = threading.Thread(target=alimentar, daemon=True)
+            hilo.start()
+            return p.stdout, (p, hilo)
         subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check",
                         "--only-binary=:all:", "zstandard>=0.22,<1"], check=True, timeout=600)
         import zstandard
-    return zstandard.ZstdDecompressor().stream_reader(f)
+    return zstandard.ZstdDecompressor().stream_reader(fuente, read_across_frames=True), None
 
 
 def _con_cuda() -> bool:
@@ -156,46 +190,60 @@ def _quiere(nombre: str, cuda: bool) -> bool:
 
 
 def bajar_y_extraer(dir_nodo: Path, v: str, a: str, sha: str, url: str | None = None) -> Path:
+    """Baja el paquete y lo extrae a la vez, en flujo: solo lo necesario (sin CUDA si no hay NVIDIA) y sin guardar los
+    1,7 GB. Lo extraído se queda aparte y solo se usa si el sha256 del paquete entero es el fijado."""
     c = carpeta(dir_nodo)
+    cuda = _con_cuda()
     libre = shutil.disk_usage(str(c)).free / 1e9
-    if libre < DISCO_MIN_GB:
-        raise RuntimeError(f"solo quedan {libre:.0f} GB de disco")
-    paquete = c / f"ollama-linux-{a}-{v}.tar.zst"
-    if not (paquete.is_file() and hashlib.sha256(paquete.read_bytes()).hexdigest() == sha):
-        parcial = paquete.with_suffix(".parcial")
-        h = hashlib.sha256()
-        with urllib.request.urlopen(url or URL.format(v=v, a=a), timeout=60) as r, open(parcial, "wb") as out:
-            while True:
-                b = r.read(1 << 20)
-                if not b:
-                    break
-                h.update(b)
-                out.write(b)
-        if h.hexdigest() != sha:
-            parcial.unlink(missing_ok=True)
-            raise RuntimeError("sha256 del paquete de Ollama distinto al fijado")
-        parcial.replace(paquete)
+    minimo = DISCO_MIN_GB + (2.7 if cuda else 0)
+    if libre < minimo:
+        raise RuntimeError(f"solo quedan {libre:.1f} GB de disco (hacen falta {minimo:.1f})")
     destino = c / v
     tmp = c / (v + ".extrayendo")
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir()
-    cuda = _con_cuda()
-    with open(paquete, "rb") as f:
-        with tarfile.open(fileobj=_zstd_lector(f), mode="r|") as tf:
-            for m in tf:
-                if not _quiere(m.name, cuda) or not (m.isfile() or m.issym() or m.isdir()):
-                    continue
-                if m.issym() and (os.path.isabs(m.linkname) or ".." in Path(m.linkname).parts):
-                    continue
-                tf.extract(m, tmp, filter="data") if hasattr(tarfile, "data_filter") else tf.extract(m, tmp)
-    exe = tmp / "bin" / "ollama"
-    if not exe.is_file():
-        raise RuntimeError("el paquete no trae bin/ollama")
-    exe.chmod(0o755)
+    try:
+        with urllib.request.urlopen(url or URL.format(v=v, a=a), timeout=60) as r:
+            fuente = _Hasher(r)
+            flujo, extra = _descomprimido(fuente)
+            with tarfile.open(fileobj=flujo, mode="r|") as tf:
+                for m in tf:
+                    if not _quiere(m.name, cuda) or not (m.isfile() or m.issym() or m.isdir()):
+                        continue
+                    if m.issym() and (os.path.isabs(m.linkname) or ".." in Path(m.linkname).parts):
+                        continue
+                    tf.extract(m, tmp, filter="data") if hasattr(tarfile, "data_filter") else tf.extract(m, tmp)
+            while flujo.read(1 << 20):   # lo que quede tras el fin del tar (si no, el zstd de fuera se quedaría esperando)
+                pass
+            if extra:
+                extra[1].join(timeout=600)
+                extra[0].wait(timeout=60)
+            fuente.resto()   # lo que quede del paquete (fin del tar): también cuenta para el sha256
+        if fuente.h.hexdigest() != sha:
+            raise RuntimeError("sha256 del paquete de Ollama distinto al fijado")
+        exe = tmp / "bin" / "ollama"
+        if not exe.is_file():
+            raise RuntimeError("el paquete no trae bin/ollama")
+        exe.chmod(0o755)
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
     shutil.rmtree(destino, ignore_errors=True)
     tmp.replace(destino)
-    paquete.unlink(missing_ok=True)   # ya extraído: no ocupar 1,7 GB de más
     return destino
+
+
+def aviso_modelos(dir_nodo: Path):
+    """Texto para el registro del nodo si no se pudo enlazar nada del Ollama del sistema (p. ej. /usr/share/ollama con
+    permisos 750 y el dueño fuera del grupo ollama): entonces los modelos se bajan otra vez a la carpeta propia."""
+    try:
+        e = json.loads((carpeta(dir_nodo) / "estado.json").read_text())
+    except (OSError, ValueError):
+        return None
+    if e.get("sin_acceso") and not any((carpeta(dir_nodo) / "modelos" / "blobs").glob("sha256-*")):
+        return ("Ollama propio: no puedo leer los modelos del Ollama del sistema (" + ", ".join(e["sin_acceso"]) +
+                "); los bajo otra vez a su carpeta")
+    return None
 
 
 def dirs_sistema() -> list:
@@ -295,7 +343,9 @@ def preparar(dir_nodo: Path) -> int:
             bajar_y_extraer(dir_nodo, v, a, sha)
         if version_en(url_propia()) not in (None, v):
             parar(dir_nodo)
-        enlazar_modelos(c / "modelos")
+        n = enlazar_modelos(c / "modelos")
+        sin_acceso = [str(x) for x in dirs_sistema() if x.exists() and not os.access(x / "blobs", os.R_OK | os.X_OK)]
+        (c / "estado.json").write_text(json.dumps({"version": v, "enlazados": n, "sin_acceso": sin_acceso}))
         limpiar_viejas(dir_nodo, v)
         (c / "fallo.json").unlink(missing_ok=True)
         return 0

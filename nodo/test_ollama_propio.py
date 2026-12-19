@@ -110,6 +110,20 @@ class TestOllamaPropio(unittest.TestCase):
             time.sleep(0.5)
             self.assertIsNone(op.version_en(f"http://127.0.0.1:{puerto}"))
 
+    def test_aviso_si_no_puede_leer_los_del_sistema(self):
+        c = op.carpeta(self.d); c.mkdir(parents=True)
+        (c / "estado.json").write_text(json.dumps({"version": "0.40.21", "enlazados": 0, "sin_acceso": ["/usr/share/ollama/.ollama/models"]}))
+        self.assertIn("no puedo leer", op.aviso_modelos(self.d))
+        (c / "modelos" / "blobs").mkdir(parents=True)
+        (c / "modelos" / "blobs" / ("sha256-" + "1" * 64)).write_bytes(b"x")
+        self.assertIsNone(op.aviso_modelos(self.d))
+
+    def test_poco_disco_no_empieza(self):
+        op.carpeta(self.d).mkdir(parents=True)
+        with mock.patch.object(op.shutil, "disk_usage", return_value=mock.Mock(free=1e9)), mock.patch.object(op, "_con_cuda", return_value=False):
+            with self.assertRaises(RuntimeError):
+                op.bajar_y_extraer(self.d, "0.40.21", "amd64", "0" * 64, url="file:///no-existe")
+
     def test_fallo_espera_antes_de_reintentar(self):
         c = op.carpeta(self.d); c.mkdir(parents=True)
         (c / "fallo.json").write_text(json.dumps({"hora": time.time(), "error": "x"}))

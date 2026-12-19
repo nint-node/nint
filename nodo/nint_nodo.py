@@ -667,6 +667,10 @@ class Nodo:
                     break
             url = op.listo(self.dir, mj)
             if url:
+                aviso = op.aviso_modelos(self.dir) if hasattr(op, "aviso_modelos") else None
+                if aviso and not self.estado.get("aviso_ollama_propio"):
+                    self.registrar(aviso)
+                    self.estado["aviso_ollama_propio"] = time.time()
                 sistema = self.ollama
                 self.ollama = Ollama(url)
                 resumen["ollama_propio"] = url
