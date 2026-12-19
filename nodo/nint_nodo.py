@@ -601,6 +601,30 @@ class Nodo:
             self.ollama = mo.LlamaCpp(Path(self.cfg["llama_exe"]).expanduser(), self.motor_local,
                                       self.cfg["modelos"], self.dir_pesos())
 
+    def usar_ollama_propio(self, resumen: dict):
+        """Linux: Ollama propio en la versión de la red (nint_ollama_propio), sin root ni reinstalar. Mientras se
+        prepara (en segundo plano) o si falla, sigue el Ollama del sistema."""
+        try:
+            import nint_ollama_propio as op
+        except ImportError:
+            return
+        try:
+            if not op.aplica(self.cfg):
+                return
+            mj = None
+            for p in (self.dir / "modelos.json", AQUI / "modelos.json"):
+                if p.is_file():
+                    mj = json.loads(p.read_text(encoding="utf-8"))
+                    break
+            url = op.listo(self.dir, mj)
+            if url:
+                self.ollama = Ollama(url)
+                resumen["ollama_propio"] = url
+            elif op.preparar_en_segundo_plano(self.dir):
+                self.registrar("preparando el Ollama propio en la versión de la red (en segundo plano)")
+        except Exception as exc:
+            self.registrar(f"Ollama propio no disponible, sigue el del sistema: {exc}")
+
     def guardar_estado(self):
         tmp = self.estado_path.with_suffix(".tmp")
         tmp.write_text(json.dumps(self.estado, indent=1, ensure_ascii=False))
@@ -1208,6 +1232,7 @@ class Nodo:
         resumen = {"hora": ahora()}
         try:
             clave = cargar_clave(self.dir / "clave.pem")
+            self.usar_ollama_propio(resumen)
             try:
                 ov = self.ollama.version()
             except Exception as exc:

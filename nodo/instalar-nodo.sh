@@ -98,8 +98,10 @@ if ! command -v ollama >/dev/null 2>&1 && [ ! -x /Applications/Ollama.app/Conten
     T="$(mktemp -d)"; curl -fsSL -o "$T/Ollama.zip" https://ollama.com/download/Ollama-darwin.zip
     ditto -x -k "$T/Ollama.zip" /Applications/ && rm -rf "$T"
   else
+    # Misma versión que las apps (0.40.21). Después, el nodo usa su propio Ollama en esa versión (nint_ollama_propio),
+    # sin root, y lo pone al día solo cuando la red cambie de versión: este es solo el de arranque y de reserva.
     echo "  $(t 'Instalador oficial de ollama.com (puede pedir la contraseña de tu equipo)' 'Official installer from ollama.com (it may ask for your computer password)')"
-    T="$(mktemp)"; curl -fsSL -o "$T" https://ollama.com/install.sh && con_tty sh "$T" || { rm -f "$T"; falla "$(t 'no se pudo instalar Ollama' 'Ollama could not be installed')"; }; rm -f "$T"
+    T="$(mktemp)"; curl -fsSL -o "$T" https://ollama.com/install.sh && OLLAMA_VERSION=0.40.21 con_tty sh "$T" || { rm -f "$T"; falla "$(t 'no se pudo instalar Ollama' 'Ollama could not be installed')"; }; rm -f "$T"
   fi
 fi
 OLLAMA="$(command -v ollama || echo /Applications/Ollama.app/Contents/Resources/ollama)"
