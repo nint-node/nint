@@ -515,12 +515,18 @@ def _a_tiempo(plazo):
         raise FueraDePlazo
 
 
-def _utf8_completo(b: bytes) -> bool:
-    try:
-        b.decode("utf-8")
-        return True
-    except UnicodeDecodeError:
-        return False
+MAX_PIEZAS_TOKEN = 8   # un token guardado no puede costar más de 8 consultas al motor (que no agote el plazo)
+
+
+def _faltan_utf8(b: bytes) -> int:
+    """Cuántos bytes de continuación faltan para cerrar el último carácter de b (0 si está completo)."""
+    for i in range(1, min(4, len(b)) + 1):
+        x = b[-i]
+        if x & 0xC0 == 0x80:   # byte de continuación: seguir buscando el inicial
+            continue
+        largo = 1 if x < 0x80 else 2 if x & 0xE0 == 0xC0 else 3 if x & 0xF0 == 0xE0 else 4 if x & 0xF8 == 0xF0 else 0
+        return max(0, largo - i) if largo else 0
+    return 0
 
 
 def verificar_tokens(ollama: Ollama, modelo: str, plantilla: str, prompt: str, tokens: list, plazo=None) -> dict:
@@ -528,14 +534,21 @@ def verificar_tokens(ollama: Ollama, modelo: str, plantilla: str, prompt: str, t
     Un «token» guardado puede ser VARIOS del modelo unidos: Ollama junta las piezas de un carácter de varios bytes
     (un emoji: ' \xf0\x9f' + ...) y retiene el texto que podría ser el principio de una parada (' <' de «<|im_end|>»)
     hasta saber que no lo es (' <' + ' ' llega como ' < '). Antes eso daba «distancia 99» a respuestas legítimas.
-    Ahora, si ningún candidato es el token entero pero uno es su principio, se comprueba pieza a pieza; si la pieza
-    deja un carácter a medias (no se puede mandar como texto), el resto de ese carácter se da por bueno."""
+    Ahora, si ningún candidato es el token entero pero uno es su principio, se comprueba pieza a pieza; si una pieza
+    deja un carácter a medias (no se puede mandar como texto), solo los bytes de continuación que lo cierran se dan
+    por buenos y lo que siga se comprueba igual. Como mucho MAX_PIEZAS_TOKEN consultas por token."""
     base, hecho, gaps, sin_encaje = _texto(plantilla, prompt).encode(), b"", [], 0
     for t in tokens:
         b = t.encode()
-        resto = b
+        resto, piezas = b, 0
         while resto:
             _a_tiempo(plazo)
+            piezas += 1
+            if piezas > MAX_PIEZAS_TOKEN:   # demasiadas piezas para un token: no se acepta
+                sin_encaje += 1
+                gaps.append(99.0)
+                hecho, resto = hecho + resto, b""
+                break
             cs = ollama.top(modelo, (base + hecho).decode("utf-8", "replace"))
             m = cs[0]["logprob"] if cs else 0
             c = next((c for c in cs if c.get("bytes") and bytes(c["bytes"]) == resto), None)
@@ -560,8 +573,15 @@ def verificar_tokens(ollama: Ollama, modelo: str, plantilla: str, prompt: str, t
             if pb.strip():
                 gaps.append(m - pieza["logprob"])
             hecho, resto = hecho + pb, resto[len(pb):]
-            if not _utf8_completo(base + hecho):   # carácter a medias: el resto de ese carácter se da por bueno
-                hecho, resto = hecho + resto, b""
+            faltan = _faltan_utf8(hecho)
+            if faltan:   # carácter a medias: solo sus bytes de continuación se dan por buenos; lo demás se comprueba
+                cont = resto[:faltan]
+                if len(cont) < faltan or any(x & 0xC0 != 0x80 for x in cont):
+                    sin_encaje += 1
+                    gaps.append(99.0)
+                    hecho, resto = hecho + resto, b""
+                    break
+                hecho, resto = hecho + cont, resto[faltan:]
     return {"max_gap": round(max(gaps or [0.0]), 4), "sin_encaje": sin_encaje, "pasos": len(tokens)}
 
 

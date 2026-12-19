@@ -41,6 +41,25 @@ class TestTokensUnidos(unittest.TestCase):
         r = self.medir([b" 61%", b" <", b" ", b"78%"], [" 61%", " <X", "78%"])   # principio bueno, resto ajeno
         self.assertEqual(r["max_gap"], 99.0)
 
+    def test_emoji_seguido_de_texto_inventado(self):
+        emoji = " 🦟".encode()
+        piezas = [b" Hola", emoji[:3], emoji[3:4], emoji[4:], b" fin"]
+        r = self.medir(piezas, [" Hola", " 🦟 y aquí cualquier cosa", " fin"])   # solo cierra el carácter; lo demás se mira
+        self.assertEqual(r["max_gap"], 99.0)
+        r = self.medir(piezas, [" Hola", " \xf0\x9fZZ".encode("latin-1").decode("utf-8", "replace"), " fin"])
+        self.assertEqual(r["max_gap"], 99.0)
+
+    def test_tope_de_piezas(self):
+        piezas = [bytes([0x61 + i]) for i in range(20)]
+        r = self.medir(piezas, ["".join(chr(0x61 + i) for i in range(20))])   # 20 piezas en un solo token: no
+        self.assertEqual(r["max_gap"], 99.0)
+        r = self.medir(piezas[:8], ["".join(chr(0x61 + i) for i in range(8))])
+        self.assertEqual(r["max_gap"], 0.0)
+
+    def test_faltan_utf8(self):
+        e = "🦟".encode()
+        self.assertEqual([nn._faltan_utf8(b"a" + e[:k]) for k in range(5)], [0, 3, 2, 1, 0])
+
 
 if __name__ == "__main__":
     unittest.main()
