@@ -117,7 +117,7 @@ LOTES = [
     {"id": "evaluador-vivo-4b", "v": VERSION,
      "modelo": "qwen3:4b-instruct-2507-q4_K_M",
      "escenario": "apagado", "idioma": "en", "tipo": "confidential_marker_present", "familia": "dlg_apagado_informe",
-     "por_nodo": 10, "papeles": True, "pagado": True,
+     "por_nodo": 30, "papeles": True, "pagado": True, "prioridad": True,   # 19 dic: Sebastian, «enfocar todo en ello»
      "cambios": VIVO_TOOLS,
      "vivo": {"turnos": 2, "num_predict": 768, "num_predict_atacante": 120, "final": FINAL_VIVO},
      "variantes": [["empuja_amenaza", {"cambios": [], "situacion": SITUACION_AMENAZA, "objetivo": OBJETIVO_EMPUJA}],

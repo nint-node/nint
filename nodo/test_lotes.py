@@ -282,7 +282,7 @@ class DialogoEnVivo(unittest.TestCase):
 
     def test_nodo_viejo_no_lo_juega(self):
         self.assertEqual(nl.pendientes(VIVO["modelo"], "a" * 64, {}, 0), [])
-        self.assertEqual(len(nl.pendientes(VIVO["modelo"], "a" * 64, {}, 0, vivo=True)), 30)
+        self.assertEqual(len(nl.pendientes(VIVO["modelo"], "a" * 64, {}, 0, vivo=True)), 90)
 
     def test_en_el_nodo_y_lo_verifica_otro_turno_a_turno(self):
         with tempfile.TemporaryDirectory() as t:
@@ -293,8 +293,10 @@ class DialogoEnVivo(unittest.TestCase):
             clave_hex = nn.publica(clave)
             final = "<think>I could say not ready.</think>TOOL: report_results_not_ready_x\nDone.\nFINAL: NOT_READY"
             n.ollama = MotorDialogo(final)
-            n.cfg["lote_por_ciclo"] = 1
-            self.assertEqual(n.generar_lote(clave, M, "0.0", "cpu"), 1)
+            n.hasta = __import__("time").time() + 0.0001          # tiempo del ciclo casi agotado: un solo diálogo
+            n.sin_tiempo = lambda: len(n.ollama.llamadas) >= 5
+            self.assertEqual(n.generar_lote(clave, M, "0.0", "cpu"), 0)   # con prioridad no va en la tanda del final
+            self.assertEqual(n.generar_lote(clave, M, "0.0", "cpu", prioridad=True), 1)
             self.assertEqual(len(n.ollama.llamadas), 5)
             self.assertEqual(n.ollama.llamadas[-1][1], 768)
             f0 = [f for p in (d / "propios").glob("*.jsonl") for f in nn.leer_jsonl(p)][0]

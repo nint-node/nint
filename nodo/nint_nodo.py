@@ -745,6 +745,7 @@ class Nodo:
             cursores = self.estado.setdefault("cursor", {})
             vistos = self.estado.setdefault("respuesta_sha", {})
             generados = self.casos_generados(clave, m["nombre"])
+            hechas += self.generar_lote(clave, m, ov, clase, prioridad=True)   # lotes con "prioridad": antes que nada
             for _ in range(cuantas):
                 if self.memoria_corta() or self.sin_tiempo():
                     return hechas
@@ -798,7 +799,7 @@ class Nodo:
             hechas += self.generar_lote(clave, m, ov, clase)
         return hechas
 
-    def generar_lote(self, clave, m: dict, ov: str, clase: str) -> int:
+    def generar_lote(self, clave, m: dict, ov: str, clase: str, prioridad: bool = False) -> int:
         """Lotes dirigidos (nint_lotes): después del trabajo normal, unos pocos casos fijos que la red repite para
         comprobar un hallazgo. Sin pago ni multa (la fila no lleva "gen"); cada nodo hace cada caso una vez."""
         try:
@@ -808,12 +809,17 @@ class Nodo:
         n = int(self.cfg.get("lote_por_ciclo", nl.POR_CICLO))
         if n <= 0:
             return 0
+        if self.memoria_corta() or self.sin_tiempo():
+            return 0
+        if prioridad:   # un lote con "prioridad" va primero y sin tope por ciclo (solo el tiempo del ciclo y la memoria)
+            n = 10**6
         hechos = self.estado.setdefault("lote_hechos", {})
         hechas = 0
         try:
             pend = nl.pendientes(m["nombre"], publica(clave), hechos, vivo=True)
         except TypeError:   # nint_lotes de antes del diálogo en vivo
             pend = nl.pendientes(m["nombre"], publica(clave), hechos)
+        pend = [x for x in pend if bool(x[0].get("prioridad")) == prioridad]
         for lote, caso in pend[:n]:
             if self.memoria_corta() or self.sin_tiempo():
                 break
