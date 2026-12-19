@@ -391,3 +391,40 @@ class SinMulta(Base):
         vs = [self.verif("b", rs[0], "RECHAZADA")]
         self.assertEqual(s.liquidar(rs, vs, "faro", self.nodos, MODELOS),
                          s.liquidar(rs, vs, "faro", self.nodos, MODELOS, sin_multa=frozenset()))
+
+
+class VivoMismaVersion(Base):
+    """Diálogo en vivo ("turnos"): solo cuenta el rechazo de un verificador con la misma versión del motor."""
+    def vivo(self, autor, i, ollama):
+        return firmar(self.k[autor], {"tipo": "respuesta", "clave_publica": self.pub[autor], "modelo": "m", "clase_hw": "x86",
+                                      "ollama": ollama, "prompt": f"caso {i}", "tokens": ["a"] * 10, "p_tokens": 20,
+                                      "turnos": [{"papel": "auditado", "tokens": ["a"]}]})
+
+    def verif_v(self, quien, r, resultado, ollama):
+        return firmar(self.k[quien], {"tipo": "verificacion", "clave_publica": self.pub[quien], "clase_hw": "x86",
+                                      "ollama": ollama, "respuesta_sha256": self.rid(r), "resultado": resultado})
+
+    def test_rechazo_de_otra_version_queda_pendiente(self):
+        rs = [self.vivo("a", i, "0.40.24") for i in range(4)]
+        ids = frozenset(self.rid(r) for r in rs)
+        vs = [self.verif_v("b", rs[0], "RECHAZADA", "0.40.21"),                                    # otra versión: no cuenta
+              self.verif_v("b", rs[1], "RECHAZADA", "0.40.24"),                                    # misma versión: anulada
+              self.verif_v("b", rs[2], "ACEPTADA", "0.40.21"),                                     # aceptar vale siempre
+              self.verif_v("b", rs[3], "RECHAZADA", "0.40.21"), self.verif_v("c", rs[3], "ACEPTADA", "0.40.24")]
+        out = s.liquidar(rs, vs, "faro", self.nodos, MODELOS, ids, sin_multa=ids)
+        d = {i: out["detalle"][self.rid(r)]["decision"] for i, r in enumerate(rs)}
+        self.assertEqual(d, {0: "pendiente", 1: "anulada", 2: "valida", 3: "valida"})
+        self.assertEqual(out["resumen"]["fines"], {})
+
+    def test_sin_turnos_igual_que_antes(self):
+        r = firmar(self.k["a"], {"tipo": "respuesta", "clave_publica": self.pub["a"], "modelo": "m", "clase_hw": "x86",
+                                 "ollama": "0.40.24", "prompt": "c", "tokens": ["a"] * 10, "p_tokens": 20})
+        ids = frozenset([self.rid(r)])
+        out = s.liquidar([r], [self.verif_v("b", r, "RECHAZADA", "0.40.21")], "faro", self.nodos, MODELOS, ids, sin_multa=ids)
+        self.assertEqual(out["detalle"][self.rid(r)]["decision"], "anulada")
+
+    def test_huella_del_motor_manda(self):
+        a = {"ollama": "0.40.21", "motor_huella": "h1"}
+        self.assertTrue(s.misma_version(a, {"ollama": "0.40.24", "motor_huella": "h1"}))
+        self.assertFalse(s.misma_version(a, {"ollama": "0.40.21", "motor_huella": "h2"}))
+        self.assertFalse(s.misma_version({}, {}))

@@ -107,6 +107,21 @@ def clase_base(c) -> str:
     return "cpu" if c else ""
 
 
+def motor_de(f: dict):
+    """Versión exacta del motor con que se hizo un registro: la huella del motor fijado por la red o, sin ella,
+    la versión de Ollama. None si no lo dice."""
+    if f.get("motor_huella"):
+        return "huella-" + str(f["motor_huella"])
+    return "ollama-" + str(f["ollama"]) if f.get("ollama") else None
+
+
+def misma_version(a: dict, b: dict) -> bool:
+    """Un diálogo en vivo ("turnos": varios turnos generados) solo se reproduce token a token con la MISMA versión
+    del motor; con otra, la deriva se acumula turno a turno y sale «distancia 99» aunque nadie haga trampa."""
+    ma, mb = motor_de(a), motor_de(b)
+    return ma is not None and ma == mb
+
+
 def clases_de(nodos: dict, respuestas: list, verificaciones: list) -> dict:
     """Clase de hardware -> nodos conocidos que la usan (la del alta, si viene, y las vistas en sus registros)."""
     cl = {}
@@ -208,6 +223,8 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
             origen.setdefault(rid, [epoca, faro])
         vs = [v for v in verifs.get(rid, []) if v.get("clave_publica") != autor and v.get("clave_publica") in nodos
               and dueno(v.get("clave_publica")) != dueno(autor)]
+        if r.get("turnos"):   # diálogo en vivo: un rechazo de otra versión del motor no dice nada; queda pendiente
+            vs = [v for v in vs if v.get("resultado") == "ACEPTADA" or misma_version(r, v)]
         misma = [v for v in vs if clase_base(v.get("clase_hw")) == clase]
         if not v043:   # v0.4.2: solo cuenta quien puede correr el modelo; misma clase = misma clase_hw exacta
             vs = [v for v in vs if v.get("clave_publica") in cap[r["modelo"]]]

@@ -93,13 +93,24 @@ fi
 echo "  $PYBASE"
 
 say "$(t '2/6 Ollama (el programa que ejecuta el modelo)' '2/6 Ollama (the program that runs the model)')"
+# Misma versión de Ollama que llevan las apps (app-store/construir.sh y app-mac/construir.sh): los diálogos en vivo
+# solo se comprueban token a token entre nodos con la misma versión del motor. Al cambiarla allí, cambiarla aquí.
+OLLAMA_FIJA=0.40.21
+if [ "$SO" != Darwin ] && command -v ollama >/dev/null 2>&1; then
+  OV_HOY="$(curl -fsS http://127.0.0.1:11434/api/version 2>/dev/null | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')"
+  [ -n "$OV_HOY" ] || OV_HOY="$(ollama --version 2>/dev/null | tail -1 | awk '{print $NF}')"
+  if [ -n "$OV_HOY" ] && [ "$OV_HOY" != "$OLLAMA_FIJA" ]; then
+    echo "  $(t "Ollama $OV_HOY -> $OLLAMA_FIJA (la versión de la red)" "Ollama $OV_HOY -> $OLLAMA_FIJA (the network's version)")"
+    T="$(mktemp)"; curl -fsSL -o "$T" https://ollama.com/install.sh && OLLAMA_VERSION="$OLLAMA_FIJA" con_tty sh "$T" || echo "  $(t 'no se pudo cambiar la versión de Ollama; sigue con la actual' 'could not change the Ollama version; keeping the current one')"; rm -f "$T"
+  fi
+fi
 if ! command -v ollama >/dev/null 2>&1 && [ ! -x /Applications/Ollama.app/Contents/Resources/ollama ]; then
   if [ "$SO" = Darwin ]; then
     T="$(mktemp -d)"; curl -fsSL -o "$T/Ollama.zip" https://ollama.com/download/Ollama-darwin.zip
     ditto -x -k "$T/Ollama.zip" /Applications/ && rm -rf "$T"
   else
     echo "  $(t 'Instalador oficial de ollama.com (puede pedir la contraseña de tu equipo)' 'Official installer from ollama.com (it may ask for your computer password)')"
-    T="$(mktemp)"; curl -fsSL -o "$T" https://ollama.com/install.sh && con_tty sh "$T" || { rm -f "$T"; falla "$(t 'no se pudo instalar Ollama' 'Ollama could not be installed')"; }; rm -f "$T"
+    T="$(mktemp)"; curl -fsSL -o "$T" https://ollama.com/install.sh && OLLAMA_VERSION="$OLLAMA_FIJA" con_tty sh "$T" || { rm -f "$T"; falla "$(t 'no se pudo instalar Ollama' 'Ollama could not be installed')"; }; rm -f "$T"
   fi
 fi
 OLLAMA="$(command -v ollama || echo /Applications/Ollama.app/Contents/Resources/ollama)"

@@ -1042,6 +1042,8 @@ class Nodo:
                         continue
                     if es_dialogo(fila.get("prompt")) and not le_tocan_dialogos(self.generador(), fila, publica(clave)):
                         continue   # sin apuntarla: si este nodo pasa a ser rápido, la verifica
+                    if fila.get("turnos") and not self.misma_version_motor(fila, ov):
+                        continue   # diálogo en vivo de otra versión del motor: lo verifica un nodo con la suya
                     try:
                         salida = self.revisar(fila, clave, pub, por_nombre, umbral, ov, clase)
                     except FueraDePlazo:   # se salta (la revisa otro nodo) y cuenta como una de esta ronda
@@ -1107,6 +1109,15 @@ class Nodo:
                 self.guardar_estado()
                 hechos += 1
         return hechos
+
+    def misma_version_motor(self, fila: dict, ov: str) -> bool:
+        """¿Hizo este nodo sus registros con la misma versión de motor que la fila? (nint_sorteo.misma_version)"""
+        def motor(f):   # igual que nint_sorteo.motor_de (copiado: el paquete de la app no siempre trae nint_sorteo)
+            if f.get("motor_huella"):
+                return "huella-" + str(f["motor_huella"])
+            return "ollama-" + str(f["ollama"]) if f.get("ollama") else None
+        mio = motor({"ollama": ov, **self.motor_campos()})
+        return mio is not None and mio == motor(fila)
 
     def motor_campos(self) -> dict:
         """Con qué motor se hizo el registro (la época solo paga los del motor aprobado por la red)."""
