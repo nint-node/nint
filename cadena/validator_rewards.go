@@ -37,9 +37,10 @@ func countEpochSignature(store storetypes.KVStore, pub []byte, signed bool) {
 }
 
 // validatorRewards aparta la parte de los validadores de los créditos de la época y la suma a los
-// nodos de los validadores que cumplen. Devuelve los créditos nuevos y la lista de nodos ordenada.
+// nodos de los validadores que cumplen. Devuelve los créditos nuevos, la lista de nodos ordenada y la
+// parte de validador de cada nodo (19 dic: esa parte no paga tesorería ni invitación; sí el 29 %).
 // Siempre pone a cero los contadores de firmas.
-func (e Engine) validatorRewards(ctx sdk.Context, credits map[string]int64) (map[string]int64, []string) {
+func (e Engine) validatorRewards(ctx sdk.Context, credits map[string]int64) (map[string]int64, []string, map[string]int64) {
 	p := e.policy(ctx)
 	store := ctx.KVStore(e.Store)
 	var eligible []string
@@ -56,6 +57,7 @@ func (e Engine) validatorRewards(ctx sdk.Context, credits map[string]int64) (map
 		}
 	}
 	out := make(map[string]int64, len(credits)+len(eligible))
+	shares := map[string]int64{}
 	for n, c := range credits {
 		out[n] = c
 	}
@@ -74,6 +76,7 @@ func (e Engine) validatorRewards(ctx sdk.Context, credits map[string]int64) (map
 				s += pool - share*int64(len(eligible)) // el resto de la división, al primero
 			}
 			out[n] += s
+			shares[n] += s
 		}
 		for n, c := range out {
 			if c <= 0 {
@@ -89,5 +92,5 @@ func (e Engine) validatorRewards(ctx sdk.Context, credits map[string]int64) (map
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	return out, names
+	return out, names, shares
 }

@@ -197,6 +197,12 @@ func splitReward(store storetypes.KVStore, account sdk.AccAddress, gross int64, 
 }
 
 func (e Engine) payRewards(cache sdk.Context, nodes []string, credits map[string]int64) error {
+	return e.payRewardsVal(cache, nodes, credits, nil)
+}
+
+// payRewardsVal: como payRewards, pero la parte de validador de cada nodo (valShares, incluida en credits)
+// no paga tesorería ni invitación: va directa a su cuenta y solo se le aparta el 29 % del préstamo puente.
+func (e Engine) payRewardsVal(cache sdk.Context, nodes []string, credits map[string]int64, valShares map[string]int64) error {
 	store := cache.KVStore(e.Store)
 	payouts := make(map[string]int64, len(nodes))
 	var locked int64
@@ -212,7 +218,12 @@ func (e Engine) payRewards(cache sdk.Context, nodes []string, credits map[string
 		// devolución del préstamo puente. La devolución se aplica a todo lo que recibe cada cuenta,
 		// también a lo que le llega por referidos: invitarse a uno mismo no esquiva el 29 %.
 		gained := map[string]int64{}
-		splitReward(store, acct, treasuryCut(store, policy, credits[node], payouts), referralLevels(policy), gained)
+		val := min(max(valShares[node], 0), credits[node])
+		splitReward(store, acct, treasuryCut(store, policy, credits[node]-val, payouts), referralLevels(policy), gained)
+		if val > 0 {
+			store.Set(referralKey(4, acct), []byte{1}) // ya ha cobrado, como en splitReward
+			gained[string(acct)] += val
+		}
 		recipients := make([]string, 0, len(gained))
 		for r := range gained {
 			recipients = append(recipients, r)
