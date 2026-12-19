@@ -28,6 +28,46 @@
     "I": 9728,
     "V": 151936
    }
+  },
+  {
+   "nombre": "qwen4-35b-a3b-ud-q4_k_m",
+   "pesos_sha256": "d415737712cc6be1bf91471255d1c776cc7624e81e50310685bbe742b560ebb0",
+   "partes_sha256": [
+    "d37d19099ff3c2eebc58c0bea9e0919fb4a1a4697d61e6081660762489b5f433",
+    "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"
+   ],
+   "plantilla_sha256": "529011739d28ea415eb66acad3f93e30e7b62c1b6706b90958ed8519efeb53c3",
+   "num_predict": 48,
+   "min_ram_gb": 999,
+   "plantilla": "<|im_start|>user\n{p}<|im_end|>\n<|im_start|>assistant\n<think>",
+   "config": {
+    "H": 2048,
+    "L": 40,
+    "I": 4608,
+    "V": 248320
+   },
+   "motor_partido": {
+    "version": "b12977-1579b0254",
+    "huella": "feea6cbdc5e342ec440a7237099da2df7de0d72317e40d6285db185128355456"
+   }
+  },
+  {
+   "nombre": "qwen3:4b-thinking-2507-q4_K_M",
+   "pesos_sha256": "3e4cb14174460404e7a233e531675303b2fbf7749c02f91864fe311ab6344e4f",
+   "plantilla_sha256": "2d54db2b9bb29ce7db54fea63a891f5859603813c555b1f88b5e0994652897f9",
+   "sistema_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "num_predict": 48,
+   "min_ram_gb": 1024,
+   "solo_lotes": {
+    "min_ram_gb": 8
+   },
+   "plantilla": "<|im_start|>user\n{p}<|im_end|>\n<|im_start|>assistant\n<think>\n",
+   "config": {
+    "H": 2560,
+    "L": 36,
+    "I": 9728,
+    "V": 151936
+   }
   }
  ]
 }
