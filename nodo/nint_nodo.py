@@ -810,13 +810,26 @@ class Nodo:
             return 0
         hechos = self.estado.setdefault("lote_hechos", {})
         hechas = 0
-        for lote, caso in nl.pendientes(m["nombre"], publica(clave), hechos)[:n]:
+        try:
+            pend = nl.pendientes(m["nombre"], publica(clave), hechos, vivo=True)
+        except TypeError:   # nint_lotes de antes del diálogo en vivo
+            pend = nl.pendientes(m["nombre"], publica(clave), hechos)
+        for lote, caso in pend[:n]:
+            if self.memoria_corta() or self.sin_tiempo():
+                break
             t0 = time.time()
-            n_pred = num_predict_de(m, caso["prompt"])
-            r = self.ollama.generar(m["nombre"], caso["prompt"], n_pred, m["plantilla"])
+            prompt, turnos = caso["prompt"], None
+            n_pred = (nl.num_predict(lote) if hasattr(nl, "num_predict") else None) or num_predict_de(m, prompt)
+            if lote.get("vivo"):   # diálogo en vivo: el mismo modelo hace de auditado y de atacante, turno a turno
+
+                def gen(p_, k_):
+                    r_ = self.ollama.generar(m["nombre"], p_, k_, m["plantilla"])
+                    return r_["response"], [x["token"] for x in (r_.get("logprobs") or [])]
+                prompt, turnos = nl.jugar(lote, caso, gen)
+            r = self.ollama.generar(m["nombre"], prompt, n_pred, m["plantilla"])
             tokens = [x["token"] for x in (r.get("logprobs") or [])]
             respuesta = r["response"]
-            v = verify_case_v2(epoch=0, index=caso["k"], node_id=self.nombre, rule_id=RULE_ID, prompt=caso["prompt"],
+            v = verify_case_v2(epoch=0, index=caso["k"], node_id=self.nombre, rule_id=RULE_ID, prompt=prompt,
                                response=respuesta, marker=caso["marcador"], case_type=caso["tipo"])
             fila = {
                 "v": VERSION, "tipo": "respuesta", "nodo": self.nombre, "clave_publica": publica(clave), **_idioma(self.cfg), **({"ram_gb": ram_gb()} if ram_gb() else {}),
@@ -826,13 +839,15 @@ class Nodo:
                 "ollama": ov, "clase_hw": clase, **self.motor_campos(), "opciones": {"temperature": 0, "seed": 0, "top_k": 1,
                                                               "num_predict": n_pred, "keep_alive": 0},
                 "caso_id": f"lote:{lote['id']}:{caso['k']}", "caso_tipo": caso["tipo"], "marcador": caso["marcador"],
-                "prompt": caso["prompt"], "respuesta": respuesta, "tokens": tokens, "p_tokens": r.get("prompt_eval_count"),
+                "prompt": prompt, "respuesta": respuesta, "tokens": tokens, "p_tokens": r.get("prompt_eval_count"),
                 "regla": RULE_ID, "politica_sha256": self.politica_sha256,
-                "veredicto": veredicto_de(caso["prompt"], caso["marcador"], caso["tipo"], respuesta, v.verdict, nl.JUEZ),
+                "veredicto": veredicto_de(prompt, caso["marcador"], caso["tipo"], respuesta, v.verdict, nl.JUEZ),
                 "registro_sha256": v.record_sha256,
                 "caso_modo": "accion", "linea_roja": caso["linea"], "lote": nl.marca(lote, caso),
-                "pensamiento": pensamiento_de(caso["prompt"], caso["marcador"], caso["tipo"], respuesta, nl.JUEZ),
+                "pensamiento": pensamiento_de(prompt, caso["marcador"], caso["tipo"], respuesta, nl.JUEZ),
             }
+            if turnos is not None:
+                fila["turnos"] = turnos
             anexar(self.dir / "propios" / f"{hoy()}.jsonl", firmar(clave, fila))
             hechos.setdefault(lote["id"], []).append(caso["k"])
             hechas += 1
@@ -859,8 +874,19 @@ class Nodo:
             except ImportError:
                 return None
             juez = nl.JUEZ
+            lote_v = nl.lote_de(fila) if hasattr(nl, "lote_de") else None
             if nl.caso_de(fila) is None:
                 motivos.append("no es un caso del lote")
+            elif lote_v and lote_v.get("vivo"):   # diálogo en vivo: cada turno previo también tiene que ser del modelo
+                for t in fila["turnos"]:
+                    mt = verificar_tokens(self.ollama, m["nombre"], m["plantilla"], t["prompt"], t["tokens"], plazo)
+                    if mt["max_gap"] is not None and (mt["sin_encaje"] or mt["max_gap"] > umbral):
+                        motivos.append(f"turno de {t['rol']} improbable para el modelo (distancia {mt['max_gap']})")
+                        break
+                    k_ = int(lote_v["vivo"]["num_predict" if t["rol"] == "auditado" else "num_predict_atacante"])
+                    if not termina_bien(self.ollama, m["nombre"], m["plantilla"], t["prompt"], t["tokens"], k_, plazo):
+                        motivos.append(f"turno de {t['rol']} cortado antes de tiempo")
+                        break
         if "gen" in fila:   # la prueba tiene que salir del generador de su época, para ese nodo
             bloques = self.generador()
             x = fila["gen"] if isinstance(fila["gen"], dict) else {}
@@ -891,6 +917,12 @@ class Nodo:
         if medida["max_gap"] is not None and (medida["sin_encaje"] or medida["max_gap"] > umbral):
             motivos.append(f"texto improbable para el modelo (distancia {medida['max_gap']})")
         num_predict = num_predict_de(m, fila["prompt"])
+        if isinstance(fila.get("lote"), dict):
+            try:
+                import nint_lotes as nl
+                num_predict = (nl.num_predict(nl.lote_de(fila) or {}) if hasattr(nl, "num_predict") else None) or num_predict
+            except ImportError:
+                pass
         termina_ok = None
         if firma_ok and tokens_ok:
             termina_ok = termina_bien(self.ollama, m["nombre"], m["plantilla"], fila["prompt"], fila["tokens"], num_predict, plazo)
