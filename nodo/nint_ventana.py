@@ -1,11 +1,12 @@
-"""Ventana de la app NINT (oscura y dorada), común a Mac y Windows.
+"""Ventana de la app NINT (oscura y dorada), común a Mac, Linux y Windows.
 
 La ventana solo enseña el estado del nodo y escribe ajustes, pausa e invitación: el trabajo lo hace
 el proceso de fondo de cada sistema (LaunchAgent con ciclo.sh en Mac, «nint_store --fondo» en Windows).
-Lo que cambia entre sistemas va en una capa P (app-mac/nint_ventana_mac.py; en Windows, nint_store),
+Lo que cambia entre sistemas va en una capa P (app-mac/nint_ventana_mac.py, nint_ventana_linux.py; en Windows, nint_store),
 con estos nombres:
 
-  VERSION, URL, ICONO (Path o None), BATERIA_MIN, CADA (segundos entre ciclos), PLATAFORMA ("mac"|"windows")
+  VERSION, URL, ICONO (Path o None), BATERIA_MIN, CADA (segundos entre ciclos), PLATAFORMA ("mac"|"linux"|"windows")
+  TEXTOS opcional: {"es": {clave: texto}, "en": {...}} que sustituyen a los comunes
   DIR_NODO opcional: carpeta con nodo.json (su campo "idioma" elige el idioma de los hallazgos)
   ajustes() -> dict, poner_ajuste(**k), leer_estado() -> dict, poner_estado(**k)
   pausado() -> bool, alternar_pausa()
@@ -164,11 +165,11 @@ TEXTOS = {
         "share_lang": "Share this computer's language",
         "share_lang_note": "Only the language code (for example \"en\") goes with the node's signed answers, so tests\n"
                            "come in the languages people use. Nothing else about you.",
-        "lend_note": "When the network asks, part of this Mac's free memory helps run AI models too big for one computer.\n"
+        "lend_note": "When the network asks, part of this {pc}'s free memory helps run AI models too big for one computer.\n"
                      "It stops by itself if you need the memory, on low battery or when NINT is paused.",
         "lend_q": "Lending memory to the network is on",
         "lend_q_note": "Some open AI models are too big for one computer. When the network asks, NINT uses part of "
-                       "this Mac's FREE memory to help run them together with other nodes. It stops by itself when you need the "
+                       "this {pc}'s FREE memory to help run them together with other nodes. It stops by itself when you need the "
                        "memory, on low battery or when NINT is paused. You can turn it off here or anytime in Settings.",
         "lend_yes": "OK", "lend_no": "Turn off",
         "battery_note": "On battery, NINT pauses by itself below {p} %.",
@@ -257,11 +258,11 @@ TEXTOS = {
         "share_lang": "Compartir el idioma de este equipo",
         "share_lang_note": "Solo el código del idioma (por ejemplo \"es\") va con las respuestas firmadas del nodo, para que\n"
                            "las pruebas salgan en los idiomas que usa la gente. Nada más sobre ti.",
-        "lend_note": "Cuando la red lo pide, parte de la memoria libre de este Mac ayuda a usar modelos de IA que no caben en una sola computadora.\n"
+        "lend_note": "Cuando la red lo pide, parte de la memoria libre de este {pc} ayuda a usar modelos de IA que no caben en una sola computadora.\n"
                      "Se para sola si necesitas la memoria, con batería baja o cuando NINT está en pausa.",
         "lend_q": "Prestar memoria a la red está encendido",
         "lend_q_note": "Algunos modelos de IA abiertos no caben en una sola computadora. Cuando la red lo pide, NINT "
-                       "usa parte de la memoria LIBRE de este Mac para ayudar a usarlos junto con otros nodos. Se para sola si "
+                       "usa parte de la memoria LIBRE de este {pc} para ayudar a usarlos junto con otros nodos. Se para sola si "
                        "necesitas la memoria, con batería baja o con NINT en pausa. Puedes apagarlo aquí o cuando quieras en Ajustes.",
         "lend_yes": "Entendido", "lend_no": "Apagar",
         "battery_note": "Con batería, NINT se pausa solo por debajo del {p} %.",
@@ -404,7 +405,9 @@ def ventana(P):
     hoja = nint_pantalla.desplazable(tk, r, NEGRO)      # si no cabe, sale una barra para bajar
 
     def T(k: str) -> str:
-        t = TEXTOS[P.ajustes()["idioma"]].get(k, TEXTOS["en"].get(k, k))
+        idi = P.ajustes()["idioma"]
+        propios = getattr(P, "TEXTOS", {})             # textos que cambian en un sistema (Linux: desinstalar)
+        t = propios.get(idi, {}).get(k) or propios.get("en", {}).get(k) or TEXTOS[idi].get(k, TEXTOS["en"].get(k, k))
         return t.replace("{pc}", "Mac" if mac else "PC")
 
     def etiqueta(padre, texto="", tam=10, color=BLANCO, peso="normal", **kw):

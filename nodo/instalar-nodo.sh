@@ -66,14 +66,19 @@ if [ "$SO" = Linux ]; then
   FALTA=""
   if [ -z "$PYBASE" ] || ! "$PYBASE" -c 'import ensurepip' 2>/dev/null; then FALTA="python"; fi
   if ! command -v ollama >/dev/null 2>&1 && ! command -v zstd >/dev/null 2>&1; then FALTA="$FALTA zstd"; fi
+  # Con escritorio, la ventana del nodo (nint_ventana_linux.py) usa Tk, que en muchas distribuciones va aparte.
+  ESCRI=""; [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && ESCRI=1
+  if [ -n "$ESCRI" ] && { [ -z "$PYBASE" ] || ! "$PYBASE" -c 'import tkinter' 2>/dev/null; }; then FALTA="$FALTA tk"; fi
   if [ -n "$FALTA" ]; then
+    TKP=""
     if command -v apt-get >/dev/null 2>&1; then
       PV="python3-venv"; [ -n "$PYBASE" ] && PV="python$("$PYBASE" -c 'import sys;print(f"{sys.version_info[0]}.{sys.version_info[1]}")')-venv"
-      PAQ="python3 $PV"; case "$FALTA" in *zstd*) PAQ="$PAQ zstd";; esac; case "$FALTA" in python*) ;; *) PAQ="zstd";; esac
+      case "$FALTA" in *tk*) TKP=" python3-tk";; esac
+      PAQ=""; case "$FALTA" in python*) PAQ="python3 $PV";; esac; case "$FALTA" in *zstd*) PAQ="$PAQ zstd";; esac; PAQ="$PAQ$TKP"
       INST="sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $PAQ"; PRE="sudo apt-get update -qq"
-    elif command -v dnf >/dev/null 2>&1; then INST="sudo dnf install -y python3 zstd"; PRE=":"
-    elif command -v pacman >/dev/null 2>&1; then INST="sudo pacman -S --needed --noconfirm python zstd"; PRE=":"
-    elif command -v zypper >/dev/null 2>&1; then INST="sudo zypper -n install python3 zstd"; PRE=":"
+    elif command -v dnf >/dev/null 2>&1; then case "$FALTA" in *tk*) TKP=" python3-tkinter";; esac; INST="sudo dnf install -y python3 zstd$TKP"; PRE=":"
+    elif command -v pacman >/dev/null 2>&1; then case "$FALTA" in *tk*) TKP=" tk";; esac; INST="sudo pacman -S --needed --noconfirm python zstd$TKP"; PRE=":"
+    elif command -v zypper >/dev/null 2>&1; then case "$FALTA" in *tk*) TKP=" python3-tk";; esac; INST="sudo zypper -n install python3 zstd$TKP"; PRE=":"
     else falla "$(t 'faltan Python 3.10+ (con venv) y zstd; instálalos y vuelve a lanzar la línea' 'Python 3.10+ (with venv) and zstd are missing; install them and run the line again')"; fi
     echo "  $(t 'Se instalará:' 'Installing:') $INST"
     if [ -n "$ES" ]; then echo "  (puede pedir la contraseña de tu equipo)"; else echo "  (it may ask for your computer password)"; fi
@@ -179,6 +184,7 @@ case "${LC_ALL:-${LC_MESSAGES:-${LANG:-en}}}" in es*) ES=1 ;; *) ES= ;; esac
 B=""; case "${1:-}" in --todo|--all) B=1 ;; esac
 fin() {
   pkill -f "$D/ciclo-nodo.sh" 2>/dev/null; pkill -f "$D/nint_" 2>/dev/null
+  rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/applications/nint.desktop"
   U="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
   [ -f "$U/nint-presta-vigia.timer" ] && { rm -f "$U"/nint-presta-vigia.*; systemctl --user daemon-reload 2>/dev/null; }
   if [ -z "$B" ] && ( : < /dev/tty ) 2>/dev/null; then
@@ -232,7 +238,17 @@ chmod 700 "$DIR/desinstalar.sh"
 # Primer ciclo ya, en segundo plano, para no esperar 20 minutos.
 [ -n "${NINT_SIN_PROGRAMAR:-}" ] || ( nohup nice -n 10 /bin/bash "$DIR/ciclo-nodo.sh" >/dev/null 2>&1 & )
 
+# Ventana del nodo (Linux con escritorio): «NINT» en el menú de aplicaciones y se abre ya. Llega con la lista firmada.
+VENTANA=""
+if [ "$SO" = Linux ] && [ -f "$DIR/nint_ventana_linux.py" ] && [ -z "${NINT_SIN_PROGRAMAR:-}" ]; then
+  if "$DIR/venv/bin/python" "$DIR/nint_ventana_linux.py" instalar >>"$DIR/datos/instalar.log" 2>&1 && [ -f "${XDG_DATA_HOME:-$HOME/.local/share}/applications/nint.desktop" ]; then
+    VENTANA=1; touch "$DIR/datos/menu-instalado"
+    [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && ( cd "$DIR" && setsid nohup "$DIR/venv/bin/python" "$DIR/nint_ventana_linux.py" >/dev/null 2>&1 & )
+  fi
+fi
+
 say "$(t 'Listo. Tu nodo NINT está instalado y trabaja solo.' 'Done. Your NINT node is installed and works on its own.')"
+[ -n "$VENTANA" ] && echo "  $(t 'Ventana del nodo: busca «NINT» en tus aplicaciones (cerrarla no para el nodo).' 'Node window: look for “NINT” in your applications (closing it does not stop the node).')"
 echo "  $(t 'Clave pública del nodo:' 'Node public key:') $PUB"
 echo "  $(t 'Tu código de invitación:' 'Your invite code:') $(printf %.8s "$PUB")"
 echo "  $(t 'Mira tu nodo:' 'See your node:') $URL/$(t 'es/mi-nodo' 'my-node')#$PUB"

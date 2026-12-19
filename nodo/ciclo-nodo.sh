@@ -77,8 +77,30 @@ if [ -f "$DIR/nint_presta.py" ] && [ ! -f "$DIR/datos/vigia-instalada" ]; then
   fi
   [ -f "$DIR/datos/vigia-instalada" ] && log "vigía del préstamo instalada (cada minuto)"
 fi
+# Pausa y batería (los mismos ficheros que lee nint_presta.py; la ventana de Linux, nint_ventana_linux.py, los escribe):
+# «pausa» = el dueño lo paró; con batería solo se para por debajo del 40 % o si eligió «solo-enchufado».
+[ -f "$DIR/pausa" ] && exit 0
+EN_BAT=""; PCT=""
+if [ "$(uname -s)" = Darwin ]; then
+  B="$(pmset -g batt 2>/dev/null)"; case "$B" in *"'Battery Power'"*) EN_BAT=1 ;; esac
+  PCT="$(printf '%s' "$B" | sed -n 's/.*[^0-9]\([0-9][0-9]*\)%.*/\1/p' | head -1)"
+else
+  for b in /sys/class/power_supply/BAT*; do
+    [ -r "$b/status" ] || continue
+    [ "$(cat "$b/status")" = Discharging ] && EN_BAT=1; PCT="$(cat "$b/capacity" 2>/dev/null)"; break
+  done
+fi
+if [ -n "$EN_BAT" ] && { [ -f "$DIR/solo-enchufado" ] || { [ -n "$PCT" ] && [ "$PCT" -lt 40 ]; }; }; then
+  log "en pausa por batería (${PCT:-?} %)"; exit 0
+fi
 "$PY" "$DIR/nint_enlace.py" --config "$DIR/nodo.json" --url "$URL" sincronizar >> "$DIR/datos/ciclo.log" 2>&1 || log "sin conexión con el buzón (se reintenta en el siguiente ciclo)"
 "$PY" "$DIR/nint_nodo.py" --config "$DIR/nodo.json" ciclo >> "$DIR/datos/ciclo.log" 2>&1
 "$PY" "$DIR/nint_enlace.py" --config "$DIR/nodo.json" --url "$URL" sincronizar >> "$DIR/datos/ciclo.log" 2>&1 || true
 # Entrenar el atacante IA entre todos (nint_entrena: vuelve en seguida, el trabajo va aparte a prioridad mínima)
 [ -f "$DIR/nint_entrena.py" ] && { "$PY" "$DIR/nint_entrena.py" --config "$DIR/nodo.json" --url "$URL" paso >> "$DIR/datos/ciclo.log" 2>&1 || true; }
+# Ventana del nodo en Linux (nint_ventana_linux.py, llega con la lista firmada): «NINT» en el menú de aplicaciones,
+# una sola vez, si el equipo tiene escritorio y Tk (python3-tk). Sin Tk no se hace nada: el nodo trabaja igual.
+if [ "$(uname -s)" = Linux ] && [ -f "$DIR/nint_ventana_linux.py" ] && [ ! -f "$DIR/datos/menu-instalado" ] \
+   && [ -d /usr/share/applications ] && "$PY" -c 'import tkinter' 2>/dev/null; then
+  "$PY" "$DIR/nint_ventana_linux.py" instalar >> "$DIR/datos/ciclo.log" 2>&1 && touch "$DIR/datos/menu-instalado"
+fi
