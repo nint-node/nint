@@ -669,8 +669,14 @@ class Nodo:
             try:
                 h = self.ollama.huella(m["nombre"])
             except Exception as exc:
-                self.registrar(f"modelo {m['nombre']} no disponible: {exc}")
-                continue
+                if self.motor_local or not self.bajar_ollama(m):
+                    self.registrar(f"modelo {m['nombre']} no disponible: {exc}")
+                    continue
+                try:
+                    h = self.ollama.huella(m["nombre"])
+                except Exception as exc2:
+                    self.registrar(f"modelo {m['nombre']} no disponible: {exc2}")
+                    continue
             esperado = {k: m[k] for k in ("pesos_sha256", "plantilla_sha256", "sistema_sha256") if k in m}
             distinto = {k: h[k] for k, v in esperado.items() if h[k] != v}
             if distinto:
@@ -678,6 +684,30 @@ class Nodo:
                 continue
             listos.append(dict(m, **h))
         return listos
+
+    def bajar_ollama(self, m: dict) -> bool:
+        """Con Ollama, un modelo de la lista que falta se baja solo (antes solo tenía el nodo lo que puso el
+        instalador: un equipo de 31 GB se quedaba sin el 4B). Como mucho un intento cada 6 h por modelo, y solo con
+        disco de sobra (el doble de lo que ocupa + 5 GB). La huella se comprueba después, como siempre."""
+        intentos = self.estado.setdefault("bajadas_ollama", {})
+        if time.time() - intentos.get(m["nombre"], 0) < 6 * 3600:
+            return False
+        intentos[m["nombre"]] = time.time()
+        try:
+            import shutil
+            libre = shutil.disk_usage(str(Path.home())).free / 1e9
+        except Exception:
+            libre = None
+        if libre is not None and libre < 2 * memoria_modelo_gb(m) + 5:
+            self.registrar(f"no bajo {m['nombre']}: solo quedan {libre:.0f} GB de disco")
+            return False
+        try:
+            self.registrar(f"descargando {m['nombre']} (falta en este equipo)")
+            self.ollama.llamar("/api/pull", {"model": m["nombre"], "stream": False}, timeout=7200)
+            return True
+        except Exception as exc:
+            self.registrar(f"no se pudo descargar {m['nombre']}: {exc}")
+            return False
 
     def preparar_laboratorio(self, m: dict) -> bool:
         """Descarga un modelo de laboratorio si falta y comprueba que su arquitectura es la declarada
