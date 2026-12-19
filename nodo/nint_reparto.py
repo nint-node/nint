@@ -1031,15 +1031,26 @@ def _atacante(conf, est, nodos, tiene, sale, quiere, ahora, estado_f, publicar_f
             lib = {k: nc.libre_gb(k, d, trab, "atacante", ahora=ahora) for k, d in cerca.items()}
             cerca = {k: dict(d, ram_gb=lib[k] + pa.RESERVA_GB) for k, d in cerca.items() if lib[k] >= 1}
         vig = {k: p for k, p in tiene.items() if k not in no and k in cerca}
+        fuente = cerca
+        if pide:
+            # Durante la renovación (19 dic): no se le cambia el prestamista al atacante mientras su túnel siga vivo
+            # (los caídos ya están en «caidos»), aunque haya perdido la señal o el registro de carga diga que va justo.
+            # Cambiarlo justo cuando arranca le deja sin memoria: el nuevo aún no tiene túnel.
+            sigue = {k: p for k, p in tiene.items() if k in nodos and k not in grande | set(caidos) | set(conf.get("fuera") or [])}
+            if sigue:
+                vig, fuente = sigue, {**cerca, **{k: nodos[k] for k in sigue if k not in cerca}}
+                no = no - set(sigue)
         ocupados = {int(x["puerto"]) for x in sale.values()} \
+            | {int(p["puerto"]) for k, p in tiene.items() if k not in vig} \
             | {int(p["puerto"]) for p in ((pub.get("prestamistas") or {}).values() if pub.get("activo") else ()) if "puerto" in p}
         # el último puerto de cada nodo (modelo partido o atacante): se le vuelve a dar el mismo
         previos = dict(est.get("puerto_de") or {})
         previos.update({k: int(p["puerto"]) for k, p in ((pub.get("prestamistas") or {}).items()) if "puerto" in p})
         previos.update({k: int(p["puerto"]) for k, p in tiene.items()})
         # Mientras los que hay basten, no se cambian por otros: cambiar corta al atacante.
-        nuevo = (pa.elegir(conf, {k: cerca[k] for k in vig}, no, ahora, vig, ocupados, previos) if vig else None) \
-            or pa.elegir(conf, cerca, no, ahora, vig, ocupados, previos) or {}
+        nuevo = (pa.elegir(conf, {k: fuente[k] for k in vig}, no, ahora, vig, ocupados, previos) if vig else None) \
+            or (vig if pide and vig else None) \
+            or pa.elegir(conf, fuente, no, ahora, vig, ocupados, previos) or {}
         nuevo = {k: dict(p, desde=tiene.get(k, {}).get("desde", ahora)) for k, p in nuevo.items()}
         if set(nuevo) == set(tiene) and min((p["hasta"] for p in tiene.values()), default=ahora + 9e9) - ahora > 3600:
             nuevo = tiene

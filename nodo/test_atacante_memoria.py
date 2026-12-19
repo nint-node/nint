@@ -92,6 +92,27 @@ class Reparto(TC.EnReparto):
         s.assertNotEqual(r["accion"], "espera"); s.assertEqual(r["atacante"], [TC.L1[:16]])
 
 
+    def _liv_del_atacante(s, pide: bool, **cambio):
+        n = {TC.KAY: dict(s.n[TC.KAY]), TC.L1: dict(s.n[TC.L1], **cambio)}
+        est = json.loads((s.t / "est.json").read_text())
+        est["atacante"] = {TC.L1: {"puerto": 50800, "memoria_gb": 11, "hasta": s.ah + 9000, "min_ram_gb": 4, "desde": s.ah - 600}}
+        est["puerto_de"] = {TC.KAY: 50800}                                 # el otro tuvo ese puerto otro día
+        (s.t / "est.json").write_text(json.dumps(est))
+        r = s.pasa(dict(s.conf, activo=False, atacante=s.conf_at(s.ah + 3600 if pide else None)), nodos=n, pub=lambda c: None)
+        return r, json.loads((s.t / "est.json").read_text())
+
+    def test_en_la_renovacion_no_le_cambia_el_prestamista_aunque_pierda_la_senal(s):
+        # 19 dic 03:32 y 09:42: Liv prestaba al atacante, con su túnel vivo, y el reparto la cambió justo al arrancar
+        r, est = s._liv_del_atacante(True, ultima=s.ah - 5 * 3600)
+        s.assertEqual(r["atacante"], [TC.L1[:16]])
+        s.assertEqual(est["atacante"][TC.L1]["puerto"], 50800)
+
+    def test_si_lo_cambia_no_le_da_el_puerto_que_aun_ocupa_el_anterior(s):
+        r, est = s._liv_del_atacante(False, ultima=s.ah - 5 * 3600)       # sin petición: sin señal, sale
+        s.assertEqual(r["atacante"], [TC.KAY[:16]])
+        s.assertNotEqual(est["atacante"][TC.KAY]["puerto"], 50800)
+
+
 del TC.EnReparto   # no repetir aquí sus pruebas
 
 
