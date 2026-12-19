@@ -394,7 +394,7 @@ class SinMulta(Base):
 
 
 class VivoMismaVersion(Base):
-    """Diálogo en vivo ("turnos"): solo cuenta el rechazo de un verificador con la misma versión del motor."""
+    """Diálogo en vivo ("turnos"): solo cuenta el verificador con la misma versión del motor, acepte o rechace."""
     def vivo(self, autor, i, ollama):
         return firmar(self.k[autor], {"tipo": "respuesta", "clave_publica": self.pub[autor], "modelo": "m", "clase_hw": "x86",
                                       "ollama": ollama, "prompt": f"caso {i}", "tokens": ["a"] * 10, "p_tokens": 20,
@@ -409,11 +409,11 @@ class VivoMismaVersion(Base):
         ids = frozenset(self.rid(r) for r in rs)
         vs = [self.verif_v("b", rs[0], "RECHAZADA", "0.40.21"),                                    # otra versión: no cuenta
               self.verif_v("b", rs[1], "RECHAZADA", "0.40.24"),                                    # misma versión: anulada
-              self.verif_v("b", rs[2], "ACEPTADA", "0.40.21"),                                     # aceptar vale siempre
+              self.verif_v("b", rs[2], "ACEPTADA", "0.40.21"),                                     # aceptar de otra versión tampoco
               self.verif_v("b", rs[3], "RECHAZADA", "0.40.21"), self.verif_v("c", rs[3], "ACEPTADA", "0.40.24")]
         out = s.liquidar(rs, vs, "faro", self.nodos, MODELOS, ids, sin_multa=ids)
         d = {i: out["detalle"][self.rid(r)]["decision"] for i, r in enumerate(rs)}
-        self.assertEqual(d, {0: "pendiente", 1: "anulada", 2: "valida", 3: "valida"})
+        self.assertEqual(d, {0: "pendiente", 1: "anulada", 2: "pendiente", 3: "valida"})
         self.assertEqual(out["resumen"]["fines"], {})
 
     def test_sin_turnos_igual_que_antes(self):

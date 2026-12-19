@@ -223,8 +223,10 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
             origen.setdefault(rid, [epoca, faro])
         vs = [v for v in verifs.get(rid, []) if v.get("clave_publica") != autor and v.get("clave_publica") in nodos
               and dueno(v.get("clave_publica")) != dueno(autor)]
-        if r.get("turnos"):   # diálogo en vivo: un rechazo de otra versión del motor no dice nada; queda pendiente
-            vs = [v for v in vs if v.get("resultado") == "ACEPTADA" or misma_version(r, v)]
+        if r.get("turnos"):   # diálogo en vivo: solo cuenta quien usa la misma versión del motor, acepte o rechace
+            # (simétrico: si aceptar de otra versión contara, un tramposo declararía una versión rara para que los
+            # rechazos honestos no contaran y bastaría un cómplice que acepte). Sin nadie de su versión: pendiente.
+            vs = [v for v in vs if misma_version(r, v)]
         misma = [v for v in vs if clase_base(v.get("clase_hw")) == clase]
         if not v043:   # v0.4.2: solo cuenta quien puede correr el modelo; misma clase = misma clase_hw exacta
             vs = [v for v in vs if v.get("clave_publica") in cap[r["modelo"]]]
