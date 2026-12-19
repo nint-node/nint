@@ -132,6 +132,7 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
         mods0 = {m["nombre"]: m for m in modelos["modelos"]}
         registros = [r for r in registros if sha(s.canon(r)) in abiertas or motor_admitido(r, motor, epocas_prev, mods0)]
     mods = {m["nombre"]: m for m in modelos["modelos"]}
+    registros = sin_solo_lotes(registros, mods, abiertas)
     if trabajos is not None:   # modelos de laboratorio con trabajo abierto: se auditan como los demás
         import nint_clientes as cl
         for m in cl.modelos_de_trabajos((epocas_prev[-1]["manifest"] if epocas_prev else {}).get("trabajos")):
@@ -330,6 +331,16 @@ def textos_propuestos(export: dict):
 
 
 LOTE_POR_EPOCA = 6   # respuestas de lote que se pagan como mucho a un nodo por lote y época (3 ciclos de 2)
+
+
+def sin_solo_lotes(registros: list, mods: dict, abiertas=frozenset()) -> list:
+    """Modelos con "solo_lotes" (solo para lotes dirigidos): sus respuestas fuera de un lote no cuentan, ni se pagan ni
+    se multan. Un nodo con un nint_nodo de antes, que no conoce "solo_lotes", podría mandarlas como trabajo de época."""
+    solo = {k for k, m in mods.items() if m.get("solo_lotes")}
+    if not solo:
+        return registros
+    return [r for r in registros if r.get("tipo") != "respuesta" or r.get("modelo") not in solo
+            or isinstance(r.get("lote"), dict) or sha(s.canon(r)) in abiertas]
 
 
 def de_lote_valida(r: dict) -> bool:

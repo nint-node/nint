@@ -150,6 +150,15 @@ def num_predict_de(m: dict, prompt: str) -> int:
     return (1024 if m.get("razonador") else 256) if es_dialogo(prompt) else m.get("num_predict", 48)
 
 
+def _hay_lote(modelo: str) -> bool:
+    """Hay un lote dirigido abierto para ese modelo (nint_lotes)."""
+    try:
+        import nint_lotes as nl
+        return any(l["modelo"] == modelo and nl.activo(l) for l in nl.LOTES)
+    except Exception:
+        return False
+
+
 def le_tocan_dialogos(bloques: dict, fila: dict, clave: str) -> bool:
     """Un nodo lento no verifica diálogos (nint_generador_ia2.puede_dialogos), ni nadie los que no acabaron de pensar."""
     if not es_dialogo(fila.get("prompt")):
@@ -633,6 +642,8 @@ class Nodo:
         for m in self.cfg["modelos"]:
             if m.get("min_ram_gb") and ram is not None and ram < m["min_ram_gb"]:   # ram ya redondeada
                 continue   # modelo para equipos con más memoria: este nodo no lo audita ni lo verifica
+            if m.get("solo_lotes") and not _hay_lote(m["nombre"]):
+                continue   # modelo solo para lotes dirigidos: sin lote abierto no se baja ni se usa
             if holgura is not None and holgura < memoria_modelo_gb(m):
                 self.registrar(f"{m['nombre']} se salta esta ronda: quedan {holgura + MARGEN_DUENO_GB:.1f} GB libres y "
                                f"necesita {memoria_modelo_gb(m):.1f} GB + {MARGEN_DUENO_GB:g} GB para el dueño")
@@ -744,8 +755,11 @@ class Nodo:
         for m in modelos:
             cursores = self.estado.setdefault("cursor", {})
             vistos = self.estado.setdefault("respuesta_sha", {})
-            generados = self.casos_generados(clave, m["nombre"])
             hechas += self.generar_lote(clave, m, ov, clase, prioridad=True)   # lotes con "prioridad": antes que nada
+            if m.get("solo_lotes"):   # modelo que solo entra en la red para lotes dirigidos (sin pruebas de época)
+                hechas += self.generar_lote(clave, m, ov, clase)
+                continue
+            generados = self.casos_generados(clave, m["nombre"])
             for _ in range(cuantas):
                 if self.memoria_corta() or self.sin_tiempo():
                     return hechas
