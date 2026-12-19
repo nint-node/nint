@@ -13,7 +13,7 @@
   peticiones                retiradas y peticiones de validador pendientes de entrar en una época
   proponer --tipo T --motivo TEXTO  abre una votación de toda la red (hace falta depósito propio, si no la
                             cadena la ignora y aquí se responde {"error": "sin_peso"} sin enviar nada). Tipos:
-                              pago      --para cosmos1… --nint N        pagar desde la tesorería común
+                              pago      --para nint1… --nint N        pagar desde la tesorería común
                               moneda    --denom ibc/…  (- delante: retirarla)   admitir una moneda de pago
                               app       --version V --huella SHA256     versión nueva de la app (huella de su SHA256SUMS)
                               generador --version V --huella SHA256     versión nueva del generador de pruebas
@@ -85,7 +85,7 @@ def crear_propuesta(clave, chain_id: str, tipo: str, motivo: str, para=None, nin
     p = {"to": "", "amount_unint": 0, "memo": motivo, "node": publica(clave)}
     if tipo == "pago":
         if not (para and nint and nint > 0):
-            raise ValueError("un pago necesita la cartera cosmos1… y cuántos NINT")
+            raise ValueError("un pago necesita la cartera nint1… y cuántos NINT")
         p.update(to=para.strip(), amount_unint=int(round(nint * 1_000_000)))
     elif tipo == "moneda":
         if not denom:
@@ -103,7 +103,7 @@ def crear_propuesta(clave, chain_id: str, tipo: str, motivo: str, para=None, nin
     p["id"] = hashlib.sha256(json.dumps(p, sort_keys=True).encode() + str(ahora or time.time()).encode()).hexdigest()[:16]
     p["sig"] = clave.sign(te.mensaje_propuesta(chain_id, p)).hex()
     if not te.propuesta_valida(p, chain_id):
-        raise ValueError("datos no válidos (revisa la cartera, la moneda o la huella)")
+        raise ValueError("datos no válidos (la cartera tiene que empezar por nint1…; revisa también la moneda o la huella)")
     return dict(p, tipo="propuesta_tesoreria")
 
 
