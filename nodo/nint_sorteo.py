@@ -122,6 +122,15 @@ def misma_version(a: dict, b: dict) -> bool:
     return ma is not None and ma == mb
 
 
+def motor_aprobado(f: dict, aprobados) -> bool:
+    """¿Está la versión del motor del registro en la lista servida (modelos.json "motores_aprobados")? Cada entrada
+    es una versión de Ollama ("0.40.21") o una huella de motor fijado por la red. Sin lista (None): todas valen."""
+    if aprobados is None:
+        return True
+    lista = {str(x) for x in aprobados}
+    return str(f["motor_huella"]) in lista if f.get("motor_huella") else str(f.get("ollama")) in lista
+
+
 def clases_de(nodos: dict, respuestas: list, verificaciones: list) -> dict:
     """Clase de hardware -> nodos conocidos que la usan (la del alta, si viene, y las vistas en sus registros)."""
     cl = {}
@@ -173,7 +182,7 @@ def asignado(faro: str, rid: str, elegibles: list, intento: int):
 
 def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, modelos: dict, forzadas=frozenset(),
              min_clase: int = 1, epoca: int = 0, origen=None, retenidas=frozenset(), duenos=None,
-             panel: bool = False, prestamos=None, sin_multa=frozenset()) -> dict:
+             panel: bool = False, prestamos=None, sin_multa=frozenset(), motores_aprobados=None) -> dict:
     """forzadas: respuestas que quedaron pendientes en la muestra de una época anterior: siguen en la
     muestra aunque el faro nuevo no las elija (si no, bastaría esperar a otra época para librarse).
     min_clase >= 2 activa la v0.4.3; origen: id -> [época, faro] en que entró en la muestra;
@@ -182,7 +191,8 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
     panel: v0.5, una clase sin quórum se revisa con un panel mixto de 3 (ver arriba);
     prestamos: papeles y asignaciones de préstamo ya validados (nint_prestamo.validos), solo en la red definitiva: la U de
     una respuesta partida válida se reparte entre coordinador y prestadores. None = sin reparto (piloto).
-    sin_multa: respuestas (lotes dirigidos) que se pagan si se validan pero nunca se multan ni van a escalada."""
+    sin_multa: respuestas (lotes dirigidos) que se pagan si se validan pero nunca se multan ni van a escalada.
+    motores_aprobados: lista de versiones de motor (modelos.json); un diálogo en vivo de otra versión queda pendiente."""
     origen = dict(origen or {})
     v043 = min_clase >= 2
     dueno = (lambda k: duenos.get(k) or k) if duenos is not None else (lambda k: k)
@@ -226,7 +236,7 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
         if r.get("turnos"):   # diálogo en vivo: solo cuenta quien usa la misma versión del motor, acepte o rechace
             # (simétrico: si aceptar de otra versión contara, un tramposo declararía una versión rara para que los
             # rechazos honestos no contaran y bastaría un cómplice que acepte). Sin nadie de su versión: pendiente.
-            vs = [v for v in vs if misma_version(r, v)]
+            vs = [v for v in vs if misma_version(r, v)] if motor_aprobado(r, motores_aprobados) else []
         misma = [v for v in vs if clase_base(v.get("clase_hw")) == clase]
         if not v043:   # v0.4.2: solo cuenta quien puede correr el modelo; misma clase = misma clase_hw exacta
             vs = [v for v in vs if v.get("clave_publica") in cap[r["modelo"]]]

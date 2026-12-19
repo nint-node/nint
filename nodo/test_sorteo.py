@@ -428,3 +428,20 @@ class VivoMismaVersion(Base):
         self.assertTrue(s.misma_version(a, {"ollama": "0.40.24", "motor_huella": "h1"}))
         self.assertFalse(s.misma_version(a, {"ollama": "0.40.21", "motor_huella": "h2"}))
         self.assertFalse(s.misma_version({}, {}))
+
+
+class MotoresAprobados(VivoMismaVersion):
+    def test_version_fuera_de_la_lista_queda_pendiente(self):
+        rs = [self.vivo("a", 0, "0.99.9"), self.vivo("a", 1, "0.40.21")]
+        ids = frozenset(self.rid(r) for r in rs)
+        vs = [self.verif_v("b", rs[0], "ACEPTADA", "0.99.9"), self.verif_v("b", rs[1], "ACEPTADA", "0.40.21")]
+        out = s.liquidar(rs, vs, "faro", self.nodos, MODELOS, ids, sin_multa=ids, motores_aprobados=["0.40.21"])
+        self.assertEqual(out["detalle"][self.rid(rs[0])]["decision"], "pendiente")   # cómplices con versión rara
+        self.assertEqual(out["detalle"][self.rid(rs[1])]["decision"], "valida")
+        sin = s.liquidar(rs, vs, "faro", self.nodos, MODELOS, ids, sin_multa=ids)     # sin lista: como antes
+        self.assertEqual(sin["detalle"][self.rid(rs[0])]["decision"], "valida")
+
+    def test_lista_con_huella(self):
+        self.assertTrue(s.motor_aprobado({"ollama": "0.1", "motor_huella": "h1"}, ["h1"]))
+        self.assertFalse(s.motor_aprobado({"ollama": "h1"}, ["0.40.21"]))
+        self.assertTrue(s.motor_aprobado({}, None))

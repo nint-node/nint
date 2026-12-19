@@ -161,6 +161,8 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
                      [r for r in registros if r.get("tipo") == "verificacion"], faro, nodos, mods,
                      frozenset(forzadas) | de_lotes if de_lotes else forzadas,
                      **({"sin_multa": de_lotes} if de_lotes else {}),
+                     # versiones del motor admitidas para diálogos en vivo; sin el campo, todo sigue igual
+                     **({"motores_aprobados": modelos["motores_aprobados"]} if "motores_aprobados" in modelos else {}),
                      **({"min_clase": min_clase, "epoca": n, "origen": retencion.get("origen"), "retenidas": retenidas}
                         if min_clase >= 2 else {}), **({"prestamos": prestamos} if prestamos is not None else {}))
     resumen = liq["resumen"]
