@@ -1,0 +1,41 @@
+--- a/nint_buzon.py (servido en nint.ch, 699d1d09)
++++ b/nint_buzon.py (instalado el 19-12-2026, fa012a4f)
+@@ -933,8 +933,27 @@
+             nuevo = F.guardar_delta(Path(d), ronda, fila["clave_publica"], crudo)
+         return (200, {"guardado": True, "ronda": ronda["ronda"]}) if nuevo else (409, {"error": "ya subiste tu delta en esta ronda"})
+ 
+-    def auditoria_partida(self, cuerpo: bytes) -> tuple[int, dict]:
+-        """Solo guarda (con firma del coordinador vigente comprobada) para enseñarlo; nada entra en las épocas."""
++    def auditoria_partida(self, cuerpo: bytes, equipo: str = "") -> tuple[int, dict]:
++        """Solo guarda (con firma del coordinador vigente comprobada) para enseñarlo; nada entra en las épocas.
++        Salvo en una red que paga el modelo partido (red.json "pago_partido"): ahí el auditor (nint_auditoria_partida)
++        firma cada caso como «respuesta» con partido: true, y esas filas se guardan como /v1/registros, donde las ve la época."""
++        if self.red().get("pago_partido") is True:
++            pagadas, resto = [], []
++            for l in cuerpo.splitlines():
++                try:
++                    r = json.loads(l)
++                except ValueError:
++                    r = None
++                (pagadas if isinstance(r, dict) and r.get("tipo") == "respuesta" and r.get("partido") is True else resto).append(l)
++            if pagadas:
++                c, d = self.registros(b"\n".join(pagadas), equipo)
++                if not any(x.strip() for x in resto):
++                    return c, d
++                c2, d2 = self._auditoria_partida(b"\n".join(resto))
++                return (c if c != 200 else c2), {k: d.get(k, 0) + d2.get(k, 0) for k in set(d) | set(d2)}
++        return self._auditoria_partida(cuerpo)
++
++    def _auditoria_partida(self, cuerpo: bytes) -> tuple[int, dict]:
+         nodos, coords = self.red()["nodos"], self.coordinadores_presta()
+         base = self.datos / "auditoria-partida"
+         if not hasattr(self, "vistos_aud"):
+@@ -1367,7 +1386,7 @@
+             if self.path == "/v1/entrenar/delta":
+                 return self.responder(*b.entrenar_delta(cuerpo))
+             if self.path == "/v1/auditoria-partida":
+-                return self.responder(*b.auditoria_partida(cuerpo))
++                return self.responder(*b.auditoria_partida(cuerpo, self.headers.get("X-NINT-Equipo", "")))
+             self.responder(404, {"error": "ruta desconocida"})
+     return H
+ 
