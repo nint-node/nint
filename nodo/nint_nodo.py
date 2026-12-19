@@ -618,8 +618,15 @@ class Nodo:
                     break
             url = op.listo(self.dir, mj)
             if url:
+                sistema = self.ollama
                 self.ollama = Ollama(url)
                 resumen["ollama_propio"] = url
+                # que el Ollama del sistema no se quede con un modelo cargado (en 8 GB no caben dos 4B); sin pararlo
+                try:
+                    for x in (sistema.llamar("/api/ps", None, timeout=5) or {}).get("models", []):
+                        sistema.llamar("/api/generate", {"model": x["name"], "keep_alive": 0}, timeout=60)
+                except Exception:
+                    pass
             elif op.preparar_en_segundo_plano(self.dir):
                 self.registrar("preparando el Ollama propio en la versión de la red (en segundo plano)")
         except Exception as exc:

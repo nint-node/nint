@@ -250,7 +250,8 @@ class Tarea:
     # ---- el trabajo, en su propio proceso
     def modelo(self, g: dict) -> Path:
         nombre = f"sha256-{g['sha256']}"
-        for b in (self.datos.parent / "modelos" / "blobs", Path.home() / ".ollama" / "models" / "blobs",
+        for b in (self.datos.parent / "modelos" / "blobs", self.datos / "ollama-propio" / "modelos" / "blobs",   # Ollama propio (Linux)
+                  Path.home() / ".ollama" / "models" / "blobs",
                   Path("/usr/share/ollama/.ollama/models/blobs"), self.d / "modelos"):
             if (b / nombre).exists():
                 return b / nombre

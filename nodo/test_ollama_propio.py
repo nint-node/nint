@@ -118,3 +118,34 @@ class TestOllamaPropio(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestNodoUsaPropio(unittest.TestCase):
+    def test_cambia_de_ollama_y_descarga_el_del_sistema(self):
+        import nint_nodo as nn
+        n = object.__new__(nn.Nodo)
+        n.cfg, n.dir, n.nombre = {}, Path(tempfile.mkdtemp()), "yo"
+        llamadas = []
+
+        class Sistema:
+            def llamar(self, ruta, datos=None, timeout=0):
+                llamadas.append((ruta, datos))
+                return {"models": [{"name": "qwen3:4b-instruct-2507-q4_K_M"}]} if ruta == "/api/ps" else {}
+        n.ollama = Sistema()
+        resumen = {}
+        with mock.patch.object(op, "aplica", return_value=True), mock.patch.object(op, "listo", return_value="http://127.0.0.1:11435"):
+            n.usar_ollama_propio(resumen)
+        self.assertEqual(n.ollama.url, "http://127.0.0.1:11435")
+        self.assertEqual(resumen["ollama_propio"], "http://127.0.0.1:11435")
+        self.assertIn(("/api/generate", {"model": "qwen3:4b-instruct-2507-q4_K_M", "keep_alive": 0}), llamadas)
+
+    def test_sin_propio_sigue_el_del_sistema(self):
+        import nint_nodo as nn
+        n = object.__new__(nn.Nodo)
+        n.cfg, n.dir, n.nombre = {}, Path(tempfile.mkdtemp()), "yo"
+        n.ollama = sistema = object()
+        with mock.patch.object(op, "aplica", return_value=True), mock.patch.object(op, "listo", return_value=None), \
+                mock.patch.object(op, "preparar_en_segundo_plano", return_value=True):
+            n.usar_ollama_propio({})
+        self.assertIs(n.ollama, sistema)
+        self.assertIn("preparando", (n.dir / "registro.jsonl").read_text())
