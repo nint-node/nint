@@ -37,7 +37,7 @@ jobs:
         run: |
           cd llama.cpp
           cmake -B build -DGGML_RPC=ON -DLLAMA_CURL=OFF -DBUILD_SHARED_LIBS=OFF -DGGML_METAL=OFF \
-                -DGGML_NATIVE=OFF -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 -DGGML_OPENMP=OFF \
+                -DGGML_NATIVE=OFF -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 -DGGML_OPENMP=OFF -DGGML_RPC_RDMA=OFF \
                 ${{ matrix.arch && format('-DCMAKE_OSX_ARCHITECTURES={0}', matrix.arch) || '' }} \
                 ${{ runner.os == 'Linux' && '-DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc"' || '' }}
           cmake --build build -j4 --target ggml-rpc-server
