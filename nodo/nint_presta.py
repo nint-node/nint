@@ -631,6 +631,46 @@ def buscar_rpc(config: Path, o: dict) -> Path:
     raise RuntimeError(f"el paquete {man['version']} no trae ggml-rpc-server")
 
 
+# ---------- trozo que lee sus capas del disco (20 dic) ----------
+# Versión de ggml-rpc-server con el parche operacion/qwen4-disco/llama-b12977-rpc-mmap-cache.diff, compilada por el
+# workflow rpc-disco del repo. Con GGML_RPC_MMAP_CACHE=1 los pesos de la caché (-c) no se copian a la memoria: se
+# leen del disco cuando hacen falta (en un modelo MoE, los expertos de cada palabra). Solo Mac y Linux.
+ORIGEN_DISCO = "https://github.com/nint-node/nint/releases/download/"
+PLATAFORMAS_DISCO = ("darwin-arm64", "darwin-x86_64", "linux-x86_64")
+
+
+def disco_valido(man) -> bool:
+    """presta.json "rpc_disco": {"version", "binarios": {plataforma: {"url", "sha256"}}}, solo desde las versiones del repo."""
+    try:
+        bins = man["binarios"]
+        return (isinstance(man.get("version"), str) and 0 < len(man["version"]) <= 64 and isinstance(bins, dict) and bins
+                and set(bins) <= set(PLATAFORMAS_DISCO)
+                and all(isinstance(b.get("url"), str) and b["url"].startswith(ORIGEN_DISCO) and ".." not in b["url"]
+                        and isinstance(b.get("sha256"), str) and len(b["sha256"]) == 64 for b in bins.values()))
+    except (AttributeError, TypeError, KeyError):
+        return False
+
+
+def sabe_disco(o: dict) -> bool:
+    """¿Puede este equipo prestar desde el disco? Mac o Linux, y presta.json trae el programa para su plataforma."""
+    try:
+        import nint_motor as mo
+        return disco_valido(o.get("rpc_disco")) and mo.plataforma() in o["rpc_disco"]["binarios"]
+    except Exception:
+        return False
+
+
+def buscar_rpc_disco(config: Path, o: dict, bajar_fn=None) -> Path:
+    """Baja (una vez) el ggml-rpc-server que lee del disco, comprueba su sha256 y devuelve su ruta."""
+    import nint_motor as mo
+    if not sabe_disco(o):
+        raise RuntimeError("este equipo no tiene el trozo que lee del disco")
+    man = o["rpc_disco"]
+    b = man["binarios"][mo.plataforma()]
+    m = {"version": man["version"], "binarios": {mo.plataforma(): dict(b, formato="tar.gz", ejecutable="ggml-rpc-server")}}
+    return mo.instalar(m, _dir(config) / "motores", bajar_fn=bajar_fn or mo.bajar)
+
+
 def clave_ssh(config: Path, d: Path) -> tuple[Path, str]:
     """La clave del nodo en formato OpenSSH (la misma identidad: el servidor la conoce por nodos.json).
     Las firmas SSH (binario con prefijo de longitud) nunca pueden pasar por un mensaje NINT (JSON) ni al
@@ -975,7 +1015,8 @@ def servir(config: Path, url_ordenes: str = URL_ORDENES):
         ssh = ssh_exe()
         if not ssh:
             registrar(d, "falta el programa ssh del sistema: no se puede prestar"); return
-        rpc = buscar_rpc(config, o)
+        disco = bool(orden.get("disco")) and sabe_disco(o)
+        rpc = buscar_rpc_disco(config, o) if disco else buscar_rpc(config, o)
         llave, _ = clave_ssh(config, d)
         s = o["ssh"]
         kh = d / "known_hosts"
@@ -1016,7 +1057,9 @@ def servir(config: Path, url_ordenes: str = URL_ORDENES):
         else:
             podar_cache(cache / "rpc", float(o.get("cache_max_gb", 30)))
         local = puerto_libre()
-        env = dict(os.environ, LLAMA_CACHE=str(cache))
+        env = dict(os.environ, LLAMA_CACHE=str(cache), **({"GGML_RPC_MMAP_CACHE": "1"} if disco else {}))
+        if disco:
+            registrar(d, "presta desde el disco: sus capas se leen del disco cuando hacen falta")
         fallos, ultima_lectura = 0, ahora()
         hilo = {"pre": None, "h": None}
 

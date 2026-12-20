@@ -32,6 +32,30 @@ BUZON_PUBLICO = Path("/var/lib/nint-buzon-def/publico")   # red definitiva (nint
 NODOS_SSH = (Path("/var/lib/nint-nodo/ajenos/mac"),)
 MIN_DISCO_COORD_GB = 40
 RESERVA_GB = 5          # memoria que se le deja al dueño: presta ram − 5
+# Prestar desde el disco (20 dic): conf["disco"] = {"max_gb", "margen_gb"} y conf["rpc_disco"] (el programa, ver
+# nint_presta.disco_valido). Un Mac o Linux con trozos guarda sus capas en el disco y solo usa ~1,5 GB de memoria.
+DISCO_MAX_GB = 12       # capas que se le piden como mucho a un equipo que presta desde el disco
+DISCO_MARGEN_GB = 10    # disco que se le deja libre además de sus capas
+DISCO_RAM_GB = 1.5      # memoria que de verdad usa mientras presta desde el disco (para nint_carga)
+
+
+def es_disco(conf: dict, d: dict) -> bool:
+    """¿Este equipo presta desde el disco? Encendido en conf, programa publicado, por trozos, y no es la app de Windows."""
+    return bool(conf.get("disco") and (conf.get("rpc_disco") or {}).get("binarios") and conf.get("por_trozos")
+                and not d.get("win") and (d.get("presta") or {}).get("rpc"))
+
+
+def usa_disco(conf: dict, d: dict) -> bool:
+    """Presta desde el disco solo si así aporta más que con su memoria."""
+    return es_disco(conf, d) and disco_gb(conf, d) > max(1, int(d.get("ram_gb", 0)) - RESERVA_GB)
+
+
+def disco_gb(conf: dict, d: dict) -> int:
+    c = conf["disco"] if isinstance(conf.get("disco"), dict) else {}
+    # como mucho su RAM − 1: el trozo reserva de golpe un hueco del tamaño de sus capas, y Linux (overcommit heurístico)
+    # rechaza una reserva mayor que su memoria
+    return int(max(0, min(float(c.get("max_gb", DISCO_MAX_GB)), d.get("ram_gb", 0) - 1,
+                          d.get("disco_gb", 0) - float(c.get("margen_gb", DISCO_MARGEN_GB)))))
 # Ficheros del modelo que NO ocupan memoria: solo traen la tabla per_layer_token_embd, que llama.cpp b12977 lee
 # del disco a trozos (lazy read: tabla > 4 GB y mmap). Comprobado en la cabecera del GGUF: 1 tensor en el fichero.
 # Medido el 12-12-2026 en un Windows de 32 GB: con 19,2 GB de capas llegó a 30 GB, y el programa del nodo se apaga al 93 %.
@@ -223,9 +247,11 @@ def publicar(conf: dict, llaves: Path = LLAVES, publico: Path = PUBLICO, llaves_
                      f'{ssh_de_hex(pub)} nint-{pub[:8]}')
     orden = {"v": 1, "activo": bool(conf.get("activo", True)), "min_ram_gb": conf.get("min_ram_gb", 8),
              "cache_max_gb": conf.get("cache_max_gb", 30), "ssh": conf["ssh"], "motor": conf["motor"],
-             "prestamistas": {k: {x: v[x] for x in ("puerto", "hasta", "min_ram_gb") if x in v}
+             "prestamistas": {k: {x: v[x] for x in ("puerto", "hasta", "min_ram_gb", "disco") if x in v}
                               for k, v in conf.get("prestamistas", {}).items()},
              "publicado": int(time.time())}
+    if conf.get("disco") and conf.get("rpc_disco"):
+        orden["rpc_disco"] = conf["rpc_disco"]
     # Coordinador: su llave solo puede abrir -L hacia los puertos de los trozos (permitopen por trozo), en
     # otro usuario del servidor (nint-coord), así las llaves de los prestamistas siguen sin poder usar -L.
     filas_c = []
@@ -395,6 +421,8 @@ def elegir(conf: dict, nodos: dict, horas_prestamo: float = 24, ahora: float | N
         trab = conf.get("_trabajos") or {}
 
     def presta_gb(k, d):
+        if usa_disco(conf, d):
+            return min(disco_gb(conf, d), float(topes.get(k, 1e9)))   # sus capas van al disco, no a la memoria
         gb = min(max(1, int(d["ram_gb"]) - RESERVA_GB), float(topes.get(k, 1e9)))
         return min(gb, nc.libre_gb(k, d, trab, "qwen4", topes.get(k))) if carga else gb
 
@@ -432,7 +460,8 @@ def elegir(conf: dict, nodos: dict, horas_prestamo: float = 24, ahora: float | N
         else:
             puerto = next(libres)
         usados.add(puerto)
-        prest[k] = {"puerto": puerto, "memoria_gb": presta_gb(k, d), "hasta": int(ahora + horas_prestamo * 3600)}
+        prest[k] = {"puerto": puerto, "memoria_gb": presta_gb(k, d), "hasta": int(ahora + horas_prestamo * 3600),
+                    **({"disco": True} if usa_disco(conf, d) else {})}
     nueva = {k: v for k, v in conf.items() if k not in ("prestamistas", "coordinador", "_propuesta")}
     nueva["prestamistas"] = prest
     total = sum(p["memoria_gb"] for p in prest.values())
@@ -927,7 +956,7 @@ def carga_al_dia(conf: dict, estado_f: Path, ahora: float):
             uso[co["clave"]] = float(co.get("memoria_local_gb", 0))
         for k in con:
             v = (pub.get("prestamistas") or {}).get(k) or {}
-            uso[k] = float(v.get("memoria_gb", 0))
+            uso[k] = DISCO_RAM_GB if v.get("disco") else float(v.get("memoria_gb", 0))
         por = {k: {"gb": gb, "hasta": int(min([float(co.get("hasta", ahora))] if k == co.get("clave") else
                                                   [float(((pub.get("prestamistas") or {}).get(k) or {}).get("hasta", ahora))]))}
                for k, gb in uso.items()}
