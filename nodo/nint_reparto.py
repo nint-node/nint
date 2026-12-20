@@ -337,7 +337,7 @@ def declarados(buzon: Path = BUZON_PUBLICO, horas: float = 24, ahora: float | No
                 d["ram_gb"], d["_hr"] = r["ram_gb"], h            # un nodo puede pasar a otro equipo: vale el último
             if isinstance(r.get("disco_gb"), (int, float)) and h >= d.get("_hd", 0):
                 d["disco_gb"], d["_hd"] = r["disco_gb"], h        # el disco libre cambia: vale el último
-            if h >= d.get("_hp", 0):                             # qué puede hacer al prestar: vale el último
+            if "presta" in r and h >= d.get("_hp", 0):         # qué puede hacer al prestar: vale el último que lo dice
                 pr = r.get("presta")
                 d["presta"] = {"rpc": pr.get("rpc") is True, "llama": pr.get("llama") is True} if isinstance(pr, dict) else {}
                 d["_hp"] = h
