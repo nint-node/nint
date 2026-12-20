@@ -57,6 +57,18 @@ import time
 import urllib.error
 import urllib.request
 
+if sys.platform == "win32":
+    # 0.1.26: nunca una ventana negra que se abre y se cierra. La ventana y el fondo corren con pythonw (sin
+    # consola), así que cualquier programa de consola que se lance desde aquí sin CREATE_NO_WINDOW (también
+    # los que lanza la propia librería de Python, p. ej. platform con «cmd /c ver») abriría una ventana propia
+    # un instante. Se pone en TODOS los lanzamientos, como ya hace nint_presta. En programas con ventana
+    # (pythonw, explorer) Windows lo ignora.
+    class _PopenSinVentana(subprocess.Popen):
+        def __init__(self, *a, **k):
+            k["creationflags"] = (k.get("creationflags") or 0) | 0x08000000      # CREATE_NO_WINDOW
+            super().__init__(*a, **k)
+    subprocess.Popen = _PopenSinVentana
+
 APP = Path(__file__).resolve().parent                  # <paquete>\app
 PAQ = APP.parent                                       # carpeta del paquete (solo lectura)
 C_PAQUETE = APP / "nodo"                               # código del nodo que trae el paquete
@@ -2504,10 +2516,45 @@ def ventana():
     r.mainloop()
 
 
+def fallo_al_arrancar(modo: str, exc: BaseException):
+    """0.1.26: si la ventana o el fondo se caen al arrancar, antes se cerraban sin dejar rastro (pythonw no tiene
+    consola): la persona veía una ventana que se abría y se cerraba. Ahora el error completo queda en ciclo.log
+    (sale en «Copiar diagnóstico») y en datos/fallo-al-arrancar.txt, y la ventana avisa con un mensaje que se puede
+    leer en vez de desaparecer."""
+    import traceback
+    texto = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+    try:
+        log(f"{modo}: se cayó al arrancar: {type(exc).__name__}: {exc}")
+        DATOS.mkdir(parents=True, exist_ok=True)
+        (DATOS / "fallo-al-arrancar.txt").write_text(f"{ahora()} NINT {VERSION} ({modo})\n{texto}", encoding="utf-8")
+    except Exception:
+        pass
+    if modo == "ventana":
+        try:
+            lanzar_fondo()                              # que el nodo trabaje aunque la ventana no se pueda abrir
+        except Exception:
+            pass
+    if modo == "ventana" and os.name == "nt":
+        try:
+            import ctypes
+            es = str(ajustes().get("idioma", "en")) == "es"
+            msj = ((f"NINT no pudo abrir su ventana ({type(exc).__name__}: {exc}).\n\n"
+                    "El nodo sigue trabajando en segundo plano. El detalle del error está en:\n")
+                   if es else (f"NINT could not open its window ({type(exc).__name__}: {exc}).\n\n"
+                               "The node keeps working in the background. The error details are in:\n"))
+            ctypes.windll.user32.MessageBoxW(None, msj + str(DATOS / "fallo-al-arrancar.txt"), "NINT", 0x30)
+        except Exception:
+            pass
+
+
 if __name__ == "__main__":
     # nint:fondo = el relevo tras una actualización (abrir_fondo_nuevo): trabajo de fondo, sin ventana.
-    if "--fondo" in sys.argv[1:] or any(str(a).lower().startswith("nint:") and "fondo" in str(a).lower()
-                                         for a in sys.argv[1:]):
-        fondo()
-    else:
-        ventana()
+    modo = "fondo" if ("--fondo" in sys.argv[1:] or any(str(a).lower().startswith("nint:") and "fondo" in str(a).lower()
+                                                        for a in sys.argv[1:])) else "ventana"
+    try:
+        fondo() if modo == "fondo" else ventana()
+    except (KeyboardInterrupt, SystemExit):
+        raise
+    except BaseException as exc:
+        fallo_al_arrancar(modo, exc)
+        sys.exit(1)
