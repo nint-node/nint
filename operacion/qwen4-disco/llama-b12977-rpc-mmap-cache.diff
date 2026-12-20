@@ -1,0 +1,101 @@
+diff --git a/ggml/src/ggml-rpc/ggml-rpc.cpp b/ggml/src/ggml-rpc/ggml-rpc.cpp
+index fe1a602..63947c3 100644
+--- a/ggml/src/ggml-rpc/ggml-rpc.cpp
++++ b/ggml/src/ggml-rpc/ggml-rpc.cpp
+@@ -25,6 +25,32 @@
+ #include <filesystem>
+ #include <algorithm>
+ #include <atomic>
++#ifndef _WIN32
++#include <sys/mman.h>
++#include <fcntl.h>
++#include <unistd.h>
++#endif
++
++// NINT (20 dic 2026): GGML_RPC_MMAP_CACHE=1 -> los pesos grandes que vienen de la caché (-c) no se copian a la
++// memoria: se proyectan desde su fichero (mmap) y el sistema trae del disco solo las páginas que se usan.
++// Para un modelo MoE, eso son los 8 expertos de cada palabra. Solo backend CPU, solo Linux/macOS.
++static bool rpc_mmap_cache_on() {
++#ifdef _WIN32
++    return false;
++#else
++    static const bool on = [] { const char * e = getenv("GGML_RPC_MMAP_CACHE"); return e && e[0] == '1'; }();
++    return on;
++#endif
++}
++
++static size_t rpc_page_size() {
++#ifdef _WIN32
++    return 4096;
++#else
++    static const size_t p = (size_t) sysconf(_SC_PAGESIZE);
++    return p;
++#endif
++}
+ 
+ namespace fs = std::filesystem;
+ 
+@@ -1819,7 +1845,11 @@ bool rpc_server::alloc_buffer(const rpc_msg_alloc_buffer_req & request, rpc_msg_
+         return false;
+     }
+     ggml_backend_buffer_type_t buft = ggml_backend_get_default_buffer_type(backends[dev_id]);
+-    ggml_backend_buffer_t buffer = ggml_backend_buft_alloc_buffer(buft, request.size);
++    size_t size = request.size;
++    if (rpc_mmap_cache_on() && cache_dir && ggml_backend_buft_is_host(buft)) {
++        size += rpc_page_size();    // el principio del buffer puede no caer en una página: sitio para alinear
++    }
++    ggml_backend_buffer_t buffer = ggml_backend_buft_alloc_buffer(buft, size);
+     response.remote_ptr = 0;
+     response.remote_size = 0;
+     if (buffer != nullptr) {
+@@ -1842,6 +1872,9 @@ bool rpc_server::get_alignment(const rpc_msg_get_alignment_req & request, rpc_ms
+     }
+     ggml_backend_buffer_type_t buft = ggml_backend_get_default_buffer_type(backends[dev_id]);
+     size_t alignment = ggml_backend_buft_get_alignment(buft);
++    if (rpc_mmap_cache_on() && ggml_backend_buft_is_host(buft) && cache_dir) {
++        alignment = std::max(alignment, rpc_page_size());   // cada tensor empieza en una página: se puede proyectar
++    }
+     LOG_DBG2("[%s] device: %u, alignment: %s\n", __func__, dev_id, rpc_log_format_size(alignment).c_str());
+     response.alignment = alignment;
+     return true;
+@@ -2081,6 +2114,40 @@ bool rpc_server::set_tensor_hash(const rpc_msg_set_tensor_hash_req & request, rp
+         return false;
+     }
+ 
++#ifndef _WIN32
++    if (rpc_mmap_cache_on() && cache_dir && tensor->buffer && ggml_backend_buffer_is_host(tensor->buffer)) {
++        char hash_str[17];
++        snprintf(hash_str, sizeof(hash_str), "%016" PRIx64, request.hash);
++        fs::path cache_file = fs::path(cache_dir) / hash_str;
++        int fd = open(cache_file.c_str(), O_RDONLY);
++        if (fd >= 0) {
++            off_t fsize = lseek(fd, 0, SEEK_END);
++            const size_t page = rpc_page_size();
++            uint8_t * dst = (uint8_t *) tensor->data + request.offset;
++            const size_t size = (size_t) fsize;
++            const size_t full = size & ~(page - 1);
++            if (fsize > 0 && rpc_check_region(__func__, tensor, request.offset, size)
++                && ((uintptr_t) dst % page) == 0 && full >= 16 * page) {
++                void * m = mmap(dst, full, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED, fd, 0);
++                bool ok = m == (void *) dst;
++                size_t resto = size - full;
++                if (ok && resto) {
++                    ok = pread(fd, dst + full, resto, (off_t) full) == (ssize_t) resto;
++                }
++                close(fd);
++                if (ok) {
++                    LOG_DBG2("[%s] tensor: %s, mmap %s from cache\n", __func__, rpc_log_format_tensor(tensor).c_str(),
++                             rpc_log_format_size(size).c_str());
++                    response.result = 1;
++                    return true;
++                }
++                LOG_WARN("[%s] mmap failed, copying instead\n", __func__);
++            } else {
++                close(fd);
++            }
++        }
++    }
++#endif
+     std::vector<uint8_t> cached_file;
+     if (!get_cached_file(request.hash, cached_file)) {
+         LOG_DBG2("[%s] tensor: %s, offset: %" PRIu64 ", hash: 0x%" PRIx64 ", cache miss\n",
