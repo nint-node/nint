@@ -301,6 +301,11 @@ class LlamaCpp:
         return {"response": r.get("content", ""), "logprobs": [{"token": t} for t in toks],
                 "prompt_eval_count": r.get("tokens_evaluated")}
 
+    def seguir(self, modelo: str, texto_crudo: str, n: int = 8) -> tuple:
+        """Como nint_nodo.Ollama.seguir: (texto greedy hasta n tokens, ¿se paró por fin de turno?)."""
+        r = self._completar(modelo, texto_crudo, n, 0)
+        return r.get("content") or "", r.get("stop_type") == "eos"
+
     def top(self, modelo: str, texto_crudo: str) -> list:
         r = self._completar(modelo, texto_crudo, 1, 10)
         probs = r.get("completion_probabilities") or r.get("probs") or []
