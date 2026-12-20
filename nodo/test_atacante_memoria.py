@@ -91,6 +91,12 @@ class Reparto(TC.EnReparto):
         r = s._con_l1_del_atacante(True)
         s.assertNotEqual(r["accion"], "espera"); s.assertEqual(r["atacante"], [TC.L1[:16]])
 
+    def test_con_peticion_el_modelo_partido_si_recupera_a_quien_dirige(s):
+        # 20 dic: el atacante retenía a Liv (la única con el modelo entero) en su renovación y Qwen 4 no se formaba
+        est = json.loads((s.t / "est.json").read_text()); est["completos"] = {s.mod: [TC.L1]}
+        (s.t / "est.json").write_text(json.dumps(est))
+        r = s._con_l1_del_atacante(True)
+        s.assertEqual((r["accion"], r["espera_a"], r["atacante"]), ("espera", [TC.L1[:16]], []))
 
     def _liv_del_atacante(s, pide: bool, **cambio):
         n = {TC.KAY: dict(s.n[TC.KAY]), TC.L1: dict(s.n[TC.L1], **cambio)}

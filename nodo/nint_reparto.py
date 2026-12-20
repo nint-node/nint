@@ -969,7 +969,10 @@ def _auto_todo(conf: dict, simulacro: bool = True, nodos: dict | None = None, ah
     pide = pide_atacante(conf, ahora) if conf.get("atacante") else None
     # Mientras el atacante pide memoria (su renovación, unas pocas veces al día), el modelo partido no le quita los
     # nodos que ya tiene: se reparte con los demás o espera a que termine.
-    suyos = set(tiene) if pide else set()
+    # Salvo quien puede dirigir el modelo partido (tiene el modelo entero): sin él no hay grupo (20 dic: el atacante
+    # retenía a Liv, la única que dirige, y Qwen 4 quedaba parado aunque hubiera memoria para formarse).
+    dirigen = {k for v in (est.get("completos") or {}).values() for k in v}
+    suyos = set(tiene) - dirigen if pide else set()
     try:
         linea = _auto({**conf, "_del_atacante": sorted(set(tiene) | set(sale)),
                        "_puertos_atacante": sorted({int(x["puerto"]) for x in list(tiene.values()) + list(sale.values())}),
@@ -1023,7 +1026,7 @@ def _atacante(conf, est, nodos, tiene, sale, quiere, ahora, estado_f, publicar_f
         # con petición vigente, el atacante también puede usar los que podrían dirigir el modelo partido (sin quitárselos
         # si ya los usa: «grande» sigue fuera) y los que el modelo partido querría pero aún no tiene
         # (un nodo que le falla al modelo partido tampoco le sirve al atacante: queda fuera siempre)
-        no = grande | set(sale) | set(caidos) | fallan | set(conf.get("fuera") or []) | (set() if pide else quiere | dirigen)
+        no = grande | set(sale) | set(caidos) | fallan | set(conf.get("fuera") or []) | quiere | (set() if pide else dirigen)
         cerca = {k: d for k, d in nodos.items() if d.get("ultima", 0) >= ahora - HORAS_SENAL * 3600}
         if conf.get("carga"):
             import nint_carga as nc
@@ -1036,7 +1039,7 @@ def _atacante(conf, est, nodos, tiene, sale, quiere, ahora, estado_f, publicar_f
             # Durante la renovación (19 dic): no se le cambia el prestamista al atacante mientras su túnel siga vivo
             # (los caídos ya están en «caidos»), aunque haya perdido la señal o el registro de carga diga que va justo.
             # Cambiarlo justo cuando arranca le deja sin memoria: el nuevo aún no tiene túnel.
-            sigue = {k: p for k, p in tiene.items() if k in nodos and k not in grande | set(caidos) | set(conf.get("fuera") or [])}
+            sigue = {k: p for k, p in tiene.items() if k in nodos and k not in grande | quiere | set(caidos) | set(conf.get("fuera") or [])}
             if sigue:
                 vig, fuente = sigue, {**cerca, **{k: nodos[k] for k in sigue if k not in cerca}}
                 no = no - set(sigue)
