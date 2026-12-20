@@ -65,7 +65,11 @@ if sys.platform == "win32":
     # (pythonw, explorer) Windows lo ignora.
     class _PopenSinVentana(subprocess.Popen):
         def __init__(self, *a, **k):
-            k["creationflags"] = (k.get("creationflags") or 0) | 0x08000000      # CREATE_NO_WINDOW
+            # Sin DETACHED_PROCESS (0x8): con él Windows ignora CREATE_NO_WINDOW y el programa queda sin consola,
+            # así que cada hijo suyo (los llama-server y gpu-discover de ollama) crea una consola propia que se ve
+            # (Windows Terminal, una ventana cada 1-2 s). Con solo CREATE_NO_WINDOW tiene una consola oculta, que
+            # sus hijos heredan, y sigue vivo aunque se cierre quien lo lanzó.
+            k["creationflags"] = ((k.get("creationflags") or 0) & ~0x00000008) | 0x08000000
             super().__init__(*a, **k)
     subprocess.Popen = _PopenSinVentana
 
@@ -969,7 +973,7 @@ def motor():
             raise Fallo("engine", f"no está {OLLAMA}")
         with MOTOR_LOG.open("a") as salida:
             p = subprocess.Popen([str(OLLAMA), "serve"], env=env_motor(), cwd=DATA,
-                                 creationflags=SIN_VENTANA | getattr(subprocess, "DETACHED_PROCESS", 0),
+                                 creationflags=SIN_VENTANA,           # nunca DETACHED: ver _PopenSinVentana
                                  stdout=salida, stderr=subprocess.STDOUT)
         MOTOR_PID.write_text(str(p.pid))
         for _ in range(45):
