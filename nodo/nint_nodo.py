@@ -485,6 +485,7 @@ class Ollama:
             "model": modelo, "prompt": texto_crudo, "raw": True, "stream": False, "logprobs": True,
             "top_logprobs": 10, "keep_alive": "2m",
             "options": {"temperature": 0, "seed": 0, "num_predict": 1, "top_k": 1}}, timeout=300)
+        motor_sano(r)
         return (r.get("logprobs") or [{}])[0].get("top_logprobs", [])
 
     def seguir(self, modelo: str, texto_crudo: str, n: int | None = None) -> tuple:
@@ -494,6 +495,7 @@ class Ollama:
         r = self.llamar("/api/generate", {
             "model": modelo, "prompt": texto_crudo, "raw": True, "stream": False, "keep_alive": "2m",
             "options": {"temperature": 0, "seed": 0, "num_predict": n or SEGUIR_TOKENS, "top_k": 1}}, timeout=300)
+        motor_sano(r)
         return r.get("response") or "", r.get("done_reason") == "stop"
 
 
@@ -518,6 +520,16 @@ SEGUNDOS_RESPUESTA = 600   # tope para revisar una respuesta ajena: si se pasa, 
 
 class FueraDePlazo(Exception):
     """Revisar una respuesta tardó más de su tope (equipo dormido, sin memoria, motor colgado)."""
+
+
+class MotorRoto(FueraDePlazo):
+    """El motor respondió sin terminar (p. ej. Metal «backend is in error state» por falta de memoria): sus candidatas
+    vacías no dicen nada de la respuesta. La revisión se salta (la hace otro nodo), nunca se rechaza por eso."""
+
+
+def motor_sano(r: dict):
+    if r.get("done") is False or r.get("model") == "":
+        raise MotorRoto("el motor respondió sin terminar")
 
 
 def _a_tiempo(plazo):
@@ -578,6 +590,8 @@ def verificar_tokens(ollama: Ollama, modelo: str, plantilla: str, prompt: str, t
                 # Si el modelo, escribiendo solo, saca exactamente este token, vale (distancia 0). Si aquí acaba el
                 # turno, es un casi empate con el fin de turno: se tolera FIN_TOLERADO veces sin medir ese token.
                 propio, fin = ollama.seguir(modelo, (base + hecho).decode("utf-8", "replace"))
+                if not propio and not fin:   # aún retenido (emoji tras otro texto retenido): un poco más de margen
+                    propio, fin = ollama.seguir(modelo, (base + hecho).decode("utf-8", "replace"), 4 * SEGUIR_TOKENS)
                 if propio and propio.encode().startswith(resto):
                     hecho, resto = hecho + resto, b""
                     break

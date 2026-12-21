@@ -76,5 +76,22 @@ class TestSinCandidatas(unittest.TestCase):
         r = medir(Viejo(), [" step", " inside", " 🦟"])
         self.assertEqual(r["max_gap"], 99.0)
 
+    def test_retenido_necesita_mas_tokens(self):
+        class Tardio(ComoOllama):   # con 8 tokens aún no suelta nada; con 32 sí
+            def seguir(self, modelo, texto, n=8):
+                return ("", False) if n <= 8 else ComoOllama.seguir(self, modelo, texto, n)
+        m = Tardio("P", " spaces of 🦟 and", retenidos=[" 🦟"])
+        r = medir(m, [" spaces", " of", " 🦟", " and"])
+        self.assertEqual(r["sin_encaje"], 0)
+
+    def test_motor_roto_salta_no_rechaza(self):
+        class Roto:
+            def llamar(self, ruta, datos=None, timeout=900):
+                return {"model": "", "done": False}
+        o = nn.Ollama("http://x")
+        o.llamar = Roto().llamar
+        with self.assertRaises(nn.FueraDePlazo):
+            nn.verificar_tokens(o, "m", "{p}", "P", [" a"])
+
 if __name__ == "__main__":
     unittest.main()
