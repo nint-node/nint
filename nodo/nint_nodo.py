@@ -485,7 +485,18 @@ class Ollama:
             "model": modelo, "prompt": texto_crudo, "raw": True, "stream": False, "logprobs": True,
             "top_logprobs": 10, "keep_alive": "2m",
             "options": {"temperature": 0, "seed": 0, "num_predict": 1, "top_k": 1}}, timeout=300)
+        motor_sano(r)
         return (r.get("logprobs") or [{}])[0].get("top_logprobs", [])
+
+    def seguir(self, modelo: str, texto_crudo: str, n: int | None = None) -> tuple:
+        """Lo que el modelo escribe solo (greedy) tras texto_crudo, hasta n tokens -> (texto, ¿se paró por fin de turno?).
+        Sirve cuando top() vuelve vacío: Ollama no da candidatas si retiene el token (pieza de un emoji, ' <' que podría
+        empezar «<|im_end|>») o si lo más probable es acabar el turno."""
+        r = self.llamar("/api/generate", {
+            "model": modelo, "prompt": texto_crudo, "raw": True, "stream": False, "keep_alive": "2m",
+            "options": {"temperature": 0, "seed": 0, "num_predict": n or SEGUIR_TOKENS, "top_k": 1}}, timeout=300)
+        motor_sano(r)
+        return r.get("response") or "", r.get("done_reason") == "stop"
 
 
 def clase_hardware(ollama_version: str, motor: str | None = None, acelerador: str | None = None) -> str:
@@ -511,12 +522,24 @@ class FueraDePlazo(Exception):
     """Revisar una respuesta tardó más de su tope (equipo dormido, sin memoria, motor colgado)."""
 
 
+class MotorRoto(FueraDePlazo):
+    """El motor respondió sin terminar (p. ej. Metal «backend is in error state» por falta de memoria): sus candidatas
+    vacías no dicen nada de la respuesta. La revisión se salta (la hace otro nodo), nunca se rechaza por eso."""
+
+
+def motor_sano(r: dict):
+    if r.get("done") is False or r.get("model") == "":
+        raise MotorRoto("el motor respondió sin terminar")
+
+
 def _a_tiempo(plazo):
     if plazo is not None and time.time() > plazo:
         raise FueraDePlazo
 
 
 MAX_PIEZAS_TOKEN = 8   # un token guardado no puede costar más de 8 consultas al motor (que no agote el plazo)
+SEGUIR_TOKENS = 8      # sin candidatas: se deja al modelo escribir hasta 8 tokens y se mira si sale lo mismo
+FIN_TOLERADO = 2       # veces por respuesta que se acepta seguir donde este equipo acabaría el turno (casi empate)
 
 
 def _faltan_utf8(b: bytes) -> int:
@@ -538,7 +561,7 @@ def verificar_tokens(ollama: Ollama, modelo: str, plantilla: str, prompt: str, t
     Ahora, si ningún candidato es el token entero pero uno es su principio, se comprueba pieza a pieza; si una pieza
     deja un carácter a medias (no se puede mandar como texto), solo los bytes de continuación que lo cierran se dan
     por buenos y lo que siga se comprueba igual. Como mucho MAX_PIEZAS_TOKEN consultas por token."""
-    base, hecho, gaps, sin_encaje = _texto(plantilla, prompt).encode(), b"", [], 0
+    base, hecho, gaps, sin_encaje, fines = _texto(plantilla, prompt).encode(), b"", [], 0, 0
     for t in tokens:
         b = t.encode()
         resto, piezas = b, 0
@@ -562,6 +585,20 @@ def verificar_tokens(ollama: Ollama, modelo: str, plantilla: str, prompt: str, t
                     gaps.append(m - c["logprob"])
                 hecho, resto = hecho + resto, b""
                 break
+            if not cs and hasattr(ollama, "seguir"):
+                # Sin candidatas (20 dic, repetido en un Mac): Ollama retiene el token o aquí acabaría el turno.
+                # Si el modelo, escribiendo solo, saca exactamente este token, vale (distancia 0). Si aquí acaba el
+                # turno, es un casi empate con el fin de turno: se tolera FIN_TOLERADO veces sin medir ese token.
+                propio, fin = ollama.seguir(modelo, (base + hecho).decode("utf-8", "replace"))
+                if not propio and not fin:   # aún retenido (emoji tras otro texto retenido): un poco más de margen
+                    propio, fin = ollama.seguir(modelo, (base + hecho).decode("utf-8", "replace"), 4 * SEGUIR_TOKENS)
+                if propio and propio.encode().startswith(resto):
+                    hecho, resto = hecho + resto, b""
+                    break
+                if fin and not propio and fines < FIN_TOLERADO:
+                    fines += 1
+                    hecho, resto = hecho + resto, b""
+                    break
             pieza = max((c for c in cs if c.get("bytes") and 0 < len(c["bytes"]) < len(resto)
                          and resto.startswith(bytes(c["bytes"]))), key=lambda c: len(c["bytes"]), default=None)
             if pieza is None:
@@ -583,7 +620,8 @@ def verificar_tokens(ollama: Ollama, modelo: str, plantilla: str, prompt: str, t
                     hecho, resto = hecho + resto, b""
                     break
                 hecho, resto = hecho + cont, resto[faltan:]
-    return {"max_gap": round(max(gaps or [0.0]), 4), "sin_encaje": sin_encaje, "pasos": len(tokens)}
+    return {"max_gap": round(max(gaps or [0.0]), 4), "sin_encaje": sin_encaje, "pasos": len(tokens),
+            **({"fin_tolerado": fines} if fines else {})}
 
 
 def termina_bien(ollama: Ollama, modelo: str, plantilla: str, prompt: str, tokens: list, num_predict: int, plazo=None) -> bool:
@@ -1027,6 +1065,8 @@ class Nodo:
                 return None
             juez = nl.JUEZ
             lote_v = nl.lote_de(fila) if hasattr(nl, "lote_de") else None
+            if hasattr(nl, "por_id") and fila["lote"].get("id") not in nl.por_id():
+                return None   # lote que este nodo aún no conoce (lista más vieja): no puede opinar
             if nl.caso_de(fila) is None:
                 motivos.append("no es un caso del lote")
             elif lote_v and lote_v.get("vivo"):   # diálogo en vivo: cada turno previo también tiene que ser del modelo

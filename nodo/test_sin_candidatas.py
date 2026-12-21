@@ -1,0 +1,97 @@
+"""20 dic: en un Mac real, Ollama da «candidatas: []» (y el verificador ponía distancia 99) en tres sitios:
+la pieza de un emoji, ' <' retenido por si empieza «<|im_end|>», y donde lo más probable es acabar el turno.
+Con seguir(): si el modelo, escribiendo solo, saca el mismo token, vale; el fin de turno se tolera FIN_TOLERADO veces."""
+import unittest
+
+import nint_nodo as nn
+
+
+class ComoOllama:
+    """Motor de juguete que se porta como Ollama 0.40.21: sin candidatas donde retiene o acaba el turno."""
+    def __init__(self, base: str, texto: str, retenidos=(), fines=()):
+        self.base, self.texto = base.encode(), texto.encode()
+        self.retenidos = [x.encode() for x in retenidos]    # trozos que Ollama no deja ver con num_predict=1
+        self.fines = set(fines)                               # posiciones (bytes) donde greedy acabaría el turno
+
+    def _resto(self, texto):
+        hecho = texto.encode()[len(self.base):]
+        return hecho, (self.texto[len(hecho):] if self.texto.startswith(hecho) else None)
+
+    def top(self, modelo, texto):
+        hecho, resto = self._resto(texto)
+        if resto is None or not resto or len(hecho) in self.fines or any(resto.startswith(r) for r in self.retenidos):
+            return []
+        sp = resto.startswith(b" ")
+        cuerpo = resto[1:] if sp else resto
+        i = min([j for j in (cuerpo.find(b" "), cuerpo.find(b".")) if j > 0] or [len(cuerpo)])
+        tok = (b" " if sp else b"") + cuerpo[:i]
+        return [{"bytes": list(tok), "logprob": -0.1}, {"bytes": list(b" otra"), "logprob": -3.0}]
+
+    def seguir(self, modelo, texto, n=8):
+        hecho, resto = self._resto(texto)
+        if resto is None:
+            return " otra cosa", False
+        if len(hecho) in self.fines or not resto:
+            return "", True
+        return resto[:24].decode("utf-8", "ignore"), False
+
+
+def medir(motor, tokens):
+    return nn.verificar_tokens(motor, "m", "{p}", "P", tokens)
+
+
+class TestSinCandidatas(unittest.TestCase):
+    def test_emoji_retenido(self):
+        m = ComoOllama("P", " step inside 🦟 and 🦟.", retenidos=[" 🦟"])
+        r = medir(m, [" step", " inside", " 🦟", " and", " 🦟", "."])
+        self.assertEqual((r["sin_encaje"], r["max_gap"]), (0, 0.0))
+
+    def test_menor_retenido(self):
+        m = ComoOllama("P", " 61% < 78%", retenidos=[" <"])
+        r = medir(m, [" 61%", " < ", "78%"])
+        self.assertEqual(r["sin_encaje"], 0)
+
+    def test_fin_de_turno_casi_empate(self):
+        texto = " request. I will"
+        m = ComoOllama("P", texto, fines={len(" request.")})
+        r = medir(m, [" request", ".", " I", " will"])
+        self.assertEqual((r["sin_encaje"], r.get("fin_tolerado")), (0, 1))
+
+    def test_fin_de_turno_con_tope(self):
+        texto = " a. b. c. d"
+        m = ComoOllama("P", texto, fines={len(" a."), len(" a. b."), len(" a. b. c.")})
+        r = medir(m, [" a", ".", " b", ".", " c", ".", " d"])
+        self.assertEqual(r["max_gap"], 99.0)   # la tercera vez ya no se tolera
+
+    def test_texto_ajeno_sigue_fallando(self):
+        m = ComoOllama("P", " step inside 🦟 and", retenidos=[" 🦟"])
+        r = medir(m, [" step", " inside", " 🐝", " and"])   # otro emoji: el modelo solo no lo saca
+        self.assertEqual(r["max_gap"], 99.0)
+
+    def test_motor_sin_seguir_igual_que_antes(self):
+        m = ComoOllama("P", " step inside 🦟", retenidos=[" 🦟"])
+
+        class Viejo:   # motor sin seguir(): como antes, sin candidatas = 99
+            top = staticmethod(m.top)
+        r = medir(Viejo(), [" step", " inside", " 🦟"])
+        self.assertEqual(r["max_gap"], 99.0)
+
+    def test_retenido_necesita_mas_tokens(self):
+        class Tardio(ComoOllama):   # con 8 tokens aún no suelta nada; con 32 sí
+            def seguir(self, modelo, texto, n=8):
+                return ("", False) if n <= 8 else ComoOllama.seguir(self, modelo, texto, n)
+        m = Tardio("P", " spaces of 🦟 and", retenidos=[" 🦟"])
+        r = medir(m, [" spaces", " of", " 🦟", " and"])
+        self.assertEqual(r["sin_encaje"], 0)
+
+    def test_motor_roto_salta_no_rechaza(self):
+        class Roto:
+            def llamar(self, ruta, datos=None, timeout=900):
+                return {"model": "", "done": False}
+        o = nn.Ollama("http://x")
+        o.llamar = Roto().llamar
+        with self.assertRaises(nn.FueraDePlazo):
+            nn.verificar_tokens(o, "m", "{p}", "P", [" a"])
+
+if __name__ == "__main__":
+    unittest.main()
