@@ -207,8 +207,12 @@ class EnLaEpoca(unittest.TestCase):
         self.assertEqual(len(ids), ne.LOTE_POR_EPOCA)
         self.assertEqual(len({nn.sha(nn.canon(r)) for r in regs if ne.de_lote_valida(r)}), ne.LOTE_POR_EPOCA)
         self.assertEqual(ne.lotes_de_la_epoca(filas, {})[1], frozenset())   # nodo no admitido
-        _, ids2 = ne.lotes_de_la_epoca(filas, nodos, abiertas=frozenset(nn.sha(nn.canon(f)) for f in filas[:8]))
-        self.assertEqual(len(ids2), 8)   # las pendientes de antes siempre siguen
+        ab = frozenset(nn.sha(nn.canon(f)) for f in filas[:8])
+        _, ids2 = ne.lotes_de_la_epoca(filas, nodos, abiertas=ab)
+        self.assertTrue(ab <= ids2)   # las pendientes de antes siempre siguen
+        self.assertEqual(len(ids2), max(len(ab), min(ne.LOTE_POR_EPOCA, 20)))
+        with mock.patch.object(ne, "LOTE_POR_EPOCA", 6):   # con un tope menor que las pendientes, entran solo ellas
+            self.assertEqual(ne.lotes_de_la_epoca(filas, nodos, abiertas=ab)[1], ab)
 
     def test_epoca_paga_verificada_y_no_multa(self):
         import nint_epoca as ne

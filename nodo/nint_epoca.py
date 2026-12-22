@@ -330,7 +330,8 @@ def textos_propuestos(export: dict):
     return (export["epochs"][-1]["manifest"].get("generador") or {}).get("textos_ia")
 
 
-LOTE_POR_EPOCA = 6   # respuestas de lote que se pagan como mucho a un nodo por lote y época (3 ciclos de 2)
+LOTE_POR_EPOCA = 20   # respuestas de lote que se pagan como mucho a un nodo por lote y época (22 dic: de 6 a 20, = nint_lotes.POR_CICLO;
+                      # con 6, un nodo rápido acumulaba una cola de pagos retrasados)
 
 
 def sin_solo_lotes(registros: list, mods: dict, abiertas=frozenset()) -> list:

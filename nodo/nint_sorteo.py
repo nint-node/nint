@@ -123,7 +123,7 @@ def clases_de(nodos: dict, respuestas: list, verificaciones: list) -> dict:
 def capaces(m: dict, nodos: dict, respuestas, verificaciones) -> set:
     """Nodos que pueden verificar el modelo m. Un modelo con "min_ram_gb" solo lo verifican los nodos que
     declaran al menos esa RAM ("ram_gb" en el alta o en sus registros firmados) o que ya publicaron
-    respuestas con ese modelo (lo corren). Sin "min_ram_gb", todos."""
+    respuestas o verificaciones con ese modelo (lo corren). Sin "min_ram_gb", todos."""
     minimo = m.get("min_ram_gb") or 0
     if not minimo:
         return set(nodos)
@@ -136,8 +136,9 @@ def capaces(m: dict, nodos: dict, respuestas, verificaciones) -> set:
         k = r.get("clave_publica")
         if k in nodos and isinstance(r.get("ram_gb"), (int, float)):
             ram[k] = max(ram.get(k, 0), r["ram_gb"])
-        if k in nodos and r.get("tipo") == "respuesta" and r.get("modelo") == m.get("nombre"):
-            corren.add(k)
+        if k in nodos and r.get("tipo") in ("respuesta", "verificacion") and r.get("modelo") == m.get("nombre"):
+            corren.add(k)   # 22 dic: también quien ya verificó con ese modelo (lo corre); antes solo quien había respondido,
+                            # y en los lotes del modelo que razona casi nadie podía comprobar: el pago se atascaba
     return {k for k, v in ram.items() if v >= minimo} | corren
 
 

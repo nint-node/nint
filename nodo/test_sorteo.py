@@ -269,6 +269,13 @@ class ModeloGrande(Base):
         # sin min_ram_gb, todos siguen siendo elegibles (el modelo pequeño no cambia)
         self.assertEqual(s.capaces(MODELOS["m"], nodos, [r], []), set(nodos))
 
+    def test_verificar_con_el_modelo_cuenta(self):
+        nodos = {self.pub[n]: dict(self.nodos[self.pub[n]], clase_hw="x86", ram_gb=4) for n in self.k}
+        r = self.resp_ram("prestado", 0, 8)
+        v = {"tipo": "verificacion", "clave_publica": self.pub["b"], "modelo": "m", "resultado": "ACEPTADA"}
+        self.assertIn(self.pub["b"], s.capaces(self.G["m"], nodos, [r], [v]))     # verificó con el modelo: lo corre
+        self.assertNotIn(self.pub["b"], s.capaces(self.G["m"], nodos, [r], [dict(v, modelo="otro")]))
+
     def test_sin_capaces_queda_pendiente(self):
         nodos = {self.pub[n]: dict(self.nodos[self.pub[n]], clase_hw="x86", ram_gb=4) for n in self.k}
         r = self.resp_ram("prestado", 0, 8)
