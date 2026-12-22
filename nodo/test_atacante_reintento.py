@@ -72,3 +72,38 @@ class TurnoIdiomas(unittest.TestCase):
         vistos = {n: self._toca(red, n, act)["idiomas"] for n in range(12) if self._toca(red, n, act)}
         self.assertEqual(sorted(vistos), [0, 2, 4, 6, 8, 10])
         self.assertEqual(vistos[0], ["en", "es"]); self.assertEqual(vistos[2], ["fr", "de"])
+
+
+class SoltarOllama(unittest.TestCase):
+    def test_espera_una_pasada_y_luego_suelta(self):
+        with tempfile.TemporaryDirectory() as t:
+            base = Path(t); llamadas = []
+            def falso(url, ruta, datos=None, timeout=10):
+                llamadas.append((ruta, datos))
+                return {"models": [{"name": "qwen2.5:1.5b"}]} if ruta == "/api/ps" else {}
+            with mock.patch.object(C, "_ollama", falso):
+                self.assertTrue(C.soltar_ollama(base, {}, 119, ahora=1000))
+                self.assertTrue((base / C.ESCRIBIENDO).exists())
+                self.assertFalse(C.soltar_ollama(base, {}, 119, ahora=1300))
+            self.assertIn(("/api/generate", {"model": "qwen2.5:1.5b", "keep_alive": 0}), llamadas)
+
+    def test_sin_modelos_o_sin_ollama_no_espera(self):
+        with tempfile.TemporaryDirectory() as t:
+            with mock.patch.object(C, "_ollama", lambda *a, **k: {"models": []}):
+                self.assertFalse(C.soltar_ollama(Path(t), {}, 119, ahora=1000))
+            def roto(*a, **k):
+                raise OSError("no hay ollama")
+            with mock.patch.object(C, "_ollama", roto):
+                self.assertFalse(C.soltar_ollama(Path(t), {}, 120, ahora=1000))
+
+
+class Escribiendo(unittest.TestCase):
+    def test_se_borra_si_es_de_otra_epoca(self):
+        with tempfile.TemporaryDirectory() as t:
+            base = Path(t); f = base / C.ESCRIBIENDO
+            f.parent.mkdir(parents=True)
+            f.write_text(json.dumps({"epoca": 119, "desde": 1}))
+            C.limpiar_escribiendo(base, 119); self.assertTrue(f.exists())
+            C.limpiar_escribiendo(base, 120); self.assertFalse(f.exists())
+            f.write_text("roto"); C.limpiar_escribiendo(base, 120); self.assertFalse(f.exists())
+            C.limpiar_escribiendo(base, 120)
