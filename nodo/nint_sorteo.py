@@ -93,6 +93,9 @@ def en_muestra(faro: str, rid: str) -> bool:
     return h("NINT-MUESTRA-1", faro, rid) % 10**6 < F_MUESTRA
 
 
+MEDIDA_DIALOGOS = 1   # versión de la medida de diálogos en vivo que cuenta en los lotes (nint_nodo, "medida_dialogos")
+
+
 def clase_base(c) -> str:
     """Las 3 clases de equipo de la red (acordado 10 dic): apple-metal, nvidia-cuda y cpu. La versión del
     motor no crea clases: la fija la red (motor_huella). Acepta también los nombres largos antiguos
@@ -208,6 +211,11 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
             origen.setdefault(rid, [epoca, faro])
         vs = [v for v in verifs.get(rid, []) if v.get("clave_publica") != autor and v.get("clave_publica") in nodos
               and dueno(v.get("clave_publica")) != dueno(autor)]
+        if isinstance(r.get("lote"), dict) and r.get("turnos"):
+            # 22 dic: diálogo en vivo de un lote dirigido. Solo cuentan las verificaciones hechas con la medida por partes
+            # de los diálogos (nint_nodo con "medida_dialogos": 1), acepten o rechacen. Las de antes medían el máximo
+            # sobre miles de tokens y rechazaban casi todo entre equipos distintos. Simétrico, para que no sirva de trampa.
+            vs = [v for v in vs if v.get("medida_dialogos") == MEDIDA_DIALOGOS]
         misma = [v for v in vs if clase_base(v.get("clase_hw")) == clase]
         if not v043:   # v0.4.2: solo cuenta quien puede correr el modelo; misma clase = misma clase_hw exacta
             vs = [v for v in vs if v.get("clave_publica") in cap[r["modelo"]]]
