@@ -332,6 +332,9 @@ class DialogoEnVivo(unittest.TestCase):
                 ok = v.revisar(f0, nn.cargar_clave(d / "v" / "clave.pem"), clave_hex, {VIVO["modelo"]: M}, 1.2, "0.0", "cpu")
             self.assertEqual(ok["resultado"], "ACEPTADA", ok["motivos"])
             self.assertEqual(vt.call_count, 5)                  # 4 turnos previos + la respuesta final
+            with mock.patch.object(nn, "verificar_tokens", vt), mock.patch.object(nn, "termina_bien", return_value=True):
+                self.assertIsNone(v.revisar(f0, nn.cargar_clave(d / "v" / "clave.pem"), clave_hex, {VIVO["modelo"]: M},
+                                            1.2, "0.0", "metal"))   # otra clase de equipo: no opina
             vt.side_effect = lambda *a, **k: {"max_gap": 9.0 if a[3] == f0["turnos"][2]["prompt"] else 0.0, "sin_encaje": 0, "pasos": 1}
             with mock.patch.object(nn, "verificar_tokens", vt), mock.patch.object(nn, "termina_bien", return_value=True):
                 ko = v.revisar(f0, nn.cargar_clave(d / "v" / "clave.pem"), clave_hex, {VIVO["modelo"]: M}, 1.2, "0.0", "cpu")

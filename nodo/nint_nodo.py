@@ -1069,6 +1069,10 @@ class Nodo:
                 return None   # lote que este nodo aún no conoce (lista más vieja): no puede opinar
             if nl.caso_de(fila) is None:
                 motivos.append("no es un caso del lote")
+            elif lote_v and lote_v.get("vivo") and fila.get("clase_hw") != clase:
+                # 22 dic: un diálogo en vivo son miles de tokens; entre CPU y Metal alguna diferencia numérica casi
+                # siempre pasa el umbral (1.384 de 1.611 rechazos eran de otra clase). Solo opina la misma clase.
+                return None
             elif lote_v and lote_v.get("vivo"):   # diálogo en vivo: cada turno previo también tiene que ser del modelo
                 ma = nl.modelo_atacante(lote_v) if hasattr(nl, "modelo_atacante") else None
                 if ma and ma not in por_nombre:
