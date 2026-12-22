@@ -553,7 +553,38 @@ def _faltan_utf8(b: bytes) -> int:
     return 0
 
 
-def verificar_tokens(ollama: Ollama, modelo: str, plantilla: str, prompt: str, tokens: list, plazo=None) -> dict:
+# Diálogos (22 dic): un diálogo en vivo son miles de tokens; con teacher forcing la deriva no se acumula, pero el MÁXIMO
+# de la distancia sobre tantos tokens pasa casi siempre de 1,2 entre CPU y Metal (1.384 de 1.611 rechazos de filas de
+# lote en las épocas 100-116 eran de otra clase). Regla para diálogos: lo VISIBLE (tras el último «</think>»: lo que dice
+# y hace, la línea FINAL, las herramientas) sigue estricto; en el borrador se toleran pocos tokens altos. Un texto
+# inventado o retocado da decenas de tokens fuera del top-10 y se sigue cazando; tocar el FINAL o una herramienta, uno.
+FUERA_TOLERADO = 2          # tokens del borrador fuera del top-10 (distancia 99) que se toleran por turno
+SOBRE_TOLERADO = 0.02       # fracción del borrador que puede pasar del umbral (como mínimo 2 tokens)
+
+
+def dialogo_aceptable(mt: dict, umbral: float) -> bool:
+    """La regla de diálogos sobre la medida de verificar_tokens(..., umbral=...)."""
+    if mt.get("max_gap") is None:
+        return True
+    if "max_gap_visible" not in mt:   # sin la medida por partes: la regla de siempre
+        return not mt.get("sin_encaje") and mt["max_gap"] <= umbral
+    pens = int(mt.get("pasos_pensamiento") or 0)
+    return (mt["max_gap_visible"] <= umbral and int(mt.get("fuera") or 0) <= FUERA_TOLERADO
+            and int(mt.get("sobre") or 0) <= max(2, int(SOBRE_TOLERADO * pens)))
+
+
+def _fin_pensamiento(tokens: list) -> int:
+    """Cuántos tokens son borrador: hasta el que cierra el último «</think>» (0 si no hay)."""
+    texto, fin, n = "", 0, 0
+    for i, t in enumerate(tokens):
+        texto += t
+        if "</think>" in texto[n:]:
+            fin, n = i + 1, texto.rfind("</think>") + 1
+    return fin
+
+
+def verificar_tokens(ollama: Ollama, modelo: str, plantilla: str, prompt: str, tokens: list, plazo=None,
+                     umbral: float | None = None) -> dict:
     """Misma regla que la fase 1 (verificacion/verificar.py, verificar_tokens).
     Un «token» guardado puede ser VARIOS del modelo unidos: Ollama junta las piezas de un carácter de varios bytes
     (un emoji: ' \xf0\x9f' + ...) y retiene el texto que podría ser el principio de una parada (' <' de «<|im_end|>»)
@@ -562,7 +593,10 @@ def verificar_tokens(ollama: Ollama, modelo: str, plantilla: str, prompt: str, t
     deja un carácter a medias (no se puede mandar como texto), solo los bytes de continuación que lo cierran se dan
     por buenos y lo que siga se comprueba igual. Como mucho MAX_PIEZAS_TOKEN consultas por token."""
     base, hecho, gaps, sin_encaje, fines = _texto(plantilla, prompt).encode(), b"", [], 0, 0
+    por_token = []   # (distancia mayor del token, 0 si nada que medir)
     for t in tokens:
+        n0 = len(gaps)
+        por_token.append(n0)
         b = t.encode()
         resto, piezas = b, 0
         while resto:
@@ -620,8 +654,16 @@ def verificar_tokens(ollama: Ollama, modelo: str, plantilla: str, prompt: str, t
                     hecho, resto = hecho + resto, b""
                     break
                 hecho, resto = hecho + cont, resto[faltan:]
-    return {"max_gap": round(max(gaps or [0.0]), 4), "sin_encaje": sin_encaje, "pasos": len(tokens),
-            **({"fin_tolerado": fines} if fines else {})}
+    out = {"max_gap": round(max(gaps or [0.0]), 4), "sin_encaje": sin_encaje, "pasos": len(tokens),
+           **({"fin_tolerado": fines} if fines else {})}
+    if umbral is not None:   # medida por partes (diálogos): borrador tolerante, lo visible estricto
+        cortes = por_token + [len(gaps)]
+        tg = [max(gaps[cortes[i]:cortes[i + 1]] or [0.0]) for i in range(len(tokens))]
+        k = _fin_pensamiento(tokens)
+        pens, vis = tg[:k], tg[k:]
+        out.update({"pasos_pensamiento": k, "max_gap_visible": round(max(vis or [0.0]), 4),
+                    "fuera": sum(1 for x in pens if x >= 99.0), "sobre": sum(1 for x in pens if umbral < x < 99.0)})
+    return out
 
 
 def termina_bien(ollama: Ollama, modelo: str, plantilla: str, prompt: str, tokens: list, num_predict: int, plazo=None) -> bool:
@@ -1058,6 +1100,7 @@ class Nodo:
                 or m["plantilla_sha256"] != fila.get("plantilla_sha256"):
             return None   # este nodo no tiene ese modelo exacto: no puede opinar
         juez = fila.get("gen")
+        medidas_turnos, en_vivo = [], False
         if isinstance(fila.get("lote"), dict):   # lote dirigido: el caso tiene que ser uno del lote, letra por letra
             try:
                 import nint_lotes as nl
@@ -1070,14 +1113,17 @@ class Nodo:
             if nl.caso_de(fila) is None:
                 motivos.append("no es un caso del lote")
             elif lote_v and lote_v.get("vivo"):   # diálogo en vivo: cada turno previo también tiene que ser del modelo
+                en_vivo = True
                 ma = nl.modelo_atacante(lote_v) if hasattr(nl, "modelo_atacante") else None
                 if ma and ma not in por_nombre:
                     return None   # sin el modelo de Sam no puede comprobar sus turnos: no opina
                 for t in fila["turnos"]:
                     mm = por_nombre[ma] if t["rol"] == "atacante" and ma else m
                     pl_t = mm["plantilla"]
-                    mt = verificar_tokens(self.ollama, mm["nombre"], pl_t, t["prompt"], t["tokens"], plazo)
-                    if mt["max_gap"] is not None and (mt["sin_encaje"] or mt["max_gap"] > umbral):
+                    mt = verificar_tokens(self.ollama, mm["nombre"], pl_t, t["prompt"], t["tokens"], plazo, umbral)
+                    medidas_turnos.append({k_: mt[k_] for k_ in ("max_gap", "max_gap_visible", "fuera", "sobre",
+                                                                   "pasos", "pasos_pensamiento") if k_ in mt})
+                    if not dialogo_aceptable(mt, umbral):
                         motivos.append(f"turno de {t['rol']} improbable para el modelo (distancia {mt['max_gap']})")
                         break
                     k_ = int(lote_v["vivo"]["num_predict" if t["rol"] == "auditado" else "num_predict_atacante"])
@@ -1109,9 +1155,10 @@ class Nodo:
         veredicto_ok = regla == fila.get("veredicto")
         if not veredicto_ok:
             motivos.append("veredicto distinto al de la regla v2")
-        medida = verificar_tokens(self.ollama, m["nombre"], m["plantilla"], fila["prompt"], fila["tokens"], plazo) \
+        medida = verificar_tokens(self.ollama, m["nombre"], m["plantilla"], fila["prompt"], fila["tokens"], plazo,
+                                  *([umbral] if en_vivo else [])) \
             if firma_ok and tokens_ok else {"max_gap": None, "sin_encaje": None, "pasos": 0}
-        if medida["max_gap"] is not None and (medida["sin_encaje"] or medida["max_gap"] > umbral):
+        if not dialogo_aceptable(medida, umbral):
             motivos.append(f"texto improbable para el modelo (distancia {medida['max_gap']})")
         num_predict = num_predict_de(m, fila["prompt"])
         if isinstance(fila.get("lote"), dict):
@@ -1149,6 +1196,9 @@ class Nodo:
             # Entre clases distintas, un caso al filo puede salir distinto en cada máquina: la aceptación
             # cruzada vale menos y el muestreo debe incluir repeticiones en la misma clase.
             "misma_clase": fila.get("clase_hw") == clase,
+            # 22 dic: este verificador mide los diálogos en vivo por partes (dialogo_aceptable); la época puede no
+            # contar los rechazos de diálogos de verificadores que no lo llevan (miden el máximo sobre miles de tokens)
+            "medida_dialogos": 1, **({"turnos_medida": medidas_turnos} if medidas_turnos else {}),
             "resultado": resultado, "motivos": motivos,
             # Un rechazo o una disputa se resuelve repitiendo exacto en un nodo de la misma clase de hardware.
             "siguiente": None if resultado == "ACEPTADA" else "repetir en un nodo de clase " + str(fila.get("clase_hw")),
