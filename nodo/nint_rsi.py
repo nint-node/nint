@@ -451,14 +451,21 @@ def entrantes(rsi_dir: Path, reg: dict, epoca: int, conf: dict | None = None) ->
 
 # ---------- entrenamiento federado (nint_rsi_federado): solo con conf "federado_dir" ----------
 
-def federado_cerrar(rsi_dir: Path, conf: dict, epoca: int) -> list:
+def federado_cerrar(rsi_dir: Path, conf: dict, epoca: int, pronto: bool = False) -> list:
+    """Cierra la ronda abierta en una renovación anterior. pronto (22 dic, cada 5 min desde el coordinador): la cierra
+    antes de la renovación siguiente si ya tiene "federado_deltas_pronto" deltas (por defecto 3, para que el filtro de
+    normas tenga mayoría)."""
     d = conf.get("federado_dir")
     if not d or not (Path(d) / "ronda.json").exists():
         return []
     try:
         import nint_rsi_federado as F
         r = json.loads((Path(d) / "ronda.json").read_text())
-        if epoca <= int(r.get("ronda", 0)):
+        if pronto:
+            dd = Path(d) / "deltas" / str(r.get("ronda"))
+            if len(list(dd.glob("*.npz")) if dd.is_dir() else []) < int(conf.get("federado_deltas_pronto", 3)):
+                return []
+        elif epoca <= int(r.get("ronda", 0)):
             return []
         (rsi_dir / "entrantes").mkdir(exist_ok=True)
         return [F.combinar_ronda(Path(d), rsi_dir / "entrantes", Path(r["gguf"]["ruta"]))]

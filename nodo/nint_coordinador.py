@@ -94,7 +94,9 @@ def toca_atacante(red: dict, est: dict, entra, n: int):
         act = gi.idiomas_activos(est if gi.es_ia2(est.get("receta")) else None)
         con = {l for d in ((est.get("ia") or {}).get("textos") or {}).values() for l in d} if hay else set()
         nuevos = [l for l in act if l not in con]
-        paso = max(1, int(red.get("atacante_cada", 24)) // max(1, (len(act) + 1) // 2))   # se renuevan por turnos de 2
+        # se renuevan por turnos de 2 idiomas; "atacante_cada_idiomas" (22 dic) separa ese turno de la frecuencia
+        cada = int(red.get("atacante_cada_idiomas", red.get("atacante_cada", 24)))
+        paso = max(1, min(int(red.get("atacante_cada", 24)), cada // max(1, (len(act) + 1) // 2)))
         if not nuevos and n % paso:
             return None
         t = (n // paso) % max(1, (len(act) + 1) // 2)
@@ -174,13 +176,28 @@ def esperar_memoria(base: Path, red: dict, n: int, ahora: float | None = None) -
     return False
 
 
+def reintento(base: Path, red: dict, est: dict, entra, n: int):
+    """22 dic: si la última renovación que tocaba (dentro de las últimas atacante_cada épocas) no dejó textos (se pasó
+    del tiempo, falló, esperaba memoria), se reintenta en esta época en vez de esperar a la siguiente que toque. Esta
+    semana fallaron 3 seguidas y se perdieron 18 horas. Devuelve lo que tocaba entonces, o None."""
+    cada = max(1, int(red.get("atacante_cada", 24)))
+    d = base / "atacante"
+    for m in range(n - 1, max(-1, n - cada), -1):
+        t = toca_atacante(red, est, entra, m)
+        if t:
+            hecho = (d / "listos" / f"{m}.json").exists() or (d / f"textos-{m}.json").exists() or \
+                any((d / f"textos-{k}.json").exists() or (d / "listos" / f"{k}.json").exists() for k in range(m + 1, n))
+            return None if hecho else t
+    return None
+
+
 def escribir_textos(base: Path, red: dict, ultima_dir: Path, rec, n: int, tmp: Path):
     """Corre nint_atacante.py, si toca, para la época n (ultima_dir: la última liquidada). Lo llama solo el
     modo --atacante, fuera del cierre: deja los textos en atacante/listos/N.json y nadie lo espera."""
     b = generador_de(ultima_dir)
     est = b.get("estado", {})
     entra = json.loads(Path(rec).read_text()) if rec else None
-    toca = toca_atacante(red, est, entra, n)
+    toca = toca_atacante(red, est, entra, n) or (reintento(base, red, est, entra, n) if red.get("atacante_reintenta", True) else None)
     copia = base / "atacante"
     if not toca or (copia / "listos" / f"{n}.json").exists() or (copia / f"textos-{n}.json").exists():
         return None
@@ -320,12 +337,30 @@ def modo_atacante(a, base: Path, red: dict):
         if (epocas / str(n)).exists():   # ya está propuesta: tarde para ella
             print(json.dumps({"atacante": "la época ya está propuesta", "epoca": n}))
             return
+        cerrar_federado(base)
         with tempfile.TemporaryDirectory(dir=base) as tmp:
             rec = receta_siguiente(a, base, epocas / str(liq[-1]), n + 1, Path(tmp), red.get("generador_receta"))
             f = escribir_textos(base, red, epocas / str(liq[-1]), rec, n, Path(tmp))
             if f or not (base / "atacante" / f"espera-{n}.json").exists():
                 avisar_antes(base, red, epocas / str(liq[-1]), rec, n)
         print(json.dumps({"atacante": "textos listos" if f else "nada que escribir", "epoca": n}))
+
+
+def cerrar_federado(base: Path):
+    """22 dic: la ronda de entrenamiento entre nodos se cierra en cuanto tiene sus deltas (cada 5 min, con el temporizador
+    del atacante), no en la renovación siguiente: el adaptador nuevo espera en entrantes/ unas horas menos."""
+    try:
+        conf_f = base / "conf" / "rsi.json"
+        if not conf_f.exists():
+            return
+        import nint_rsi
+        conf = dict(json.loads(conf_f.read_text()), _base=str(base))
+        rsi_dir = base / "atacante" / "rsi"
+        if conf.get("federado_dir") and rsi_dir.is_dir():
+            for a in nint_rsi.federado_cerrar(rsi_dir, conf, -1, pronto=True):
+                print(json.dumps({"rsi": a}, ensure_ascii=False))
+    except Exception as e:   # nunca para al atacante
+        print(json.dumps({"aviso": "no se pudo cerrar la ronda de entrenamiento", "error": str(e)[:200]}))
 
 
 def avisar_antes(base: Path, red: dict, ultima_dir: Path, rec, n: int):
