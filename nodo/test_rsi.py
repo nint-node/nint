@@ -8,6 +8,7 @@ import os
 import struct
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 import nint_atacante as at
@@ -207,3 +208,83 @@ class LlamaDeVerdad(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Respaldo(unittest.TestCase):
+    """22 dic: el campeón era el 4B solo y no cabía; escribía el 1,7B sin entrenar aunque había adaptadores mejores."""
+    CONF = {"gguf": "/x/1.7b.gguf", "llama_server": "/x/ls",
+            "bases": [{"modelo": "qwen3:1.7b", "tamano_b": 1.7},
+                      {"modelo": "qwen3:4b", "tamano_b": 4.0, "ram_gb": 3, "gguf": "/x/4b.gguf"}]}
+
+    def setUp(self):
+        self.t = tempfile.TemporaryDirectory()
+        self.d = Path(self.t.name)
+        (self.d / "adaptadores").mkdir()
+        for h in ("a" * 64, "b" * 64):
+            (self.d / "adaptadores" / f"{h}.gguf").write_bytes(b"x")
+        self.reg = rsi.registro_vacio("qwen3:1.7b")
+        self.reg["campeon"] = {"sha256": "base:qwen3:4b", "base": "qwen3:4b", "estado": "campeon", "campeon_desde": 84}
+        self.reg["historial"] = [{"sha256": "a" * 64, "base": "qwen3:1.7b", "estado": "retirado", "campeon_desde": 50},
+                                 {"sha256": "b" * 64, "base": "qwen3:1.7b", "estado": "aparcado"}]
+
+    def tearDown(self):
+        self.t.cleanup()
+
+    def _cabe(self, grande: bool):
+        return lambda b, c: (b["modelo"] == "qwen3:1.7b" or grande, [])
+
+    def test_si_el_campeon_no_cabe_escribe_el_mejor_entrenado(self):
+        with unittest.mock.patch.object(rsi, "cabe", self._cabe(False)):
+            p = rsi.plan(self.d, self.reg, self.CONF)
+            self.assertEqual(p["campeon"]["sha256"], "a" * 64)        # el que ya fue campeón, no el aparcado
+            self.assertTrue(p["respaldo"])
+            self.assertEqual(p["campeon"]["base"], "qwen3:1.7b")
+            self.assertEqual(rsi.base_que_entrena(self.d, self.reg, self.CONF)["modelo"], "qwen3:1.7b")
+        with unittest.mock.patch.object(rsi, "cabe", self._cabe(True)):
+            p = rsi.plan(self.d, self.reg, self.CONF)
+            self.assertEqual(p["campeon"]["sha256"], "base:qwen3:4b")
+            self.assertFalse(p.get("respaldo"))
+            self.assertEqual(rsi.base_que_entrena(self.d, self.reg, self.CONF)["modelo"], "qwen3:4b")
+
+    def test_sin_fichero_no_es_respaldo(self):
+        (self.d / "adaptadores" / f"{'a' * 64}.gguf").unlink()
+        with unittest.mock.patch.object(rsi, "cabe", self._cabe(False)):
+            self.assertEqual(rsi.plan(self.d, self.reg, self.CONF)["campeon"]["sha256"], "b" * 64)
+
+    def test_campeon_que_no_llega_a_escribir_cede_y_se_reintenta(self):
+        quien = []
+        with unittest.mock.patch.object(rsi, "cabe", self._cabe(True)):
+            for fc in range(1, 7):
+                self.reg["fallos_campeon"] = fc
+                quien.append(rsi.plan(self.d, self.reg, self.CONF)["campeon"]["sha256"][:4])
+        self.assertEqual(quien, ["aaaa", "aaaa", "base", "aaaa", "aaaa", "base"])
+
+    def test_aspirante_de_otra_base_no_se_turna(self):
+        self.reg["campeon"] = dict(self.reg["historial"][0], estado="campeon")
+        self.reg["aspirante"] = {"sha256": "base:qwen3:4b", "base": "qwen3:4b"}
+        with unittest.mock.patch.object(rsi, "cabe", self._cabe(True)):
+            p = rsi.plan(self.d, self.reg, self.CONF)
+        self.assertEqual(p["campeon"]["sha256"], "a" * 64)
+        self.assertIsNone(p["aspirante"])
+
+    def test_ciclo_cuenta_las_renovaciones_sin_escribir(self):
+        base = self.d / "base"
+        rd = base / "atacante" / "rsi"
+        (rd / "adaptadores").mkdir(parents=True)
+        (rd / "adaptadores" / f"{'a' * 64}.gguf").write_bytes(b"x")
+        reg = dict(self.reg, ultimo_plan={"epoca": 10, "quien": "campeon", "sha256": "base:qwen3:4b"})
+        (rd / "rsi.json").write_text(json.dumps(reg))
+        (base / "atacante" / "textos-10.json").write_text(json.dumps(
+            {"textos": {"rsi": {"en": ["hola"]}}, "origenes": {rsi.sha("hola"): {"adaptador": None}}}))
+        with unittest.mock.patch.object(rsi, "cabe", self._cabe(True)):
+            p = rsi.ciclo(base, 16, self.CONF)
+            r = json.loads((rd / "rsi.json").read_text())
+            self.assertEqual(r["fallos_campeon"], 1)
+            self.assertEqual(p["campeon"]["sha256"], "a" * 64)        # escribe el respaldo
+            self.assertEqual(r["ultimo_plan"]["quien"], "respaldo")
+            self.assertEqual(r["lecciones"]["base"], "qwen3:1.7b")    # y entrena al que de verdad escribe
+            (base / "atacante" / "textos-16.json").write_text(json.dumps({"textos": {}, "origenes": {}}))
+            rsi.ciclo(base, 22, self.CONF)
+            p = rsi.ciclo(base, 28, self.CONF)
+            r = json.loads((rd / "rsi.json").read_text())
+            self.assertEqual((r["fallos_campeon"], p["campeon"]["sha256"]), (3, "base:qwen3:4b"))   # se le reintenta
