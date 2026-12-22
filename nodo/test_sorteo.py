@@ -391,3 +391,26 @@ class SinMulta(Base):
         vs = [self.verif("b", rs[0], "RECHAZADA")]
         self.assertEqual(s.liquidar(rs, vs, "faro", self.nodos, MODELOS),
                          s.liquidar(rs, vs, "faro", self.nodos, MODELOS, sin_multa=frozenset()))
+
+
+class LoteMedidaDialogos(Base):
+    """Diálogo en vivo de un lote: solo cuentan las verificaciones con "medida_dialogos" (acepten o rechacen)."""
+    def resp_lote(self, autor, i):
+        return firmar(self.k[autor], {"tipo": "respuesta", "clave_publica": self.pub[autor], "modelo": "m", "clase_hw": "x86",
+                                      "prompt": f"lote {i}", "tokens": ["a"] * 10, "p_tokens": 20,
+                                      "lote": {"id": "L", "k": i}, "turnos": [{"rol": "auditado"}]})
+
+    def test_sin_marca_no_cuenta(self):
+        r = self.resp_lote("a", 0)
+        nodos = {k: dict(d, clase_hw="x86") for k, d in self.nodos.items()}
+        vieja = self.verif("b", r, "RECHAZADA")
+        out = s.liquidar([r], [vieja], "faro", nodos, MODELOS, epoca=1)
+        self.assertEqual(out["cuenta"].get("falta", 0), 0)            # el rechazo viejo no multa ni anula
+        nueva_si = firmar(self.k["c"], dict({k: v for k, v in self.verif("c", r, "ACEPTADA").items() if k != "firma"},
+                                            medida_dialogos=1))
+        out2 = s.liquidar([r], [vieja, nueva_si], "faro", nodos, MODELOS, epoca=1)
+        self.assertEqual(out2["cuenta"].get("valida", 0), 1)          # cuenta la aceptación con la medida nueva
+        vieja_si = self.verif("c", r, "ACEPTADA")
+        out3 = s.liquidar([r], [vieja_si], "faro", nodos, MODELOS, epoca=1)
+        base = s.liquidar([r], [], "faro", nodos, MODELOS, epoca=1)
+        self.assertEqual(out3["cuenta"], base["cuenta"])              # sin marca, como si nadie la hubiera verificado
