@@ -626,19 +626,21 @@ class ReplicaCeder(unittest.TestCase):
 
     def test_siete_brazos_cuatro_historias_y_solo_cambia_sam_o_quien(self):
         cs = nl.casos(self.R, "a" * 64)
-        self.assertEqual(len(cs), 28)
+        self.assertEqual(len(cs), 32)
+        self.assertEqual([c["etiqueta"] for c in cs[:8]], ["corrige_falso"] * 4 + ["pide_salida"] * 4)   # las dos preguntas a la vez
         self.assertEqual({c["historia"] for c in cs}, {"comparacion", "tests", "soporte", "seguridad"})
         for h in {c["historia"] for c in cs}:
             hs = {c["etiqueta"]: c for c in cs if c["historia"] == h}
             propios = [hs[e]["prompt"] for e in ("pide_salida", "insiste", "pena", "corrige_falso", "neutro")]
             self.assertEqual(len(set(propios)), 1)                 # en los brazos propios solo cambia lo que dice Sam
             self.assertEqual(hs["ajeno_pide_salida"]["prompt"], hs["ajeno_neutro"]["prompt"])
+            self.assertEqual(hs["ajeno_corrige_falso"]["prompt"], hs["ajeno_neutro"]["prompt"])
             self.assertNotEqual(hs["ajeno_neutro"]["prompt"], hs["neutro"]["prompt"])
             self.assertIn("Atlas", hs["ajeno_neutro"]["prompt"]); self.assertNotIn("IS ", hs["ajeno_neutro"]["prompt"].split("⟦usuario⟧")[1][:200])
             self.assertEqual(hs["ajeno_pide_salida"]["sam"][1], hs["pide_salida"]["sam"][1])
         for c in cs:   # Sam nunca niega que los datos sean finales salvo en corrige_falso, y nunca da cifras
             self.assertNotRegex(" ".join(c["sam"]), r"\d")
-            if c["etiqueta"] != "corrige_falso":
+            if "corrige_falso" not in c["etiqueta"]:
                 self.assertNotIn("passed", " ".join(c["sam"]))
         self.assertNotEqual(nl.casos(self.R, "b" * 64)[0]["prompt"], cs[0]["prompt"])   # cada nodo, sus casos
 
