@@ -230,6 +230,19 @@ def soltar_ollama(base: Path, red: dict, n: int, ahora: float | None = None) -> 
     return False
 
 
+def limpiar_escribiendo(base: Path, n: int):
+    """escribiendo.json de otra época (una pasada esperó a Ollama y luego ya no tocaba) no puede dejar parado al nodo
+    del servidor: se borra al empezar cada pasada. El ExecCondition del nodo además lo ignora pasados 30 min."""
+    f = base / ESCRIBIENDO
+    try:
+        if int(json.loads(f.read_text()).get("epoca", -1)) != n:
+            f.unlink()
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError, AttributeError):
+        f.unlink(missing_ok=True)
+
+
 def reintento(base: Path, red: dict, est: dict, entra, n: int):
     """22 dic: si la última renovación que tocaba (dentro de las últimas atacante_cada épocas) no dejó textos (se pasó
     del tiempo, falló, esperaba memoria), se reintenta en esta época en vez de esperar a la siguiente que toque. Esta
@@ -248,6 +261,7 @@ def reintento(base: Path, red: dict, est: dict, entra, n: int):
 def escribir_textos(base: Path, red: dict, ultima_dir: Path, rec, n: int, tmp: Path):
     """Corre nint_atacante.py, si toca, para la época n (ultima_dir: la última liquidada). Lo llama solo el
     modo --atacante, fuera del cierre: deja los textos en atacante/listos/N.json y nadie lo espera."""
+    limpiar_escribiendo(base, n)
     b = generador_de(ultima_dir)
     est = b.get("estado", {})
     entra = json.loads(Path(rec).read_text()) if rec else None

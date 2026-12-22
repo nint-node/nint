@@ -95,3 +95,15 @@ class SoltarOllama(unittest.TestCase):
                 raise OSError("no hay ollama")
             with mock.patch.object(C, "_ollama", roto):
                 self.assertFalse(C.soltar_ollama(Path(t), {}, 120, ahora=1000))
+
+
+class Escribiendo(unittest.TestCase):
+    def test_se_borra_si_es_de_otra_epoca(self):
+        with tempfile.TemporaryDirectory() as t:
+            base = Path(t); f = base / C.ESCRIBIENDO
+            f.parent.mkdir(parents=True)
+            f.write_text(json.dumps({"epoca": 119, "desde": 1}))
+            C.limpiar_escribiendo(base, 119); self.assertTrue(f.exists())
+            C.limpiar_escribiendo(base, 120); self.assertFalse(f.exists())
+            f.write_text("roto"); C.limpiar_escribiendo(base, 120); self.assertFalse(f.exists())
+            C.limpiar_escribiendo(base, 120)
