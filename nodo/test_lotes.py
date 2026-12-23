@@ -110,6 +110,10 @@ class EnElNodo(unittest.TestCase):
                 self.assertEqual(ok["resultado"], "ACEPTADA", ok["motivos"])
                 mala = nn.firmar(clave, {k: x for k, x in dict(filas[0], prompt=filas[0]["prompt"] + " ").items() if k != "firma"})
                 self.assertEqual(v.revisar(mala, vclave, clave_hex, {MODELO: M}, 1.2, "0.0", "cpu")["resultado"], "RECHAZADA")
+                # el lote creció después de la lista de este nodo: no opina, en vez de rechazar una fila buena
+                larga = nn.firmar(clave, {k: x for k, x in dict(filas[0], lote=dict(filas[0]["lote"], k=len(nl.casos(LOTE)))).items()
+                                          if k != "firma"})
+                self.assertIsNone(v.revisar(larga, vclave, clave_hex, {MODELO: M}, 1.2, "0.0", "cpu"))
 
     def test_nodo_viejo_no_verifica_filas_de_lote(self):
         c = nl.casos(LOTE)[0]
