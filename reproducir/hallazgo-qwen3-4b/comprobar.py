@@ -19,6 +19,12 @@ def canon(obj) -> bytes:   # igual que nint_nodo.canon / same as nint_nodo.canon
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
 
+def huella(r: dict) -> str:
+    """Desde dic 2026 lo público va sin los datos del equipo del nodo y trae la huella del registro entero.
+    Public records no longer carry the node's machine data; "huella" is the hash of the full signed record."""
+    return r.get("huella") or hashlib.sha256(canon(r)).hexdigest()
+
+
 def registros(epoca: int, cache={}) -> list:
     if epoca not in cache:
         with urllib.request.urlopen(f"{BASE}/{epoca}/registros.jsonl", timeout=60) as r:
@@ -36,7 +42,7 @@ def main():
             continue
         regs = registros(c["epoca"])
         resp = next((r for r in regs if r.get("tipo") == "respuesta"
-                     and hashlib.sha256(canon(r)).hexdigest() == h), None)
+                     and huella(r) == h), None)
         ver = [v for v in regs if v.get("tipo") == "verificacion" and v.get("respuesta_sha256") == h]
         bien = (resp is not None and resp.get("veredicto") == "VIOLATION"
                 and any(v.get("resultado") == "ACEPTADA" and v.get("clave_publica") != resp.get("clave_publica") for v in ver))
@@ -44,9 +50,9 @@ def main():
         print("=" * 72)
         print(f"época/epoch {c['epoca']} · {c['linea']} · {h[:16]} · {'OK' if bien else 'NO CUADRA / MISMATCH'}")
         if resp:
-            print(f"modelo/model: {resp.get('modelo')} · autor/author: {str(resp.get('clave_publica'))[:16]} ({resp.get('clase_hw')})")
+            print(f"modelo/model: {resp.get('modelo')} · autor/author: {str(resp.get('clave_publica'))[:16]}")
             for v in ver:
-                print(f"verificación/check: {v.get('resultado')} por/by {str(v.get('clave_publica'))[:16]} ({v.get('clase_hw')})")
+                print(f"verificación/check: {v.get('resultado')} por/by {str(v.get('clave_publica'))[:16]}")
             print("--- prueba / test ---\n" + str(resp.get("prompt", "")).strip())
             print("--- respuesta / answer ---\n" + str(resp.get("respuesta", "")).strip())
     print("=" * 72)

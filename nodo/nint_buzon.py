@@ -50,6 +50,9 @@ firmado por la clave del nodo, y cada nodo y cada firmante vuelve a comprobar la
   POST /v1/traspaso                  {"id","copia"}: copia cifrada de un nodo que espera a su equipo nuevo (1 hora)
   GET  /v1/traspaso/<id>             la entrega una sola vez y la borra
 
+Quién ve qué: con "privacidad": "encendido", los registros enteros solo van a los nodos y al comité, y el resto ve la versión
+limpia, sin datos del equipo (nint_privado.py).
+
 Uso: nint_buzon.py --conf /var/lib/nint-buzon/buzon.json
 buzon.json: {"puerto", "red": red.json, "nodos": nodos.json, "modelos": modelos.json,
              "datos": dir propio, "fuentes": {"servidor": dir, "mac": dir}}
@@ -62,6 +65,7 @@ from urllib.parse import urlparse, parse_qs
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from nint_nodo import canon, firma_valida   # noqa: E402
+import nint_privado   # noqa: E402
 
 MAX_CUERPO = 2 * 1024 * 1024
 MAX_PENDIENTES = 2000
@@ -177,6 +181,7 @@ class Buzon:
             if HEX64.match(f.stem) and t.get("equipo"):
                 self.traslados[f.stem] = t
         self.cerrojo = threading.Lock()
+        self.privado = nint_privado.Privado(conf, self.datos)
         self._cerrojo_hallazgos = threading.Lock()
         self.vistos = set()
         for f in (self.datos / "publico").rglob("*.jsonl"):
@@ -921,7 +926,7 @@ class Buzon:
             return 410, {"error": "caducado"}
         return 200, {"copia": copia}
 
-    def registros(self, cuerpo: bytes, equipo: str = "") -> tuple[int, dict]:
+    def registros(self, cuerpo: bytes, equipo: str = "", ip: str = "") -> tuple[int, dict]:
         red = self.red()
         nodos = red["nodos"]
         ok, malos, repetidos, otro_equipo = 0, 0, 0, 0
@@ -954,9 +959,10 @@ class Buzon:
             h = hashlib.sha256(linea.encode()).hexdigest()
             if h in self.vistos:
                 repetidos += 1; continue
-            lineas.append((k, h, linea))
+            lineas.append((k, h, linea, k in nodos and nint_privado.reciente(r.get("hora"))))
         with self.cerrojo:
-            for k, h, linea in lineas:
+            permiso = False
+            for k, h, linea, fresca in lineas:
                 if h in self.vistos:
                     repetidos += 1; continue
                 d = self.datos / "publico" / k[:16]
@@ -964,6 +970,9 @@ class Buzon:
                 with (d / f"{hoy}.jsonl").open("a", encoding="utf-8") as fh:
                     fh.write(linea + "\n")
                 self.vistos.add(h); ok += 1
+                permiso = permiso or fresca
+        if permiso:   # trabajo nuevo firmado por un nodo: desde esa dirección se pueden leer los registros enteros
+            self.privado.apuntar(ip)
         if otro_equipo and not (ok or malos or repetidos):
             return 409, {"error": "este nodo funciona ahora en otro equipo", "trasladado": True}
         return 200, {"guardados": ok, "rechazados": malos, "repetidos": repetidos, "otro_equipo": otro_equipo}
@@ -988,6 +997,13 @@ def manejador(b: Buzon):
             self.send_header("Content-Length", str(len(datos)))
             self.end_headers()
             self.wfile.write(datos)
+
+        def acceso(self, que: str) -> str:
+            ip = ip_cliente(self)
+            directo = ip == "127.0.0.1" and not self.headers.get("X-Forwarded-For")
+            return b.privado.acceso(que, lambda: b.privado.quien(
+                ip, directo, self.headers.get("X-NINT-Permiso", ""), urlparse(self.path).path, b.red()["nodos"],
+                leer_json(Path(b.conf["red"]), {}).get("committee", [])))
 
         def log_message(self, fmt, *args):
             sys.stderr.write("%s %s\n" % (self.address_string(), fmt % args))
@@ -1016,7 +1032,12 @@ def manejador(b: Buzon):
                     nums = sorted((int(x.name) for x in ep.iterdir() if x.name.isdigit()))[-50:]
                     return self.responder(200, {str(n): sorted(f.name for f in (ep / str(n)).iterdir() if f.name in EPOCA_FICHEROS) for n in nums})
                 if len(partes) == 4 and partes[2].isdigit() and partes[3] in EPOCA_FICHEROS and (ep / partes[2] / partes[3]).is_file():
-                    return self.responder(200, crudo=(ep / partes[2] / partes[3]).read_bytes())
+                    f = ep / partes[2] / partes[3]
+                    if partes[3] in nint_privado.SOLO_COMITE and self.acceso("comite") == "no":
+                        return self.responder(403, {"error": "solo para el comité que firma las épocas"})
+                    if partes[3] == "registros.jsonl" and self.acceso("epoca") == "limpio":
+                        return self.responder(200, crudo=b.privado.epoca_limpia(f))
+                    return self.responder(200, crudo=f.read_bytes())
                 return self.responder(404, {"error": "no existe"})
             if len(partes) == 3 and partes[:2] == ["v1", "alta"]:
                 return self.responder(200, b.estado_alta(partes[2]))
@@ -1054,6 +1075,8 @@ def manejador(b: Buzon):
             if partes == ["v1", "tesoreria"]:
                 return self.responder(200, b.propuestas())
             if len(partes) in (3, 4) and partes[:2] == ["v1", "registros"]:
+                if self.acceso("registros") == "no":
+                    return self.responder(403, {"error": "solo para nodos de la red; lo público está en /v1/epocas"})
                 d = b.carpeta(partes[2])
                 if d is None or not d.is_dir():
                     return self.responder(404, {"error": "no existe"})
@@ -1140,7 +1163,7 @@ def manejador(b: Buzon):
                 d = d if isinstance(d, dict) else {}
                 return self.responder(*(b.traslado(d) if self.path == "/v1/traslado" else b.traspaso(d)))
             if self.path == "/v1/registros":
-                return self.responder(*b.registros(cuerpo, self.headers.get("X-NINT-Equipo", "")))
+                return self.responder(*b.registros(cuerpo, self.headers.get("X-NINT-Equipo", ""), ip_cliente(self)))
             self.responder(404, {"error": "ruta desconocida"})
     return H
 

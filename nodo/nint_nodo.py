@@ -108,6 +108,12 @@ def firma_valida(fila: dict, publica_hex: str) -> bool:
         return False
 
 
+def permiso_lectura(clave: Ed25519PrivateKey, ruta: str) -> dict:
+    """Cabecera con la que un nodo o un firmante demuestra quién es al leer del buzón (nint_privado.py). ruta: sin ?…"""
+    hora = str(int(time.time()))
+    return {"X-NINT-Permiso": f"{publica(clave)}.{hora}." + clave.sign(f"NINT-LEER-1\0{ruta}\0{hora}".encode()).hex()}
+
+
 # ---------- Ollama ----------
 
 

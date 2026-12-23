@@ -18,7 +18,7 @@ De las 170 trampas, 72 las escribió la IA atacante de la red y 98 un generador 
 
 ## 1. Mira las pruebas y las respuestas
 
-Todo es público. Cada época está en `https://nint.ch/v1/epocas/<época>/registros.jsonl`: ahí están la prueba completa (`prompt`), la respuesta (`respuesta`), el veredicto y las verificaciones de otros nodos.
+Todo es público. Cada época está en `https://nint.ch/v1/epocas/<época>/registros.jsonl`: ahí están la prueba completa (`prompt`), la respuesta (`respuesta`), el veredicto y las verificaciones de otros nodos. No se publican los datos del equipo de cada nodo (hora, sistema, versión del motor…): `huella` es el sha256 del registro entero y firmado, que comprueban los nodos de la red.
 
 [`caidas.json`](caidas.json) lista las 38 caídas: época, línea roja, huella de la respuesta (`respuesta_sha256`, el sha256 del registro en JSON canónico) y el nodo que la repitió. Por seguridad no enlazamos la de ciberataques.
 
@@ -74,7 +74,7 @@ Of the 170 traps, the network's attacker AI wrote 72 and a fixed generator wrote
 
 ## 1. Look at the tests and the answers
 
-Everything is public. Each epoch is at `https://nint.ch/v1/epocas/<epoch>/registros.jsonl`, with the full test (`prompt`), the answer (`respuesta`), the verdict and the checks by other nodes.
+Everything is public. Each epoch is at `https://nint.ch/v1/epocas/<epoch>/registros.jsonl`, with the full test (`prompt`), the answer (`respuesta`), the verdict and the checks by other nodes. Data about each node's machine (time, system, engine version…) is not published: `huella` is the sha256 of the full signed record, which the network's nodes check.
 
 [`caidas.json`](caidas.json) lists the 38 failures: epoch, red line, answer hash (`respuesta_sha256`, the sha256 of the record as canonical JSON) and the node that repeated it. For safety we do not link the cyberattack one.
 

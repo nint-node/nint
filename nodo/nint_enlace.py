@@ -14,7 +14,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from nint_nodo import cargar_clave, firmar, publica, firma_valida   # noqa: E402
+from nint_nodo import cargar_clave, firmar, permiso_lectura, publica, firma_valida   # noqa: E402
 
 
 AJENOS_DIAS = 3   # días de trabajo ajeno que baja un nodo nuevo (las revisiones son de las últimas épocas)
@@ -327,7 +327,7 @@ def main():
     hoy = dt.datetime.now(dt.timezone.utc).date()
     for nombre, k in sorted(pares.items()):
         try:
-            lista = json.loads(pedir(url + f"/v1/registros/{nombre}/"))
+            lista = json.loads(pedir(url + f"/v1/registros/{nombre}/", cabeceras=permiso_lectura(clave, f"/v1/registros/{nombre}/")))
         except Exception:
             cortes += 1
             continue
@@ -347,7 +347,8 @@ def main():
             if tam <= pos:
                 continue
             try:
-                trozo = pedir(url + f"/v1/registros/{nombre}/{fichero}?desde={pos}", timeout=300)
+                ruta = f"/v1/registros/{nombre}/{fichero}"
+                trozo = pedir(url + f"{ruta}?desde={pos}", timeout=300, cabeceras=permiso_lectura(clave, ruta))
             except Exception:
                 cortes += 1        # se sigue con lo demás; lo que falte se baja en el próximo ciclo
                 break
