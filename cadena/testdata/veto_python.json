@@ -1,0 +1,10 @@
+{
+ "chain_id": "nint-veto-python",
+ "vote": {
+  "id": "veto-1",
+  "node": "6e7a1cdd29b0b78fd13af4c5598feff4ef2a97166e3ca6f2e4fbfccd80505bf1",
+  "yes": false,
+  "veto": true,
+  "sig": "aec70964dad61535bdd9e7e6134597ea999725fc2fa2a79b9252c2813c6a32d660eda26cb702704371aa983f34995d2d5dfe3876cbacc3965e5d28aef2307e08"
+ }
+}

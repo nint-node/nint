@@ -11,6 +11,8 @@
   dejar-validador           deja de ser validador
   retirar [--cantidad N]    retira la garantía propia (N en unint; sin N, toda); llega a los 7 días
   peticiones                retiradas y peticiones de validador pendientes de entrar en una época
+  vetar --id X              veta una propuesta ya aprobada durante sus 3 días de espera (con 1/3 del peso
+                            en contra, la cadena la cancela)
   proponer --tipo T --motivo TEXTO  abre una votación de toda la red (hace falta depósito propio, si no la
                             cadena la ignora y aquí se responde {"error": "sin_peso"} sin enviar nada). Tipos:
                               pago      --para nint1… --nint N        pagar desde la tesorería común
@@ -112,7 +114,7 @@ def main():
     ap.add_argument("--config", type=Path, required=True)
     ap.add_argument("--url", required=True)
     ap.add_argument("orden", choices=("fundador", "codigo", "votaciones", "votar", "delegar", "validador",
-                                      "dejar-validador", "retirar", "peticiones", "proponer"))
+                                      "dejar-validador", "retirar", "peticiones", "proponer", "vetar"))
     ap.add_argument("--id"); ap.add_argument("--voto", choices=("si", "no")); ap.add_argument("--a", default=None)
     ap.add_argument("--ip"); ap.add_argument("--pub"); ap.add_argument("--pop")
     ap.add_argument("--cantidad", type=int, default=0)
@@ -190,6 +192,14 @@ def main():
                 out["pub_key"] = fila["pub_key"]
         elif a.orden == "peticiones":
             out = json.loads(pedir(f"{url}/v1/peticion/{mia}"))
+        elif a.orden == "vetar":
+            if not a.id:
+                sys.exit("falta --id")
+            import nint_tesoreria as te
+            cid = json.loads(pedir(url + "/v1/red"))["chain_id"]
+            fila = {"tipo": "voto_tesoreria", "id": a.id, "node": mia, "yes": False, "veto": True,
+                    "sig": clave.sign(te.mensaje_veto(cid, a.id)).hex()}
+            out = json.loads(pedir(url + "/v1/tesoreria", json.dumps(fila).encode()) or b"{}")
         elif a.orden == "proponer":
             cid = json.loads(pedir(url + "/v1/red"))["chain_id"]
             try:

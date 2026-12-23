@@ -1734,7 +1734,7 @@ TEXTOS = {
         "invited_net": "Can't reach the network right now. Try again in a few minutes.",
         "network": "Network status", "approved": "In the network", "pending": "Joining, usually 20-40 minutes",
         "offline": "Can't reach the network", "unknown": "Pending",
-        "pause": "Pause", "resume": "Resume", "settings": "Settings", "details": "Details", "vote": "Vote", "propose": "Propose", "loading": "Loading…",
+        "pause": "Pause", "resume": "Resume", "settings": "Settings", "details": "Details", "vote": "Vote", "propose": "Propose", "sign_version": "Sign version", "loading": "Loading…",
         "founder": "Founder node", "founder_n": "#{n} of {t}", "claim": "Claim code",
         "claim_copy": "Copy claim code", "claim_note": "It works like a password: paste it only at nint.ch/claim, together with your Keplr address.",
         "claim_copied": "Claim code copied. Paste it at nint.ch/claim.", "claim_done": "Your NINT go to {c}",
@@ -1812,7 +1812,7 @@ TEXTOS = {
         "invited_net": "Ahora no se puede hablar con la red. Prueba en unos minutos.",
         "network": "Estado en la red", "approved": "Dentro de la red", "pending": "Entrando, suele tardar 20-40 minutos",
         "offline": "No se puede hablar con la red", "unknown": "Pendiente",
-        "pause": "Pausar", "resume": "Reanudar", "settings": "Ajustes", "details": "Detalles", "vote": "Votar", "propose": "Proponer", "loading": "Cargando…",
+        "pause": "Pausar", "resume": "Reanudar", "settings": "Ajustes", "details": "Detalles", "vote": "Votar", "propose": "Proponer", "sign_version": "Firmar versión", "loading": "Cargando…",
         "founder": "Nodo fundador", "founder_n": "N.º {n} de {t}", "claim": "Código de reclamo",
         "claim_copy": "Copiar código de reclamo", "claim_note": "Es como una contraseña: pégalo solo en nint.ch/claim, junto con tu dirección de Keplr.",
         "claim_copied": "Código copiado. Pégalo en nint.ch/claim.", "claim_done": "Tus NINT van a {c}",
@@ -2260,6 +2260,16 @@ def ventana():
             return json.loads((res.stdout or "").strip().splitlines()[-1])
         nint_proponer.abrir(tk, E, secundaria, ajustes()["idioma"], enviar, log)
 
+    def abrir_firmar_version():
+        """Firmar versiones del código, 2 de 3 (nint_firmar_version.py). nint_cofirma.py va en el paquete de la
+        Store, no en el código que baja de la red: lo que comprueba la versión no lo cambia el servidor."""
+        import nint_firmar_version
+
+        def enviar(args):
+            res = py(APP / "nint_cofirma.py", *args, "--datos", DATOS, "--url", URL, timeout=180)
+            return json.loads((res.stdout or "").strip().splitlines()[-1])
+        nint_firmar_version.abrir(tk, E, secundaria, ajustes()["idioma"], enviar, log)
+
     def abrir_votaciones():
         top, v = secundaria(T("votes_title"), desplazable=True)
         cuerpo_v = tk.Frame(v, bg=NEGRO); cuerpo_v.pack(fill="both")
@@ -2314,6 +2324,8 @@ def ventana():
             elif len(inv) == 64:
                 boton(cuerpo_v, T("votes_delegate"), lambda: enviar("delegar", "--a", inv)).pack(anchor="w", pady=(8, 0))
             boton(cuerpo_v, "+  " + T("propose"), abrir_proponer, estilo="suave").pack(anchor="w", pady=(14, 0))
+            if (APP / "nint_cofirma.py").exists():   # para quien firma versiones del código
+                boton(cuerpo_v, T("sign_version"), abrir_firmar_version, estilo="suave").pack(anchor="w", pady=(8, 0))
             if top.winfo_exists():
                 nint_pantalla.encajar(top, v, 420, 0, centrar=False)
         threading.Thread(target=cargar, daemon=True).start()

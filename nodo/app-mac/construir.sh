@@ -77,7 +77,9 @@ chmod 755 "$APP/Contents/MacOS/NINT" "$R/actualizar.sh" "$R/ciclo.sh" "$R/vigia.
 cp -X "$NODO/nint_ventana.py" "$AQUI/nint_ventana_mac.py" "$NODO/nint_codigo_firmado.py" "$NODO/nint_copia.py" "$NODO/nint_pantalla.py" "$NODO/nint_novedades.py" "$NODO/nint_meta.py" "$R/"; cp -X "$AQUI/assets/icono-mac.png" "$R/icono-ventana.png"; cp -X "$AQUI/assets/NINT.icns" "$R/"   # icono con esquinas redondeadas, como las apps de macOS
 # 0.8: ventana nueva: nint_estilo.py (esquinas redondeadas, botones en píldora, anillo con luces), nint_proponer.py
 # (botón «Proponer») y las letras de nint.ch (Spectral e IBM Plex Mono, licencia OFL) en letras/.
-cp -X "$NODO/nint_estilo.py" "$NODO/nint_proponer.py" "$R/"; mkdir -p "$R/letras"; cp -X "$NODO"/letras/* "$R/letras/"
+cp -X "$NODO/nint_estilo.py" "$NODO/nint_proponer.py" "$R/"
+# Firmar versiones (2 de 3): pantalla + comprobador contra GitHub, en el paquete firmado por Apple.
+cp -X "$NODO/nint_firmar_version.py" "$NODO/nint_cofirma.py" "$NODO/nint_publicar.py" "$R/"; mkdir -p "$R/letras"; cp -X "$NODO"/letras/* "$R/letras/"
 echo "$URL" > "$R/url"
 [ -f /Applications/Ollama.app/Contents/Resources/icon.icns ] || true
 cat > "$APP/Contents/Info.plist" <<P
