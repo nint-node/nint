@@ -102,6 +102,18 @@ class Publicar(Base):
         self.assertEqual(json.loads((Path(self.m.conf["codigo"]) / "publicado.json").read_text())["commit"], B)
         self.assertEqual(P.preparar(self.m.conf, pedir=self.m.pedir)["estado"], "ya publicada")
 
+    def test_sebastian_solo_publica(self):
+        P.preparar(self.m.conf, pedir=self.m.pedir)
+        self.assertEqual(self.firmar("sebastian")["estado"], "publicada")
+        s, f = (x.read_bytes() for x in self.publicado())
+        self.assertGreater(F.comprobar(s, f), 0)
+
+    def test_una_sola_de_las_otras_no_basta(self):
+        self.m.conf["exigir_historica"] = False
+        P.preparar(self.m.conf, pedir=self.m.pedir)
+        self.assertEqual(self.firmar("liv")["faltan"], 1)
+        self.assertEqual((Path(self.m.conf["archivos"]) / "nint_nodo.py").read_text(), "print('v0')\n")
+
     def test_sin_el_mac_de_sebastian(self):
         self.m.conf["exigir_historica"] = False
         P.preparar(self.m.conf, A, pedir=self.m.pedir)

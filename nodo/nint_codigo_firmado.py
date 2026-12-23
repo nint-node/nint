@@ -12,8 +12,10 @@ La firma cubre el texto  b"NINT-CODIGO-1\\n<serie>\\n<sumas_sha256>\\n".
 
 Varias firmas (M de N, para que publicar código no dependa de una sola persona ni de un solo equipo):
     ..., "firmas": [{"llave": "<hex>", "firma": "<base64>"}, ...]
-Cada persona con llave de código firma el MISMO texto (misma serie, misma lista). El nodo cuenta las llaves
-distintas de LLAVES_PUBLICAS con firma válida y exige al menos UMBRAL. El campo "firma" de siempre se sigue
+Cada persona con llave de código firma el MISMO texto (misma serie, misma lista). El nodo suma el peso de las
+llaves distintas de LLAVES_PUBLICAS con firma válida y exige al menos UMBRAL. La llave histórica pesa 2
+(PESO_HISTORICA) y las demás 1: con UMBRAL 2 publica Sebastian solo, o dos de las otras juntas (23 dic,
+decisión de Sebastian: no frenar las mejoras y que su Mac deje de ser imprescindible). El campo "firma" de siempre se sigue
 rellenando con la firma de la llave histórica (LLAVE_HISTORICA), para que las apps que aún llevan el
 verificador viejo (una sola llave) sigan aceptando el código mientras se actualizan.
 "serie" sube siempre (es la hora unix de la firma): el nodo guarda la última que aceptó y rechaza una
@@ -46,9 +48,10 @@ LLAVE_HISTORICA = "d0f72fcacfe3c2ead5dd6936174b206074ae6e2cf7e5c38c9d4f995a3c5c1
 LLAVES_PUBLICAS = (
     LLAVE_HISTORICA,
 )
-# Firmas de llaves distintas que hacen falta. Se sube a 2 cuando haya 3 llaves en manos distintas (2 de 3):
-# así nadie puede colar código él solo, y si una persona falta la red puede seguir publicando.
-UMBRAL = 1
+# Peso que hace falta (suma de las llaves distintas que firmaron). La histórica pesa PESO_HISTORICA y cada una
+# de las demás 1: con 2 basta la histórica sola o dos de las otras juntas (Miguel y Liv con el Mac apagado).
+UMBRAL = 2
+PESO_HISTORICA = 2
 LLAVE_POR_DEFECTO = Path.home() / "Library" / "NINT-firma" / "codigo" / "llave-codigo.pem"
 
 
@@ -176,9 +179,14 @@ def llaves_validas(f: dict, llaves) -> set:
     return buenas
 
 
+def peso(llaves) -> int:
+    """Peso de un conjunto de llaves que firmaron: la histórica cuenta PESO_HISTORICA, las demás 1."""
+    return sum(PESO_HISTORICA if k == LLAVE_HISTORICA else 1 for k in set(llaves))
+
+
 def comprobar(sumas: bytes, firma_json: bytes, llaves=None, umbral=None) -> int:
     """Devuelve la serie si SHA256SUMS y sus firmas valen; si no, lanza FirmaInvalida. No mira la vuelta atrás.
-    Valen si al menos `umbral` llaves distintas de `llaves` la firmaron."""
+    Valen si las llaves distintas de `llaves` que la firmaron suman al menos `umbral` (ver peso)."""
     llaves = [k.lower() for k in (llaves or LLAVES_PUBLICAS) if len(k) == 64]
     umbral = int(umbral if umbral is not None else (UMBRAL if llaves == [k.lower() for k in LLAVES_PUBLICAS] else 1))
     if not llaves:
@@ -194,11 +202,12 @@ def comprobar(sumas: bytes, firma_json: bytes, llaves=None, umbral=None) -> int:
     h = hashlib.sha256(sumas).hexdigest()
     if f.get("sumas_sha256") != h:
         raise FirmaInvalida("la firma es de otra lista de huellas")
-    n = len(llaves_validas(f, llaves))
-    if n == 0:
+    buenas = llaves_validas(f, llaves)
+    n = peso(buenas)
+    if not buenas:
         raise FirmaInvalida("firma no válida")
     if n < umbral:
-        raise FirmaInvalida(f"faltan firmas: {n} de {umbral} necesarias")
+        raise FirmaInvalida(f"faltan firmas: peso {n} de {umbral} necesario")
     return serie
 
 
@@ -301,8 +310,8 @@ def estado_firmas(sumas: bytes, firma_json: bytes, llaves=None, umbral=None) -> 
     if f.get("sumas_sha256") != hashlib.sha256(sumas).hexdigest():
         return {"ok": False, "motivo": "la firma es de otra lista de huellas", "firmadas": [], "faltan": umbral}
     buenas = llaves_validas(f, llaves)
-    return {"ok": len(buenas) >= umbral, "serie": int(f["serie"]), "firmadas": sorted(buenas),
-            "faltan": max(0, umbral - len(buenas)), "umbral": umbral}
+    return {"ok": peso(buenas) >= umbral, "serie": int(f["serie"]), "firmadas": sorted(buenas),
+            "faltan": max(0, umbral - peso(buenas)), "umbral": umbral}
 
 
 def revisar(sumas: bytes, carpetas) -> dict:

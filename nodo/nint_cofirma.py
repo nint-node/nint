@@ -195,7 +195,7 @@ def revisar(url: str, datos: Path, llave: Path | None = None, pedir=_pedir) -> d
                 cambios_datos=cambios,
                 novedades=novedades(P.REPO, out["publicado"], commit, pedir) if not fallos else [],
                 firmadas=len(firmadas), ya_firmada=bool(yo and yo in firmadas),
-                faltan=max(0, F.UMBRAL - len(firmadas)))
+                faltan=max(0, F.UMBRAL - F.peso(firmadas)))
 
 
 def firmar(url: str, datos: Path, llave: Path | None = None, pedir=_pedir, aceptar_datos: bool = False) -> dict:
