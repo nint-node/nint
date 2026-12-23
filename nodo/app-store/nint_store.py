@@ -421,9 +421,10 @@ def nucleos_fisicos() -> int | None:
 def hilos_motor(nucleos: int | None, logicos: int | None, todos: bool) -> int | None:
     """Hilos del motor: la mitad de los núcleos (2 como poco); con todos=True, los que caben en CPU_MAX. None = no se
     sabe: los que elija el motor. En Windows Ollama abre un hilo por procesador lógico y el tope los frenaba a la
-    mitad del tiempo: los hilos se esperan unos a otros dando vueltas, y eso calienta sin dar trabajo. Con menos hilos
-    que no chocan con el tope va igual o más rápido gastando menos (medido en Windows, 2 núcleos y 4 lógicos). Las
-    respuestas no dependen de los hilos: mismos tokens y mismas probabilidades (Ollama 0.40.21)."""
+    mitad del tiempo: se esperan unos a otros dando vueltas, y eso calienta sin dar trabajo. Medido en Windows (2 núcleos,
+    4 lógicos, tope 50): con la mitad de los núcleos, 28 % de procesador en vez de 53 % y velocidad parecida (de 65 a 73 ms
+    por token en una máquina, de 51 a 36 en otra); con todos los núcleos, 53 % y 44 ms. Las respuestas no dependen de los
+    hilos: mismos tokens y mismas probabilidades (Ollama 0.40.21)."""
     if not nucleos or not logicos:
         return None
     caben = max(1, logicos * CPU_MAX // 100)
