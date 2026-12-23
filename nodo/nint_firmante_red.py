@@ -42,7 +42,7 @@ def permiso(d: Path, ruta: str) -> dict:
 
 CODIGO = ("nint_codigo_firmado.py", "nint_epoca.py", "nint_sorteo.py", "nint_emision.py", "nint_escalada.py", "nint_tesoreria.py",
           "nint_clientes.py", "nint_generador.py", "nint_generador_ia.py", "nint_generador_ia2.py", "nint_idiomas.py", "nint_dialogos.py", "nint_generador_ia3.py", "nint_dialogos3.py", "nint_nodo.py", "nint_policy_v2.py", "nint_firmante.py",
-          "nint_firmante_red.py", "nint_peticiones.py", "nint_prestamo.py", "nint_pago_entrena.py", "nint_lotes.py", "modelos.json")
+          "nint_firmante_red.py", "nint_peticiones.py", "nint_prestamo.py", "nint_pago_entrena.py", "nint_lotes.py", "nint_historias.py", "modelos.json")
 
 
 ESTADO_SERIE = "codigo-serie"   # última serie de SHA256SUMS.firma aceptada (no se vuelve atrás)
