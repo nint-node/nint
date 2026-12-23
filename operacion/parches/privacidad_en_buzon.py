@@ -38,6 +38,12 @@ FICHA = ('                return self.responder(*b.ficha(d, self.headers.get("X-
          '                    b.privado.apuntar(ip_cliente(self))\n'
          '                return self.responder(codigo, out)\n')
 
+# solo en el servido: cuánto y a qué velocidad baja cada nodo, con su hora. Es para operar la red, no para el público
+DESCARGAS = ('            if partes == ["v1", "descargas"]:\n',
+             '            if partes == ["v1", "descargas"]:\n'
+             '                if self.acceso("comite") == "no":\n'
+             '                    return self.responder(403, {"error": "solo para quien opera la red"})\n')
+
 
 def main():
     t = Path(sys.argv[1]).read_text(encoding="utf-8")
@@ -51,6 +57,10 @@ def main():
         t = t.replace(*FICHA)
     elif "/v1/ficha" in t:
         sys.exit("tiene /v1/ficha pero no con la forma esperada: añade b.privado.apuntar(ip_cliente(self)) a mano")
+    if t.count(DESCARGAS[0]) == 1:
+        t = t.replace(*DESCARGAS)
+    elif '"descargas"]' in t:
+        sys.exit("tiene /v1/descargas pero no con la forma esperada: limítalo a mano con self.acceso(\"comite\")")
     ast.parse(t)
     sys.stdout.write(t)
     sys.stderr.write(f"sha256 {hashlib.sha256(t.encode()).hexdigest()}\n")
