@@ -7,8 +7,8 @@ commit que dice el servidor, y solo deja firmar si:
   - la lista pendiente es exactamente esos ficheros, byte a byte (los que nombra nodo/DISTRIBUCION.json).
 Así un servidor tomado no consigue que nadie le firme código que no esté publicado en GitHub.
 
-La llave de código es distinta de la llave del nodo: se crea una vez («llave») y vive solo en este equipo.
-La parte pública hay que mandarla a quien mantiene el proyecto para que entre en LLAVES_PUBLICAS
+La llave de código es distinta de la llave del nodo, pero en las apps se saca de ella (derivar_de_nodo): la copia
+normal del nodo la guarda también. Sin nodo en la carpeta se crea una nueva. La parte pública hay que mandarla a quien mantiene el proyecto para que entre en LLAVES_PUBLICAS
 (nint_codigo_firmado.py); mientras no esté ahí, la app dice «aún no eres firmante».
 
 Uso:
@@ -16,7 +16,8 @@ Uso:
   python3 nint_cofirma.py revisar --datos DIR --url URL       qué hay pendiente y si coincide con GitHub
   python3 nint_cofirma.py firmar  --datos DIR --url URL       revisa y, si todo cuadra, firma y envía
   (--llave RUTA para usar otra llave, p. ej. ~/Library/NINT-firma/codigo/llave-codigo.pem)
-Cada orden escribe una línea JSON.
+Cada orden escribe una línea JSON. Las apps lo ejecutan desde su propio paquete (firmado por Apple/Microsoft), no
+desde el código que baja de la red: lo que comprueba la versión no puede cambiarlo el servidor que la prepara.
 """
 import argparse
 import base64
@@ -52,11 +53,35 @@ def ruta_llave(datos: Path, llave: Path | None = None) -> Path:
     return Path(llave) if llave else Path(datos) / NOMBRE_LLAVE
 
 
+def derivar_de_nodo(clave_nodo: Path, destino: Path) -> str:
+    """La llave de firma de código sale de la llave del nodo (datos/clave.pem) por un camino fijo de un solo
+    sentido: la copia normal del nodo (nint_copia) la guarda también, y quien firma no tiene otra cosa que
+    perder. Con la llave de código no se puede rehacer la del nodo."""
+    import os
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    k = serialization.load_pem_private_key(Path(clave_nodo).read_bytes(), password=None)
+    semilla = k.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw,
+                              serialization.NoEncryption())
+    nueva = Ed25519PrivateKey.from_private_bytes(hashlib.sha256(b"NINT:LLAVE-CODIGO:1\x00" + semilla).digest())
+    pem = nueva.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                              serialization.NoEncryption())
+    fd = os.open(destino, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(pem)
+    return F.llave_publica(destino)
+
+
 def mi_llave(datos: Path, llave: Path | None = None, crear: bool = True) -> str | None:
+    """Parte pública de la llave de firma. Si no existe: se saca de la llave del nodo (lo normal en las apps)
+    o, si la carpeta no tiene nodo, se crea una nueva."""
     r = ruta_llave(datos, llave)
     if not r.exists():
         if not crear:
             return None
+        nodo = Path(datos) / "clave.pem"
+        if llave is None and nodo.exists():
+            return derivar_de_nodo(nodo, r)
         return F.crear_llave(r)
     return F.llave_publica(r)
 
@@ -209,18 +234,23 @@ def main():
     ap.add_argument("--llave", type=Path)
     ap.add_argument("--aceptar-datos", action="store_true", help="con firmar: acepto los cambios en los datos de la red")
     a = ap.parse_args()
+    yo = None
     try:
+        yo = mi_llave(a.datos, a.llave)                 # la primera vez se crea (o se saca de la llave del nodo)
         if a.orden == "llave":
-            out = {"llave": mi_llave(a.datos, a.llave)}
-            out["soy_firmante"] = out["llave"] in F.LLAVES_PUBLICAS
+            out = {}
         elif a.orden == "revisar":
             out = revisar(a.url, a.datos, a.llave)
         else:
             out = firmar(a.url, a.datos, a.llave, aceptar_datos=a.aceptar_datos)
     except urllib.error.HTTPError as e:
-        out = {"error": e.code, "detalle": e.read().decode(errors="replace")[:300]}
-    except (urllib.error.URLError, OSError) as e:
+        # 404: el buzón aún no prepara versiones (no tiene «codigo» en su configuración)
+        out = {"pendiente": False, "sin_servicio": True} if e.code == 404 else \
+              {"error": e.code, "detalle": e.read().decode(errors="replace")[:300]}
+    except (urllib.error.URLError, OSError, ValueError) as e:
         out = {"error": "red", "detalle": str(e)[:300]}
+    out.setdefault("mi_llave", yo)
+    out.setdefault("soy_firmante", bool(yo) and yo in F.LLAVES_PUBLICAS)
     print(json.dumps(out, ensure_ascii=False))
 
 

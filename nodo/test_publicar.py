@@ -177,6 +177,19 @@ class Publicar(Base):
         self.assertIn("nint_codigo_firmado.py", man)
 
 
+class Llave(unittest.TestCase):
+    def test_sale_de_la_llave_del_nodo_y_se_rehace_igual(self):
+        with tempfile.TemporaryDirectory() as t:
+            a, b = Path(t) / "a", Path(t) / "b"
+            a.mkdir(); b.mkdir()
+            F.crear_llave(a / "clave.pem")
+            (b / "clave.pem").write_bytes((a / "clave.pem").read_bytes())      # copia del nodo en otro equipo
+            ka, kb = C.mi_llave(a), C.mi_llave(b)
+            self.assertEqual(ka, kb)
+            self.assertNotEqual(ka, F.llave_publica(a / "clave.pem"))
+            self.assertEqual(C.mi_llave(a), ka)                                 # ya existe: la misma
+
+
 class Buzon(Base):
     """Las dos rutas nuevas del buzón de verdad (HTTP en local)."""
 

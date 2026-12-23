@@ -98,6 +98,8 @@ cp "$NODO/nint_pantalla.py" "$W/app/"         # 0.1.13: la ventana cabe en panta
 cp "$NODO/nint_meta.py" "$W/app/"             # 0.1.18: próxima meta, botón «Compartir» y aviso de la red real
 cp "$NODO/nint_novedades.py" "$W/app/"       # 0.1.16: aviso de versión nueva en la Store con su resumen firmado
 cp "$NODO/nint_estilo.py" "$NODO/nint_proponer.py" "$W/app/"   # ventana nueva: formas redondeadas, anillo, «Proponer»
+# Firmar versiones (2 de 3): pantalla + comprobador contra GitHub (+ el verificador), en el paquete de la Store.
+cp "$NODO/nint_firmar_version.py" "$NODO/nint_cofirma.py" "$NODO/nint_publicar.py" "$NODO/nint_codigo_firmado.py" "$W/app/"
 mkdir -p "$W/app/letras"; cp "$NODO"/letras/* "$W/app/letras/"  # Spectral e IBM Plex Mono (OFL), las letras de nint.ch
 printf '%s' "$URL" > "$W/app/url"; printf '%s' "$VERSION" > "$W/app/version"
 cp "$AQUI"/assets/*.png "$W/assets/"        # logotipos dorados (hacer_iconos.py)
