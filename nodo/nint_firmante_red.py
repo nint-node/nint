@@ -16,8 +16,8 @@ except ImportError:
     CTX = ssl.create_default_context()
 
 
-def pedir(url, datos: bytes | None = None, timeout=120):
-    req = urllib.request.Request(url, datos, {"Content-Type": "application/json"} if datos is not None else {})
+def pedir(url, datos: bytes | None = None, timeout=120, cabeceras: dict | None = None):
+    req = urllib.request.Request(url, datos, {**({"Content-Type": "application/json"} if datos is not None else {}), **(cabeceras or {})})
 
     for intento in range(5):
         try:
@@ -27,6 +27,17 @@ def pedir(url, datos: bytes | None = None, timeout=120):
             if e.code != 429 or intento == 4:
                 raise
             time.sleep(15 * (intento + 1))   # el buzón pide calma: esperar y reintentar
+
+
+def permiso(d: Path, ruta: str) -> dict:
+    """Cabecera que demuestra al buzón que lee un firmante del comité. Sin ella (nint_nodo.py aún viejo) se pide como antes."""
+    try:
+        if str(HERE) not in sys.path:
+            sys.path.insert(0, str(HERE))
+        from nint_nodo import cargar_clave, permiso_lectura
+        return permiso_lectura(cargar_clave(d / "clave.pem"), ruta)
+    except Exception:
+        return {}
 
 
 CODIGO = ("nint_codigo_firmado.py", "nint_epoca.py", "nint_sorteo.py", "nint_emision.py", "nint_escalada.py", "nint_tesoreria.py",
@@ -233,7 +244,7 @@ def main():
             # Lo que ya se bajó no se vuelve a bajar (una propuesta no puede cambiar bajo los pies);
             # paquete.json sí, porque aparece cuando la época junta sus firmas.
             if f == "paquete.json" or not (e / f).exists():
-                (e / f).write_bytes(pedir(f"{url}/v1/epocas/{n}/{f}"))
+                (e / f).write_bytes(pedir(f"{url}/v1/epocas/{n}/{f}", cabeceras=permiso(d, f"/v1/epocas/{n}/{f}")))
                 bajadas += 1
     r = subprocess.run([sys.executable, str(HERE / "nint_firmante.py"), "--dir", str(d)], capture_output=True, text=True)
     sys.stdout.write(r.stdout); sys.stderr.write(r.stderr)
