@@ -111,6 +111,8 @@ FIRMA_CODIGO = ("nint_epoca.py", "nint_sorteo.py", "nint_emision.py", "nint_esca
                 "nint_clientes.py", "nint_generador.py", "nint_generador_ia.py", "nint_generador_ia2.py", "nint_generador_ia3.py", "nint_idiomas.py", "nint_dialogos.py", "nint_nodo.py", "nint_policy_v2.py",
                 "nint_firmante.py", "nint_firmante_red.py", "nint_pago_entrena.py", "modelos.json")
 CPU_MAX = 50                                           # % del procesador como máximo (todo el trabajo)
+CPU_MARGEN = 10                                        # % por encima de los hilos del motor (python, subidas, préstamo)
+MS_TOKEN_MITAD = 800                                   # con media máquina, más lento que esto: usa todo lo que deja CPU_MAX
 BATERIA_MIN = 40                                       # sin cargador y por debajo de esto: pausa
 DISCO_MIN = 3 * 1024 ** 3                              # libre necesario para bajar el primer modelo
 ESPERA_MAX = 10 * 60                                   # espera al azar antes de la primera descarga
@@ -363,10 +365,13 @@ def a_local(iso: str | None) -> dt.datetime | None:
 
 # ---------------------------------------------------------------- equipo: procesador, batería, disco
 
+_JOB = None                                            # el «job» de Windows de este proceso (se crea una vez)
+
+
 def limitar_cpu(porcentaje: int = CPU_MAX) -> bool:
     """Mete este proceso (y todo lo que arranque: motor y ciclos del nodo) en un «job» de Windows con un
-    tope duro de procesador. No cambia cuántos hilos usa el motor, solo cuánto tiempo de CPU recibe,
-    así que las respuestas del modelo son las mismas."""
+    tope duro de procesador; si ya está dentro, solo cambia el tope. Cuántos hilos usa el motor lo fija env_hilos."""
+    global _JOB
     if os.name != "nt":
         return False
     try:
@@ -378,15 +383,118 @@ def limitar_cpu(porcentaje: int = CPU_MAX) -> bool:
 
         class CPU_RATE(ctypes.Structure):
             _fields_ = [("ControlFlags", wintypes.DWORD), ("CpuRate", wintypes.DWORD)]
-        job = k32.CreateJobObjectW(None, None)
+        job = _JOB or k32.CreateJobObjectW(None, None)
         if not job:
             return False
         info = CPU_RATE(0x1 | 0x4, porcentaje * 100)   # ENABLE | HARD_CAP; CpuRate en centésimas de %
         if not k32.SetInformationJobObject(wintypes.HANDLE(job), 15, ctypes.byref(info), ctypes.sizeof(info)):
             return False
-        return bool(k32.AssignProcessToJobObject(wintypes.HANDLE(job), wintypes.HANDLE(k32.GetCurrentProcess())))
+        if _JOB is None:
+            if not k32.AssignProcessToJobObject(wintypes.HANDLE(job), wintypes.HANDLE(k32.GetCurrentProcess())):
+                return False
+            _JOB = job
+        return True
     except Exception:
         return False
+
+
+def nucleos_fisicos() -> int | None:
+    """Núcleos de verdad (no hilos) de este Windows; None si no se sabe."""
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        n = ctypes.c_uint32(0)
+        k32.GetLogicalProcessorInformationEx(0, None, ctypes.byref(n))          # 0 = RelationProcessorCore
+        b = ctypes.create_string_buffer(n.value)
+        if not n.value or not k32.GetLogicalProcessorInformationEx(0, b, ctypes.byref(n)):
+            return None
+        i = nucleos = 0
+        while i < n.value:                                                      # un registro por núcleo: (tipo, tamaño, …)
+            i += int.from_bytes(b.raw[i + 4:i + 8], "little"); nucleos += 1
+        return nucleos
+    except Exception:
+        return None
+
+
+def hilos_motor(nucleos: int | None, logicos: int | None, todos: bool) -> int | None:
+    """Hilos del motor: la mitad de los núcleos (2 como poco); con todos=True, los que caben en CPU_MAX. None = no se
+    sabe: los que elija el motor. En Windows Ollama abre un hilo por procesador lógico y el tope los frenaba a la
+    mitad del tiempo: se esperan unos a otros dando vueltas, y eso calienta sin dar trabajo. Medido en Windows (2 núcleos,
+    4 lógicos, tope 50): con la mitad de los núcleos, 28 % de procesador en vez de 53 % y velocidad parecida (de 65 a 73 ms
+    por token en una máquina, de 51 a 36 en otra); con todos los núcleos, 53 % y 44 ms. Las respuestas no dependen de los
+    hilos: mismos tokens y mismas probabilidades (Ollama 0.40.21)."""
+    if not nucleos or not logicos:
+        return None
+    caben = max(1, logicos * CPU_MAX // 100)
+    return caben if todos else min(caben, max(2, (nucleos + 1) // 2))
+
+
+def tope_cpu(hilos: int | None, logicos: int | None) -> int:
+    """Tope del job: lo que ocupan los hilos del motor más un margen, nunca más de CPU_MAX."""
+    if not hilos or not logicos:
+        return CPU_MAX
+    return min(CPU_MAX, -(-100 * hilos // logicos) + CPU_MARGEN)
+
+
+def ms_por_token(desde: str = "") -> int | None:
+    """Velocidad propia al revisar, medida como la red (nint_generador_ia2.velocidades): por modelo, mediana de
+    segundos/(pasos+1); vale la del más lento. De los dos últimos días con revisiones; None con menos de 5."""
+    t = {}
+    for f in sorted((DATOS / "verificaciones").glob("*.jsonl"))[-2:]:
+        try:
+            lineas = f.read_text(encoding="utf-8").splitlines()
+        except (OSError, ValueError):
+            continue
+        for linea in lineas:
+            try:
+                x = json.loads(linea)
+                if x["pasos"] >= 8 and x["segundos"] > 0 and str(x.get("hora") or "") >= desde:
+                    t.setdefault(str(x.get("modelo")), []).append(x["segundos"] * 1000 / (x["pasos"] + 1))
+            except (ValueError, KeyError, TypeError, AttributeError):
+                continue
+    return max((int(sorted(v)[len(v) // 2]) for v in t.values() if len(v) >= 5), default=None)
+
+
+def hilos_todos() -> bool:
+    """¿Este equipo es tan lento que necesita todos los hilos que caben en el tope? Un nodo lento se queda sin diálogos
+    (o no los acaba a tiempo) y gana menos. Se decide una vez por versión con lo medido antes y, si con la mitad de los
+    núcleos resulta demasiado lento, pasa a usarlos todos."""
+    e = leer_estado()
+    if e.get("hilos_version") != VERSION:
+        ms = ms_por_token()
+        todos = bool(ms and ms > MS_TOKEN_MITAD)
+        poner_estado(hilos_version=VERSION, hilos_todos=todos, hilos_desde=ahora())
+        return todos
+    if e.get("hilos_todos"):
+        return True
+    ms = ms_por_token(e.get("hilos_desde") or "")
+    if ms and ms > MS_TOKEN_MITAD:
+        log(f"con la mitad de los núcleos va a {ms} ms por token: pasa a usarlos todos")
+        poner_estado(hilos_todos=True)
+        return True
+    return False
+
+
+def env_hilos() -> dict:
+    """Variables con las que Ollama arranca su llama-server con menos hilos (vacío: los que elija él)."""
+    n = hilos_motor(nucleos_fisicos(), os.cpu_count(), bool(leer_estado().get("hilos_todos")))
+    return {"LLAMA_ARG_THREADS": str(n), "LLAMA_ARG_THREADS_BATCH": str(n)} if n else {}
+
+
+def ajustar_procesador(arranque: bool = False):
+    """Al arrancar y antes de cada ciclo: tope e hilos según lo rápido que sea el equipo."""
+    antes = bool(leer_estado().get("hilos_todos"))
+    todos = hilos_todos()
+    if not arranque and todos == antes:
+        return
+    parar_motor()                                       # el motor toma sus hilos al arrancar; motor() lo abre otra vez
+    nucleos = nucleos_fisicos()
+    hilos = hilos_motor(nucleos, os.cpu_count(), todos)
+    tope = tope_cpu(hilos, os.cpu_count())
+    log(f"procesador: {nucleos or '?'} núcleos, motor con {hilos or '?'} hilos, tope {tope} %: "
+        f"{'sí' if limitar_cpu(tope) else 'no disponible'}")
 
 
 def bateria() -> tuple[bool | None, int | None]:
@@ -986,7 +1094,7 @@ def motor():
         if not OLLAMA.exists():
             raise Fallo("engine", f"no está {OLLAMA}")
         with MOTOR_LOG.open("a") as salida:
-            p = subprocess.Popen([str(OLLAMA), "serve"], env=env_motor(), cwd=DATA,
+            p = subprocess.Popen([str(OLLAMA), "serve"], env={**env_motor(), **env_hilos()}, cwd=DATA,
                                  creationflags=SIN_VENTANA,           # nunca DETACHED: ver _PopenSinVentana
                                  stdout=salida, stderr=subprocess.STDOUT)
         MOTOR_PID.write_text(str(p.pid))
@@ -1380,6 +1488,7 @@ def ciclo():
     if not leer_estado().get("clave") or not leer_estado().get("alta_pedida"):
         if not preparar():
             raise Fallo("prepare", "no se pudo crear la clave o pedir el alta")
+    ajustar_procesador()
     motor()
     probar_gpu()
     poner_estado(fase="working")
@@ -1597,8 +1706,8 @@ def fondo():
             finally:
                 c.close()
     threading.Thread(target=atender, daemon=True).start()
-    tope = limitar_cpu()
-    log(f"NINT {VERSION} en marcha (tope de procesador {CPU_MAX} %: {'sí' if tope else 'no disponible'})")
+    log(f"NINT {VERSION} en marcha")
+    ajustar_procesador(arranque=True)
     log(f"tarjeta gráfica: {'activa (Vulkan)' if gpu_activa() else 'desactivada (solo procesador)'}; "
         f"prestar memoria: {'sí' if ajustes().get('prestar', True) else 'no'}"
         + ("" if not RPC_EXE.exists() or ssh_sistema() else " (falta ssh.exe de Windows: no se podrá prestar)"))
