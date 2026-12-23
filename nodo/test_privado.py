@@ -139,6 +139,7 @@ def test_permiso_firmado(red):
     assert pedir(DE_OTRO, cab={"X-NINT-Permiso": "basura"})[0] == 403
     entero = (Path(pedir.b.conf["epocas"]) / "7" / "registros.jsonl").read_bytes()
     assert pedir(EPOCA, cab=permiso_lectura(COMITE, EPOCA))[1] == entero          # el comité recalcula con lo entero
+    assert pedir(EPOCA, cab=permiso_lectura(YO, EPOCA))[1] == entero              # y cualquier nodo puede repasar la época
     n = "/v1/epocas/7/nodos.json"
     assert pedir(n, cab=permiso_lectura(COMITE, n))[0] == 200 and pedir(n, cab=permiso_lectura(YO, n))[0] == 403
 

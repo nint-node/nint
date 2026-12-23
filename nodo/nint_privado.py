@@ -5,7 +5,7 @@ disco, idioma...). Van dentro de la firma: no se pueden quitar de un registro si
 reparte el registro entero solo a quien lo necesita para comprobarlo, y al resto le da una versión limpia:
 
   comité   (firma las épocas)   todo
-  nodo     (de la red)          los registros enteros de los demás nodos, para comprobar su trabajo
+  nodo     (de la red)          los registros enteros, de los demás nodos y de cada época, para comprobar el trabajo
   público                       /v1/epocas/<n>/registros.jsonl limpio: la prueba, la respuesta, el veredicto y qué nodo la
                                 hizo, con el día y sin la hora ni nada del equipo. "huella" es el sha256 del registro entero:
                                 el mismo id que usan las verificaciones ("respuesta_sha256").
@@ -168,7 +168,7 @@ class Privado:
         if self.modo == "apagado":
             return "entero"
         q = quien()
-        r = "entero" if q == "comite" or (q == "nodo" and que == "registros") else "limpio" if que == "epoca" else "no"
+        r = "entero" if q == "comite" or (q == "nodo" and que != "comite") else "limpio" if que == "epoca" else "no"
         if self.modo == "observar":
             if r != "entero":
                 sys.stderr.write(f"privacidad (observar): {q} pidió {que}; con «encendido» sería «{r}»\n")
