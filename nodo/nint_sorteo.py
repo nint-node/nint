@@ -12,8 +12,8 @@ Reglas (NINT_Verificacion v0.4.1 reglas 1, 7 y 9, con v0.4.2 y v0.4.3):
   * una RECHAZADA de un verificador de la MISMA clase de hardware -> falta: no cobra y multa
     X = 29 x U (muestra normal, v0.4.3; antes 21) o X_c = U (muestreo completo);
   * una ACEPTADA de la misma clase -> válida;
-  * solo verificaciones de otra clase: ACEPTADA (con veredicto propio igual) -> válida;
-    RECHAZADA o DISPUTA -> pendiente de desempate en la misma clase: ni cobra ni multa todavía;
+  * solo verificaciones de otra clase: un voto por dueño; más ACEPTADAS que RECHAZADAS/DISPUTAS -> válida;
+    si no (empate o ganan los rechazos) -> pendiente de desempate en la misma clase: ni cobra ni multa todavía;
   * sin verificaciones -> pendiente.
 - Solo cuentan registros con firma válida de nodos conocidos.
 - Respuestas fuera de la muestra: válidas.
@@ -225,10 +225,17 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
                 decision = "falta"
             elif any(v["resultado"] == "ACEPTADA" for v in misma):
                 decision = "valida"
-            elif any(v["resultado"] == "ACEPTADA" for v in vs) and not any(v["resultado"] != "ACEPTADA" for v in vs):
-                decision = "valida"
             else:
-                decision = "pendiente"
+                # 22 dic: solo verificaciones de otra clase. Un voto por dueño (si el mismo dueño acepta y rechaza, cuenta
+                # su rechazo); válida si las ACEPTADAS superan a las demás. Antes bastaba una RECHAZADA o DISPUTA para dejarla
+                # pendiente para siempre aunque hubiera 4 aceptadas (p. ej. un verificador con app vieja). Es simétrico: si
+                # ganan los rechazos o hay empate, sigue pendiente; una clase distinta nunca multa.
+                votos = {}
+                for v in vs:
+                    d = dueno(v["clave_publica"])
+                    votos[d] = "ACEPTADA" if v["resultado"] == "ACEPTADA" and votos.get(d, "ACEPTADA") == "ACEPTADA" else "NO"
+                si = sum(1 for x in votos.values() if x == "ACEPTADA")
+                decision = "valida" if si > len(votos) - si else "pendiente"
         elif muestra:
             ep0, faro0 = origen.get(rid) or [epoca, faro]
             origen[rid] = [ep0, faro0]
