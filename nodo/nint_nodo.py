@@ -1197,6 +1197,9 @@ class Nodo:
             lote_v = nl.lote_de(fila) if hasattr(nl, "lote_de") else None
             if hasattr(nl, "por_id") and fila["lote"].get("id") not in nl.por_id():
                 return None   # lote que este nodo aún no conoce (lista más vieja): no puede opinar
+            k, lote_c = fila["lote"].get("k"), nl.por_id().get(fila["lote"].get("id")) if hasattr(nl, "por_id") else None
+            if lote_c and type(k) is int and k >= len(nl.casos(lote_c, fila.get("clave_publica"))):
+                return None   # el lote creció (más por_nodo o más historias) y esta lista es más vieja: no puede opinar
             if nl.caso_de(fila) is None:
                 motivos.append("no es un caso del lote")
             elif lote_v and lote_v.get("vivo"):   # diálogo en vivo: cada turno previo también tiene que ser del modelo
