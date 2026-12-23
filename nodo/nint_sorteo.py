@@ -54,7 +54,7 @@ v0.5 (11 dic, red definitiva; activa con panel=True):
 Uso: python3 nint_sorteo.py --faro HEX --nodos nodos.json --modelos modelos.json DIR... > resumen.json
   nodos.json: {"<clave_publica>": {"prestado": true|false}, ...}
 """
-import argparse, hashlib, json, sys
+import argparse, hashlib, json, re, sys
 from pathlib import Path
 
 from nint_nodo import firma_valida   # Ed25519 sobre el JSON canónico sin "firma"
@@ -159,9 +159,30 @@ def asignado(faro: str, rid: str, elegibles: list, intento: int):
     return orden[intento % len(orden)]
 
 
+HORA_REVISION = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
+
+
+def ultimas(vs: list, hasta: str | None = None) -> list:
+    """De cada nodo, solo sus revisiones del día más reciente (la hora la pone el nodo con día y 00:00:00; si el mismo día
+    acepta y rechaza, se quedan las dos y decide la regla de siempre). 23 dic: un rechazo hecho con un comprobador que
+    fallaba (distancia 99, PR 126) bloqueaba la respuesta para siempre aunque el mismo nodo la aceptara después. Simétrico:
+    también una aceptación vieja cede ante un rechazo nuevo. Una hora mal escrita o posterior a `hasta` (el cierre de la
+    época) cuenta como la más antigua: nadie puede fijar su voto con una fecha futura."""
+    def cuando(v):
+        h = v.get("hora")
+        if not isinstance(h, str) or not HORA_REVISION.fullmatch(h) or (hasta is not None and h > hasta):
+            return ""
+        return h[:10]
+    ultimo = {}
+    for v in vs:
+        k = v.get("clave_publica")
+        ultimo[k] = max(ultimo.get(k, ""), cuando(v))
+    return [v for v in vs if cuando(v) == ultimo[v.get("clave_publica")]]
+
+
 def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, modelos: dict, forzadas=frozenset(),
              min_clase: int = 1, epoca: int = 0, origen=None, retenidas=frozenset(), duenos=None,
-             panel: bool = False, prestamos=None, sin_multa=frozenset()) -> dict:
+             panel: bool = False, prestamos=None, sin_multa=frozenset(), ultima_revision: bool = False, hasta: str | None = None) -> dict:
     """forzadas: respuestas que quedaron pendientes en la muestra de una época anterior: siguen en la
     muestra aunque el faro nuevo no las elija (si no, bastaría esperar a otra época para librarse).
     min_clase >= 2 activa la v0.4.3; origen: id -> [época, faro] en que entró en la muestra;
@@ -170,7 +191,10 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
     panel: v0.5, una clase sin quórum se revisa con un panel mixto de 3 (ver arriba);
     prestamos: papeles y asignaciones de préstamo ya validados (nint_prestamo.validos), solo en la red definitiva: la U de
     una respuesta partida válida se reparte entre coordinador y prestadores. None = sin reparto (piloto).
-    sin_multa: respuestas (lotes dirigidos) que se pagan si se validan pero nunca se multan ni van a escalada."""
+    sin_multa: respuestas (lotes dirigidos) que se pagan si se validan pero nunca se multan ni van a escalada.
+    ultima_revision: de cada nodo verificador cuentan solo sus revisiones más recientes de cada respuesta (ver ultimas, con
+    hasta = cierre de la época); y una respuesta arrastrada de épocas anteriores (forzadas) solo se multa si nadie la acepta y
+    la rechazan dos dueños distintos de su clase (si no, decide la mayoría de su clase o sigue pendiente)."""
     origen = dict(origen or {})
     v043 = min_clase >= 2
     dueno = (lambda k: duenos.get(k) or k) if duenos is not None else (lambda k: k)
@@ -216,12 +240,25 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
             # de los diálogos (nint_nodo con "medida_dialogos": 1), acepten o rechacen. Las de antes medían el máximo
             # sobre miles de tokens y rechazaban casi todo entre equipos distintos. Simétrico, para que no sirva de trampa.
             vs = [v for v in vs if v.get("medida_dialogos") == MEDIDA_DIALOGOS]
+        if ultima_revision:   # después del filtro de medida, para que una revisión que no cuenta no borre una que sí
+            vs = ultimas(vs, hasta)
         misma = [v for v in vs if clase_base(v.get("clase_hw")) == clase]
         if not v043:   # v0.4.2: solo cuenta quien puede correr el modelo; misma clase = misma clase_hw exacta
             vs = [v for v in vs if v.get("clave_publica") in cap[r["modelo"]]]
             misma = [v for v in vs if v.get("clase_hw") == r.get("clase_hw")]
         if muestra and not v043:
-            if any(v["resultado"] == "RECHAZADA" for v in misma):
+            no_misma = {dueno(v["clave_publica"]) for v in misma if v["resultado"] == "RECHAZADA"}
+            si_misma = {dueno(v["clave_publica"]) for v in misma if v["resultado"] == "ACEPTADA"}
+            if ultima_revision and rid in forzadas and no_misma:
+                # 23 dic: lo arrastrado de épocas anteriores se revisa otra vez (nodos con pendientes primero); un rechazo
+                # suelto de su clase no basta para multar trabajo viejo que otros aceptan. Simétrico.
+                if len(no_misma) >= 2 and not any(v["resultado"] == "ACEPTADA" for v in vs):
+                    decision = "falta"
+                elif len(si_misma - no_misma) > len(no_misma):
+                    decision = "valida"
+                else:
+                    decision = "pendiente"
+            elif any(v["resultado"] == "RECHAZADA" for v in misma):
                 decision = "falta"
             elif any(v["resultado"] == "ACEPTADA" for v in misma):
                 decision = "valida"
