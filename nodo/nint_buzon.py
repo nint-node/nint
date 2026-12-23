@@ -30,6 +30,8 @@ firmado por la clave del nodo, y cada nodo y cada firmante vuelve a comprobar la
   POST /v1/trabajo                   {"id","refund":nint1…,"minimo"}: un laboratorio registra un trabajo
   GET  /v1/trabajo/<id>?refund=nint1…   la caja (dirección sin clave) donde pagar ese trabajo
   GET  /v1/generador                 estado del generador de pruebas de las últimas épocas (faro + historia)
+  GET  /v1/codigo/pendiente          versión del código lista para firmar (nint_publicar.py) y la publicada
+  POST /v1/codigo/firma              {"llave","firma","serie","sumas_sha256"}: firma de una llave de código (nint_cofirma.py)
   POST /v1/tesoreria                 propuesta o voto de tesorería firmado por un nodo admitido
   GET  /v1/tesoreria                 propuestas que ya entraron en alguna época liquidada
   POST /v1/delegacion                {"tipo":"delegacion","node","delegado","hora","sig"}: quién vota por mí si no voto
@@ -408,6 +410,19 @@ class Buzon:
             f.write_text(json.dumps(fila))
         return 200, {"estado": "registrado", "caja": cl.caja(fila["id"], fila["refund"]),
                      "nota": "paga a la caja desde cualquier cartera; si no se hace en 30 días, se devuelve"}
+
+    def publicados(self) -> set:
+        """Nombres de la lista firmada que se sirve hoy (los publica nint_publicar desde GitHub): se pueden bajar
+        aunque no estén en DISTRIBUIDOS, porque cada nodo comprueba su huella firmada."""
+        import nint_codigo_firmado as F
+        f = Path(self.conf.get("archivos", "/nonexistent")) / "SHA256SUMS"
+        try:
+            clave = f.stat().st_mtime
+        except OSError:
+            return set()
+        if getattr(self, "_publicados", (None,))[0] != clave:
+            self._publicados = (clave, set(F.leer_sumas(f.read_bytes())))
+        return self._publicados[1]
 
     def propuestas(self) -> dict:
         ep = self.epocas()
@@ -987,11 +1002,14 @@ def manejador(b: Buzon):
             if (len(partes) == 1 and partes[0] in atajos) or (len(partes) == 2 and partes[0] == "archivos"):
                 nombre = atajos.get(partes[0], partes[-1])
                 carpeta = Path(b.conf.get("archivos", "/nonexistent"))
-                if nombre in DISTRIBUIDOS and (carpeta / nombre).is_file():
+                if (nombre in DISTRIBUIDOS or nombre in b.publicados()) and (carpeta / nombre).is_file():
                     return self.responder(200, crudo=(carpeta / nombre).read_bytes())
                 return self.responder(404, {"error": "no existe"})
             if partes == ["v1", "red"]:
                 return self.responder(200, b.red())
+            if partes == ["v1", "codigo", "pendiente"] and b.conf.get("codigo"):
+                import nint_publicar
+                return self.responder(200, nint_publicar.pendiente(b.conf))
             if partes[:2] == ["v1", "epocas"] and b.epocas() is not None:
                 ep = b.epocas()
                 if len(partes) == 2:
@@ -1086,6 +1104,14 @@ def manejador(b: Buzon):
                 except ValueError:
                     return self.responder(400, {"error": "JSON no válido"})
                 return self.responder(*b.trabajo(d if isinstance(d, dict) else {}))
+            if self.path == "/v1/codigo/firma" and b.conf.get("codigo"):
+                try:
+                    d = json.loads(cuerpo)
+                except ValueError:
+                    return self.responder(400, {"error": "JSON no válido"})
+                import nint_publicar
+                with b.cerrojo:
+                    return self.responder(*nint_publicar.recibir_firma(b.conf, d if isinstance(d, dict) else {}))
             if self.path == "/v1/tesoreria":
                 try:
                     d = json.loads(cuerpo)
