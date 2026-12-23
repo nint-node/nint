@@ -1327,6 +1327,31 @@ def reabrir_tras_actualizar():
         log(f"RegisterApplicationRestart: {type(exc).__name__}: {exc}")
 
 
+PRUEBAS_FALLOS_MAX = GPU_FALLOS_MAX + 1   # rondas seguidas con error antes de decirlo (con tarjeta, tras probar sin ella)
+
+
+def resultado_pruebas(antes) -> None:
+    """Qué dejó la última ronda de nint_nodo (datos/estado.json, "ultimo_ciclo"): trabajo hecho, falta de memoria
+    libre o un error. La ventana lo enseña; antes decía «Trabajando» y cambiaba la hora aunque no se hiciera nada.
+    antes: el "ultimo_ciclo" de antes de la ronda (si no cambió, la ronda se cortó o no llegó a escribir)."""
+    u = (leer_json(DATOS / "estado.json", None) or {}).get("ultimo_ciclo")
+    if not isinstance(u, dict) or u == antes:
+        return
+    hechas = int(u.get("verificadas") or 0) + int(u.get("generadas") or 0)
+    if u.get("error") and not hechas:
+        poner_estado(pruebas_fallos=int(leer_estado().get("pruebas_fallos") or 0) + 1,
+                     pruebas_error=str(u["error"])[-300:], sin_memoria=None)
+        return
+    mem = u.get("sin_memoria") if isinstance(u.get("sin_memoria"), dict) else None
+    poner_estado(pruebas_fallos=0, pruebas_error=None, sin_memoria=mem, **({"ultimo_trabajo": ahora()} if hechas else {}))
+
+
+def ultimo_trabajo(e: dict):
+    """Hora de la última ronda que de verdad hizo algo. Versiones anteriores no la guardaban: vale la de la última
+    ronda si el nodo ya tiene trabajo hecho."""
+    return e.get("ultimo_trabajo") or (e.get("ultimo_ciclo") if e.get("pruebas_total") or e.get("revisiones") else None)
+
+
 def ciclo():
     if (DATOS / "trasladado.json").exists():           # el nodo funciona ahora en otro equipo (Copia y traspaso)
         parar_presta()
@@ -1351,9 +1376,10 @@ def ciclo():
                            ("upload", ("nint_enlace.py", "--url", URL, "sincronizar"))):
             if paso == "tests" and memoria_justa() and prestando_ahora(DATA):
                 log("prestando memoria con 8 GB: esta ronda no hace pruebas (no caben las dos cosas)")
-                poner_estado(paso="lending", paso_desde=ahora())
+                poner_estado(paso="lending", paso_desde=ahora(), sin_memoria=None)
                 continue
             poner_estado(paso=paso, paso_desde=ahora())  # la ventana dice qué está haciendo de verdad
+            antes = (leer_json(DATOS / "estado.json", None) or {}).get("ultimo_ciclo") if paso == "tests" else None
             try:
                 r = py(C / args[0], "--config", CONF, *args[1:], salida=f,
                        timeout=RONDA_MAX if paso == "tests" else None)
@@ -1364,6 +1390,8 @@ def ciclo():
                 poner_estado(ronda_cortada=ahora())
                 cortada = True
                 continue
+            if paso == "tests":
+                resultado_pruebas(antes)
             if args[0] == "nint_nodo.py" and gpu_activa():   # ¿la tarjeta gráfica da errores aquí?
                 n = 0 if r.returncode == 0 else int(leer_estado().get("gpu_fallos") or 0) + 1
                 poner_estado(gpu_fallos=n)
@@ -1404,6 +1432,8 @@ def ciclo():
     poner_estado(paso=None)
     if not red_ok and alta == "offline":
         raise Fallo("network", "no se pudo hablar con la red")
+    if int(leer_estado().get("pruebas_fallos") or 0) >= PRUEBAS_FALLOS_MAX:
+        raise Fallo("tests", leer_estado().get("pruebas_error") or "")
     if cortada:                                         # no cuenta como ronda terminada
         poner_estado(fase="waiting", error=None, error_detalle=None)
     else:
@@ -1769,6 +1799,12 @@ TEXTOS = {
         "err_download": "The AI model couldn't be downloaded. NINT will try again by itself.",
         "err_network": "Can't reach the NINT network. Your work is kept and sent when it comes back.",
         "err_prepare": "The node couldn't get ready. NINT will try again by itself.",
+        "none_yet": "Last run: none yet",
+        "err_tests": "The tests are failing on this computer. Restart it; if it keeps happening, copy the diagnostics and send them to us.",
+        "no_memory": "Waiting for free memory", "chip_wait": "WAITING",
+        "sub_no_memory": "This computer has {a} GB of memory free and NINT needs about {b} GB. Close a program or some browser tabs: it continues by itself.",
+        "sub_no_memory_wait": "Your programs need the memory now. NINT tries again by itself in about {m} min.",
+        "sub_no_memory_cut": "Your programs need the memory now. NINT tries again by itself soon.",
         "err_other": "Something went wrong in the last run. NINT will try again by itself.",
         "moved": "Running on another computer", "backup": "Backup and transfer…",
         "waiting_node": "Waiting for your node",
@@ -1847,6 +1883,12 @@ TEXTOS = {
         "err_download": "No se pudo descargar el modelo de IA. NINT lo volverá a intentar solo.",
         "err_network": "No se puede hablar con la red NINT. Tu trabajo se guarda y se envía cuando vuelva.",
         "err_prepare": "El nodo no pudo prepararse. NINT lo volverá a intentar solo.",
+        "none_yet": "Último trabajo: todavía ninguno",
+        "err_tests": "Las pruebas fallan en este equipo. Reinícialo; si sigue pasando, copia el diagnóstico y envíanoslo.",
+        "no_memory": "Esperando memoria libre", "chip_wait": "EN ESPERA",
+        "sub_no_memory": "Este equipo tiene {a} GB de memoria libre y NINT necesita unos {b} GB. Cierra algún programa o pestañas del navegador: sigue solo.",
+        "sub_no_memory_wait": "Tus programas necesitan la memoria ahora. NINT lo vuelve a intentar solo en unos {m} min.",
+        "sub_no_memory_cut": "Tus programas necesitan la memoria ahora. NINT lo vuelve a intentar solo en un rato.",
         "err_other": "Algo falló en el último trabajo. NINT lo volverá a intentar solo.",
         "moved": "Funciona en otro equipo", "backup": "Copia y traspaso…",
         "waiting_node": "Esperando tu nodo",
@@ -1897,6 +1939,28 @@ def modelo_legible(nombre: str) -> tuple[str, str | None]:
 
 MESES = {"en": "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(),
          "es": "ene feb mar abr may jun jul ago sep oct nov dic".split()}
+
+
+def memoria_en_espera(e: dict, fase: str):
+    """Datos de «falta memoria» si la última ronda no hizo nada por eso. Mientras empieza la siguiente (unos
+    segundos) se sigue diciendo, para que el título no salte; si la ronda pasa de un minuto, es que sí trabaja."""
+    m = e.get("sin_memoria")
+    if not isinstance(m, dict) or fase not in ("waiting", "working") or e.get("alta") == "pending":
+        return None
+    if fase == "working" and e.get("paso") == "tests":
+        desde = a_local(e.get("paso_desde"))
+        if desde and (dt.datetime.now().astimezone() - desde).total_seconds() > 60:
+            return None
+    return m
+
+
+def texto_memoria(m: dict, T, idioma: str) -> str:
+    if m.get("espera_min"):
+        return T("sub_no_memory_wait").format(m=m["espera_min"])
+    if m.get("libre_gb") is None or m.get("necesita_gb") is None:
+        return T("sub_no_memory_cut")
+    a, b = (f"{float(m[k]):.1f}" for k in ("libre_gb", "necesita_gb"))
+    return T("sub_no_memory").format(a=a.replace(".", ",") if idioma == "es" else a, b=b.replace(".", ",") if idioma == "es" else b)
 
 
 def fecha_corta(t: dt.datetime, idioma: str) -> str:
@@ -2005,7 +2069,7 @@ def ventana():
         w["sub"] = etiqueta(der, "", 10, GRIS, wraplength=360, justify="left"); w["sub"].pack(anchor="w", pady=(2, 0))
         w["calma"] = etiqueta(der, "", 9, ORO_SUAVE, wraplength=360, justify="left"); w["calma"].pack(anchor="w", pady=(6, 0))
         w["modelo"] = etiqueta(der, "", 10, ORO, wraplength=360, justify="left"); w["modelo"].pack(anchor="w", pady=(10, 0))
-        w["ultimo"] = etiqueta(der, "", 9, TENUE); w["ultimo"].pack(anchor="w", pady=(3, 0))
+        w["ultimo"] = etiqueta(der, "", 9, TENUE, wraplength=360, justify="left"); w["ultimo"].pack(anchor="w", pady=(3, 0))
         # «Mi nodo en nint.ch» a la vista (Sebastian, 19 dic): antes solo estaba dentro de Detalles.
         w["mi_nodo"] = etiqueta(der, T("account_web") + "  →", 10, ORO, cursor="hand2"); w["mi_nodo"].pack(anchor="w", pady=(10, 0))
         w["mi_nodo"].bind("<Button-1>", lambda _e: abrir_mi_nodo())
@@ -2356,8 +2420,11 @@ def ventana():
         titulo = T(fase)
         if fase == "working" and not e.get("ciclo_ok") and not e.get("pruebas_total"):
             titulo = T("first_run")                    # nunca terminó una ronda: no se dice «Trabajando»
+        mem = memoria_en_espera(e, fase)
+        if mem:                                        # no cabe ni el modelo pequeño: se dice, y qué hacer
+            titulo = T("no_memory")
         w["fase"].config(text=titulo, fg=ROJO if fase == "error" else BLANCO)
-        ct, cc = chip_fase(fase)
+        ct, cc = (T("chip_wait"), ORO) if mem else chip_fase(fase)
         if st.get("chip") != (ct, cc):
             st["chip"] = (ct, cc)
             w["chip"].config(text="●  " + ct, estilo=E.estilo_chip(PANEL, cc))
@@ -2382,8 +2449,10 @@ def ventana():
         elif fase == "starting":
             h = a_local(e.get("hasta"))
             sub = sub.format(h=h.strftime("%H:%M") if h else "…")
+        if mem:
+            sub = texto_memoria(mem, T, ajustes()["idioma"])
         w["sub"].config(text=sub)
-        w["calma"].config(text="" if fase in ("paused", "error", "moved", "waiting_node") else T("calm"))
+        w["calma"].config(text="" if fase in ("paused", "error", "moved", "waiting_node") else T("calm") if not mem else "")
         if time.time() - st.get("mods_t", 0) > 600:      # la lista de la red cambia sola: se relee cada 10 min
             st["mods"] = [modelo_legible(n) for n in modelos_auditados()]; st["mods_t"] = time.time()
         if time.time() - st.get("presta_t", 0) > 30:
@@ -2393,8 +2462,8 @@ def ventana():
         if st.get("prestando") and st.get("modelo_partido"):   # modelo grande repartido entre nodos (p. ej. Qwen 4)
             txt = (txt + "\n" if txt else "") + "✦ " + T("lend_audit").format(m=st["modelo_partido"])
         w["modelo"].config(text=txt)
-        ult = a_local(e.get("ultimo_ciclo"))
-        w["ultimo"].config(text=T("last_run").format(h=fecha_corta(ult, ajustes()["idioma"])) if ult else T("never"))
+        ult = a_local(ultimo_trabajo(e))
+        w["ultimo"].config(text=T("last_run").format(h=fecha_corta(ult, ajustes()["idioma"])) if ult else T("none_yet") if e.get("ultimo_ciclo") else T("never"))
         for k, campo in (("today", "pruebas_hoy"), ("total", "pruebas_total"), ("checks", "revisiones"), ("nodes", "nodos_red")):
             v = e.get(campo)
             w["n_" + k].config(text=f"{v:,}".replace(",", " ") if isinstance(v, int) else "–")

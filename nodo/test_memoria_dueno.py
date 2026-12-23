@@ -10,23 +10,26 @@ import nint_entrena as ne
 
 class Equipo:
     """Simula un equipo: justo o no, y cuánta memoria libre le queda."""
-    def __init__(self, justo=True, libre=6.0):
-        self.justo, self.libre = justo, libre
+    def __init__(self, justo=True, libre=6.0, quieto=None):
+        self.justo, self.libre, self.quieto = justo, libre, quieto
 
     def __enter__(self):
-        self.orig = nn.equipo_justo, nn.libre_real_gb
+        self.orig = nn.equipo_justo, nn.libre_real_gb, nn.sin_usar_s
+        nn.sin_usar_s = lambda: self.quieto
         nn.equipo_justo = lambda total=None: self.justo
         nn.libre_real_gb = lambda: self.libre
         return self
 
     def __exit__(self, *a):
-        nn.equipo_justo, nn.libre_real_gb = self.orig
+        nn.equipo_justo, nn.libre_real_gb, nn.sin_usar_s = self.orig
 
 
 def nodo(d: Path):
     n = object.__new__(nn.Nodo)
     n.nombre, n.dir, n.estado, n.estado_path = "yo", d, {}, d / "estado.json"
-    modelos = json.loads((Path(__file__).parent / "modelos.json").read_text())["modelos"]
+    # los que audita un equipo de 8 GB (sin el modelo partido ni el que solo entra con lotes)
+    modelos = [m for m in json.loads((Path(__file__).parent / "modelos.json").read_text())["modelos"]
+               if m.get("min_ram_gb", 0) <= 8]
     n.cfg = {"modelos": modelos}
     n.motor_local = False
     huellas = {m["nombre"]: {k: m[k] for k in ("pesos_sha256", "plantilla_sha256", "sistema_sha256")} for m in modelos}
@@ -57,8 +60,65 @@ class TestModelos(unittest.TestCase):
         self.assertIn("se salta esta ronda", (d / "registro.jsonl").read_text())
 
     def test_casi_sin_memoria_ninguno(self):
-        with Equipo(libre=2.5):
-            self.assertEqual(nodo(Path(tempfile.mkdtemp())).modelos_listos(), [])
+        n = nodo(Path(tempfile.mkdtemp()))
+        with Equipo(libre=2.2):
+            self.assertEqual(n.modelos_listos(), [])
+        self.assertEqual(n.sin_memoria, {"libre_gb": 2.2, "necesita_gb": 2.4})   # lo que dice la ventana
+
+    def test_ocho_gb_con_el_navegador_abierto_trabaja_con_el_pequeno(self):   # 23 dic: antes pedía 3,4 GB
+        n = nodo(Path(tempfile.mkdtemp()))
+        with Equipo(libre=2.6):
+            self.assertEqual([m["nombre"] for m in n.modelos_listos()], ["qwen2.5:1.5b-instruct"])
+        self.assertIsNone(n.sin_memoria)
+        with Equipo(libre=1.1):                         # con el modelo ya cargado no se corta sola
+            self.assertFalse(n.memoria_corta())
+        with Equipo(libre=0.45):
+            self.assertTrue(n.memoria_corta())
+
+    def test_dueno_ausente_menos_margen_y_al_volver_se_suelta(self):
+        n = nodo(Path(tempfile.mkdtemp()))
+        with Equipo(libre=2.1, quieto=60):
+            self.assertEqual(n.modelos_listos(), [])
+        with Equipo(libre=2.1, quieto=nn.AUSENTE_S):
+            self.assertEqual(len(n.modelos_listos()), 1)
+        with Equipo(libre=0.45, quieto=3600):
+            self.assertFalse(n.memoria_corta())
+        with Equipo(libre=0.45, quieto=2):
+            self.assertTrue(n.memoria_corta())
+
+    def test_suelta_su_propio_modelo_antes_de_medir(self):
+        n, eq, pedidos = nodo(Path(tempfile.mkdtemp())), Equipo(libre=1.6), []
+
+        def llamar(ruta, datos=None, timeout=0):
+            if ruta == "/api/ps":
+                return {"models": [{"name": "qwen2.5:1.5b-instruct"}, {"name": "modelo-del-dueno"}]}
+            pedidos.append(datos); eq.libre += 1.4
+        n.ollama.llamar = llamar
+        orig, nn.time.sleep = nn.time.sleep, lambda s: None
+        try:
+            with eq:
+                self.assertEqual(len(n.modelos_listos()), 1)
+        finally:
+            nn.time.sleep = orig
+        self.assertEqual(pedidos, [{"model": "qwen2.5:1.5b-instruct", "keep_alive": 0}])   # el del dueño no se toca
+
+    def test_el_4b_sigue_dejando_dos_gb_aunque_no_haya_nadie(self):
+        with Equipo(libre=4.5, quieto=3600):
+            self.assertEqual(len(nodo(Path(tempfile.mkdtemp())).modelos_listos()), 1)
+
+    def test_el_ciclo_apunta_que_falta_memoria(self):
+        d = Path(tempfile.mkdtemp())
+        nn.crear_clave(d / "clave.pem")
+        n = nodo(d)
+        n.ollama.version = lambda: "0.40.21"
+        n.casos = []
+        n.usar_ollama_propio = n.preparar_motor = lambda r: None
+        n.motor_nombre = None
+        n.evolucionar_motor = lambda c, r: None
+        with Equipo(libre=1.5):
+            r = n.ciclo()
+        self.assertNotIn("error", r)
+        self.assertEqual(r["sin_memoria"], {"libre_gb": 1.5, "necesita_gb": 2.4})
 
     def test_equipo_grande_o_mac_como_antes(self):
         with Equipo(justo=False, libre=0.5):
