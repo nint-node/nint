@@ -61,6 +61,7 @@ from nint_nodo import firma_valida   # Ed25519 sobre el JSON canónico sin "firm
 
 F_MUESTRA = 50_000          # f = 0.05 en millonésimas
 MULTA_NORMAL, MULTA_COMPLETO = 29, 1
+MULTA_PILOTO = 21          # reglas v0.4.2 (min_clase 1): la que corre hoy en el piloto y en el arranque de la red definitiva
 ESPERA = 24                 # épocas sin veredicto del verificador asignado antes de pasar al siguiente
 PANEL = 3                   # v0.5: revisores de un panel mixto (clase con menos de min_clase dueños)
 
@@ -90,6 +91,9 @@ def p_tokens_de(fila: dict, plantilla: str) -> int:
 
 def en_muestra(faro: str, rid: str) -> bool:
     return h("NINT-MUESTRA-1", faro, rid) % 10**6 < F_MUESTRA
+
+
+MEDIDA_DIALOGOS = 1   # versión de la medida de diálogos en vivo que cuenta en los lotes (nint_nodo, "medida_dialogos")
 
 
 def clase_base(c) -> str:
@@ -157,7 +161,7 @@ def asignado(faro: str, rid: str, elegibles: list, intento: int):
 
 def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, modelos: dict, forzadas=frozenset(),
              min_clase: int = 1, epoca: int = 0, origen=None, retenidas=frozenset(), duenos=None,
-             panel: bool = False, prestamos=None) -> dict:
+             panel: bool = False, prestamos=None, sin_multa=frozenset()) -> dict:
     """forzadas: respuestas que quedaron pendientes en la muestra de una época anterior: siguen en la
     muestra aunque el faro nuevo no las elija (si no, bastaría esperar a otra época para librarse).
     min_clase >= 2 activa la v0.4.3; origen: id -> [época, faro] en que entró en la muestra;
@@ -165,7 +169,8 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
     duenos: clave -> cuenta de cobro (ver duenos_de); None = sin regla de mismo dueño;
     panel: v0.5, una clase sin quórum se revisa con un panel mixto de 3 (ver arriba);
     prestamos: papeles y asignaciones de préstamo ya validados (nint_prestamo.validos), solo en la red definitiva: la U de
-    una respuesta partida válida se reparte entre coordinador y prestadores. None = sin reparto (piloto)."""
+    una respuesta partida válida se reparte entre coordinador y prestadores. None = sin reparto (piloto).
+    sin_multa: respuestas (lotes dirigidos) que se pagan si se validan pero nunca se multan ni van a escalada."""
     origen = dict(origen or {})
     v043 = min_clase >= 2
     dueno = (lambda k: duenos.get(k) or k) if duenos is not None else (lambda k: k)
@@ -181,7 +186,8 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
             verifs.setdefault(v.get("respuesta_sha256"), []).append(v)
     clases = clases_de(nodos, por_id.values(), [v for vs in verifs.values() for v in vs]) if v043 else {}
     todas_v = [v for vs in verifs.values() for v in vs]
-    cap = {n: capaces(m, nodos, por_id.values(), todas_v) for n, m in modelos.items()} if v043 else {}
+    cap = ({n: capaces(m, nodos, por_id.values(), todas_v) for n, m in modelos.items()} if v043 else
+           {n: capaces(dict(m, nombre=n), nodos, por_id.values(), todas_v) for n, m in modelos.items()})
 
     credits, fines, estado, activos = {}, {}, {}, set()
     for rid in sorted(por_id):
@@ -189,18 +195,31 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
         autor, m = r["clave_publica"], modelos[r["modelo"]]
         u = unidades(m["config"], p_tokens_de(r, m["plantilla"]), len(r.get("tokens", [])))
         completo = bool(nodos[autor].get("prestado"))
+        # Red definitiva: una respuesta del modelo partido se comprueba siempre antes de pagarse (muestreo completo). Espera
+        # sin plazo hasta que otro grupo partido la compruebe: nunca se pierde. No retiene el resto del trabajo.
+        partido = prestamos is not None and r.get("partido") is True
         clase = clase_base(r.get("clase_hw"))
         if v043 and duenos is not None:   # quórum por dueños distintos, no por nodos
             quorum = len({dueno(k) for k in clases.get(clase, ())} | {dueno(autor)}) >= min_clase
         else:
             quorum = len(clases.get(clase, ())) >= min_clase if v043 else True
-        muestra = completo or rid in forzadas or en_muestra(faro, rid) or not quorum
+        muestra = completo or partido or rid in forzadas or en_muestra(faro, rid) or not quorum
         if rid in retenidas:   # ya decidida válida en su época: solo espera a que se libere el nodo
             muestra = False
         decision, verificador = "valida", None
+        if partido and muestra:
+            origen.setdefault(rid, [epoca, faro])
         vs = [v for v in verifs.get(rid, []) if v.get("clave_publica") != autor and v.get("clave_publica") in nodos
               and dueno(v.get("clave_publica")) != dueno(autor)]
+        if isinstance(r.get("lote"), dict) and r.get("turnos"):
+            # 22 dic: diálogo en vivo de un lote dirigido. Solo cuentan las verificaciones hechas con la medida por partes
+            # de los diálogos (nint_nodo con "medida_dialogos": 1), acepten o rechacen. Las de antes medían el máximo
+            # sobre miles de tokens y rechazaban casi todo entre equipos distintos. Simétrico, para que no sirva de trampa.
+            vs = [v for v in vs if v.get("medida_dialogos") == MEDIDA_DIALOGOS]
         misma = [v for v in vs if clase_base(v.get("clase_hw")) == clase]
+        if not v043:   # v0.4.2: solo cuenta quien puede correr el modelo; misma clase = misma clase_hw exacta
+            vs = [v for v in vs if v.get("clave_publica") in cap[r["modelo"]]]
+            misma = [v for v in vs if v.get("clase_hw") == r.get("clase_hw")]
         if muestra and not v043:
             if any(v["resultado"] == "RECHAZADA" for v in misma):
                 decision = "falta"
@@ -265,7 +284,12 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
         else:
             disputa = muestra and any(v.get("resultado") != "ACEPTADA" for v in verifs.get(rid, [])
                                       if v.get("clave_publica") != autor and dueno(v.get("clave_publica")) != dueno(autor))
-        estado[rid] = {"autor": autor, "u": u, "muestra": muestra, "completo": completo, "decision": decision, "disputa": disputa}
+        if rid in sin_multa:   # lote dirigido: un rechazo solo deja de pagarla
+            disputa = False
+            if decision == "falta":
+                decision = "anulada"
+        estado[rid] = {"autor": autor, "u": u, "muestra": muestra, "completo": completo, "decision": decision, "disputa": disputa,
+                       **({"partido": True} if partido else {})}
         if verificador:
             estado[rid]["verificador"] = verificador
         if prestamos is not None:
@@ -274,7 +298,7 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
             if w:
                 estado[rid]["reparto"] = w
     if v043:   # retención: un nodo con muestra pendiente no cobra nada hasta que se decida
-        con_pendiente = {e["autor"] for e in estado.values() if e["decision"] == "pendiente" and e["muestra"]}
+        con_pendiente = {e["autor"] for e in estado.values() if e["decision"] == "pendiente" and e["muestra"] and not e.get("partido")}
         for e in estado.values():
             if e["decision"] == "valida" and e["autor"] in con_pendiente:
                 e["decision"] = "retenida"
@@ -285,7 +309,7 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
                 credits[k] = credits.get(k, 0) + x
                 activos.add(k)
         elif e["decision"] == "falta":
-            fines[autor] = fines.get(autor, 0) + u * (MULTA_COMPLETO if e["completo"] else MULTA_NORMAL)
+            fines[autor] = fines.get(autor, 0) + u * (MULTA_COMPLETO if e["completo"] else MULTA_NORMAL if v043 else MULTA_PILOTO)
         if e["decision"] in ("valida", "pendiente", "retenida"):
             activos.add(autor)
     idle = sorted(n for n, d in nodos.items() if d.get("prestado") and n not in activos)

@@ -54,13 +54,13 @@ def main():
     pesos = {"cuentas": cuentas, "nodos": {}}
 
     # Tesorería votada: A propone pagar 5 NINT a una auditoría; en la época 2 votan A, B, C sí y D no.
-    prop = {"id": "auditoria-1", "node": pub(k["A"]), "to": "cosmos1qypqxpq9qcrsszg2pvxq6rs0zqg3yyc5lzv7xu",
+    prop = {"id": "auditoria-1", "node": pub(k["A"]), "to": "nint1qypqxpq9qcrsszg2pvxq6rs0zqg3yyc5z0q9n8",
             "amount_unint": 5_000_000, "memo": "auditoría de seguridad"}
     prop["sig"] = k["A"].sign(te.mensaje_propuesta(CHAIN, prop)).hex()
     votos_t = [{"tipo": "voto_tesoreria", "id": "auditoria-1", "node": pub(k[n]), "yes": n != "D",
                 "sig": k[n].sign(te.mensaje_voto(CHAIN, "auditoria-1", n != "D")).hex()} for n in "ABCD"]
     # Época 1: la respuesta en disputa abre la escalada.
-    LAB = "cosmos1qypqxpq9qcrsszg2pvxq6rs0zqg3yyc5lzv7xu"
+    LAB = "nint1qypqxpq9qcrsszg2pvxq6rs0zqg3yyc5z0q9n8"
     exp1, cp1, liq1 = E.construir(RED, None, [resp, verif], nodos, modelos, None, frozenset(), (), None, None,
                                   {"entradas": [], "pesos": pesos, "chain_id": CHAIN},
                                   {"entradas": [dict(prop, tipo="propuesta_tesoreria")], "chain_id": CHAIN},

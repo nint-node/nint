@@ -73,8 +73,8 @@ func relay(keyFile, packetFile, rpcURL string) error {
 	}
 	reg, err := codectypes.NewInterfaceRegistryWithOptions(codectypes.InterfaceRegistryOptions{
 		ProtoFiles: proto.HybridResolver,
-		SigningOptions: txsigning.Options{AddressCodec: address.NewBech32Codec("cosmos"),
-			ValidatorAddressCodec: address.NewBech32Codec("cosmosvaloper")},
+		SigningOptions: txsigning.Options{AddressCodec: address.NewBech32Codec(nint.Bech32Prefix),
+			ValidatorAddressCodec: address.NewBech32Codec(nint.Bech32Prefix + "valoper")},
 	})
 	if err != nil {
 		return err

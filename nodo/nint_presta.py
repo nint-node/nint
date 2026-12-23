@@ -197,6 +197,97 @@ def trozos_de(orden: dict) -> list:
     return out if 0 < len(out) <= 64 else []
 
 
+# ---------- papel del préstamo (red definitiva, nint_prestamo.py) ----------
+
+def _pesos_sha(m: dict) -> str:
+    sh = [p["sha256"] for p in partes_modelo(m)]
+    return sh[0] if len(sh) == 1 else hashlib.sha256(":".join(sh).encode()).hexdigest()
+
+
+def datos_papel(o: dict | None, pub: str) -> dict | None:
+    """Lo que puede decir el papel de quien presta, sacado de la orden publicada (presta.json): a qué coordinador,
+    qué modelo, cuánta memoria le asignó (la del trozo con su puerto), cuánta pone el coordinador y hasta cuándo.
+    None si pub no presta ahora a un coordinador de esa orden. Lo usan quien presta (para firmar) y el buzón (para
+    aceptar), así que los dos ven lo mismo."""
+    try:
+        if not isinstance(o, dict) or not o.get("activo", True):
+            return None
+        pr = o.get("prestamistas") or {}
+        mia = pr.get(pub)
+        if not isinstance(mia, dict) or mia.get("papel") == "coordinador" or mia.get("atacante"):
+            return None
+        puerto = int(mia["puerto"])
+        for c, x in sorted(pr.items()):
+            if c == pub or not isinstance(x, dict) or x.get("papel") != "coordinador" or not modelo_valido(x.get("modelo")):
+                continue
+            gb = [int(z["memoria_gb"]) for z in x.get("trozos") or [] if isinstance(z, dict) and int(z.get("puerto", -1)) == puerto]
+            if gb and gb[0] > 0:
+                return {"coordinador": c, "pesos_sha256": _pesos_sha(x["modelo"]), "memoria_gb": gb[0],
+                        "memoria_coordinador_gb": int(x.get("memoria_local_gb", 0)),
+                        "hasta": int(min(float(mia["hasta"]), float(x["hasta"])))}
+    except (KeyError, TypeError, ValueError):
+        return None
+    return None
+
+
+def prestando(config: Path) -> bool:
+    """Este equipo está prestando ahora (lo dice estado.json): solo entonces se mira el papel."""
+    try:
+        e = json.loads((_dir(config) / "presta" / "estado.json").read_text())
+        return bool(e.get("prestando"))   # si coordina, datos_papel no da nada
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def firmar_papel(config: Path, o: dict | None, url: str, abrir=None) -> str:
+    """Quien presta firma con la llave de su nodo el papel de este préstamo y lo manda al buzón, una vez por reparto
+    (si cambia el reparto, uno nuevo). Solo si el buzón dice que la red paga el modelo partido (/v1/red
+    "pago_partido"); un buzón viejo no lo dice y aquí no pasa nada. Nunca estorba al préstamo: cualquier fallo deja
+    el papel apuntado y se reintenta el mismo en el ciclo siguiente.
+    Devuelve "no_paga", "nada" (no presta ahora), "igual" (ya enviado), "enviado" o "reintentar"."""
+    abrir = abrir or (lambda req: urllib.request.urlopen(req, timeout=30))
+    url = url.rstrip("/")
+    from nint_nodo import cargar_clave, publica
+    import nint_prestamo as prm
+    clave = cargar_clave(_dir(config) / "clave.pem")
+    que = datos_papel(o, publica(clave))
+    if que is None or que["hasta"] <= ahora():   # sin préstamo no se pregunta nada al buzón
+        return "nada"
+    try:
+        with abrir(urllib.request.Request(url + "/v1/red", headers={"User-Agent": "nint-nodo"})) as r:
+            red = json.loads(r.read(4 * 2 ** 20))
+    except Exception:
+        return "reintentar"
+    if red.get("pago_partido") is not True or not red.get("network"):
+        return "no_paga"
+    f = _d(config) / "papel.json"
+    try:
+        guardado = json.loads(f.read_text())
+    except (OSError, ValueError):
+        guardado = {}
+    sello = dict(que, red=red["network"])
+    if guardado.get("sello") != sello:
+        guardado = {"sello": sello, "enviado": False,
+                    "papel": prm.papel(clave, red["network"], que["coordinador"], que["pesos_sha256"], que["memoria_gb"],
+                                       que["memoria_coordinador_gb"], int(ahora()), que["hasta"])}
+        tmp = f.with_suffix(".tmp"); tmp.write_text(json.dumps(guardado)); tmp.replace(f)
+    elif guardado.get("enviado"):
+        return "igual"
+    try:
+        req = urllib.request.Request(url + "/v1/registros", data=json.dumps(guardado["papel"]).encode(),
+                                     headers={"Content-Type": "application/x-ndjson", "User-Agent": "nint-nodo"})
+        with abrir(req) as r:
+            res = json.loads(r.read(65536))
+        if res.get("guardados") == 1 or res.get("repetidos") == 1:
+            guardado["enviado"] = True
+            tmp = f.with_suffix(".tmp"); tmp.write_text(json.dumps(guardado)); tmp.replace(f)
+            registrar(_d(config), f"papel del préstamo enviado ({que['memoria_gb']} GB a {que['coordinador'][:8]})")
+            return "enviado"
+    except Exception:
+        pass
+    return "reintentar"
+
+
 def capas_de(x) -> list | None:
     """[ini, fin) de capas de una orden por trozos; None si no trae o no es válido."""
     try:
@@ -375,8 +466,21 @@ def memoria_propia(pids) -> int:
 
 def memoria_apretada(pids=()) -> bool:
     """True si el dueño necesita la memoria (el sistema está justo): entonces el préstamo se apaga.
-    pids: nuestros procesos en marcha; su memoria se cuenta como libre para el dueño (no es uso suyo)."""
+    pids: nuestros procesos en marcha; su memoria se cuenta como libre para el dueño (no es uso suyo).
+    En equipos justos (nint_nodo.equipo_justo): antes de empezar hace falta el margen entero del dueño libre;
+    ya prestando, se suelta si queda menos de la mitad del margen."""
     s = sys.platform
+    try:
+        import nint_nodo as nn
+        if nn.equipo_justo():
+            # Equipo de menos de 12 GB (Windows/Linux): lo que cuenta es la memoria que de verdad le queda al dueño,
+            # contando la nuestra como ocupada (lo está: Windows no la devuelve sola). Antes se contaba como libre y en
+            # una laptop de 8 GB el préstamo casi nunca se soltaba aunque el equipo ya tirara del disco (17 dic).
+            libre = nn.libre_real_gb()
+            if libre is not None:
+                return libre < (nn.MARGEN_DUENO_GB / 2 if pids else nn.MARGEN_DUENO_GB)
+    except Exception:
+        pass
     try:
         propia = memoria_propia(pids) if pids else 0
         if s == "darwin":   # % de memoria libre según el propio macOS (presión de memoria)
@@ -406,8 +510,34 @@ def memoria_apretada(pids=()) -> bool:
     return False
 
 
+def _marcar_memoria(config: Path, quien: str):
+    """Soltado por memoria: durante nint_nodo.ESPERA_MEMORIA no se vuelve a prestar, dirigir ni entrenar
+    (cargar y soltar en bucle también frena el equipo)."""
+    try:
+        import nint_nodo as nn
+        if nn.equipo_justo():
+            nn.marcar_memoria_justa(_dir(config), quien)
+    except Exception:
+        pass
+
+
 def _pids(procs: dict) -> list:
     return [p.pid for p in procs.values() if getattr(p, "pid", None) and p.poll() is None]
+
+
+def motivo_memoria(d: Path) -> str | None:
+    """Antes de empezar a prestar o dirigir: no si hace poco se soltó por memoria (nint_nodo.ESPERA_MEMORIA) ni
+    si el dueño está usando su memoria."""
+    try:
+        import nint_nodo as nn
+        falta = nn.espera_memoria(d) if nn.equipo_justo() else 0
+        if falta:
+            return f"hace poco el dueño necesitó la memoria (se retoma en {falta // 60 + 1} min)"
+    except Exception:
+        pass
+    if memoria_apretada():
+        return "el equipo está usando su memoria"
+    return None
 
 
 def puede_prestar(config: Path, o: dict, orden: dict) -> str | None:
@@ -439,9 +569,7 @@ def puede_prestar(config: Path, o: dict, orden: dict) -> str | None:
     b = motivo_bateria(d)
     if b:
         return b
-    if memoria_apretada():
-        return "el equipo está usando su memoria"
-    return None
+    return motivo_memoria(d)
 
 
 def puede_coordinar(config: Path, o: dict, orden: dict) -> str | None:
@@ -478,9 +606,7 @@ def puede_coordinar(config: Path, o: dict, orden: dict) -> str | None:
     b = motivo_bateria(d)
     if b:
         return b
-    if memoria_apretada():
-        return "el equipo está usando su memoria"
-    return None
+    return motivo_memoria(d)
 
 
 # ---------- piezas: binario, clave SSH ----------
@@ -503,6 +629,46 @@ def buscar_rpc(config: Path, o: dict) -> Path:
                 p.chmod(0o755)
                 return p
     raise RuntimeError(f"el paquete {man['version']} no trae ggml-rpc-server")
+
+
+# ---------- trozo que lee sus capas del disco (20 dic) ----------
+# Versión de ggml-rpc-server con el parche operacion/qwen4-disco/llama-b12977-rpc-mmap-cache.diff, compilada por el
+# workflow rpc-disco del repo. Con GGML_RPC_MMAP_CACHE=1 los pesos de la caché (-c) no se copian a la memoria: se
+# leen del disco cuando hacen falta (en un modelo MoE, los expertos de cada palabra). Solo Mac y Linux.
+ORIGEN_DISCO = "https://github.com/nint-node/nint/releases/download/"
+PLATAFORMAS_DISCO = ("darwin-arm64", "darwin-x86_64", "linux-x86_64")
+
+
+def disco_valido(man) -> bool:
+    """presta.json "rpc_disco": {"version", "binarios": {plataforma: {"url", "sha256"}}}, solo desde las versiones del repo."""
+    try:
+        bins = man["binarios"]
+        return (isinstance(man.get("version"), str) and 0 < len(man["version"]) <= 64 and isinstance(bins, dict) and bins
+                and set(bins) <= set(PLATAFORMAS_DISCO)
+                and all(isinstance(b.get("url"), str) and b["url"].startswith(ORIGEN_DISCO) and ".." not in b["url"]
+                        and isinstance(b.get("sha256"), str) and len(b["sha256"]) == 64 for b in bins.values()))
+    except (AttributeError, TypeError, KeyError):
+        return False
+
+
+def sabe_disco(o: dict) -> bool:
+    """¿Puede este equipo prestar desde el disco? Mac o Linux, y presta.json trae el programa para su plataforma."""
+    try:
+        import nint_motor as mo
+        return disco_valido(o.get("rpc_disco")) and mo.plataforma() in o["rpc_disco"]["binarios"]
+    except Exception:
+        return False
+
+
+def buscar_rpc_disco(config: Path, o: dict, bajar_fn=None) -> Path:
+    """Baja (una vez) el ggml-rpc-server que lee del disco, comprueba su sha256 y devuelve su ruta."""
+    import nint_motor as mo
+    if not sabe_disco(o):
+        raise RuntimeError("este equipo no tiene el trozo que lee del disco")
+    man = o["rpc_disco"]
+    b = man["binarios"][mo.plataforma()]
+    m = {"version": man["version"], "binarios": {mo.plataforma(): dict(b, formato="tar.gz", ejecutable="ggml-rpc-server")}}
+    return mo.instalar(m, _dir(config) / "motores", bajar_fn=bajar_fn or mo.bajar)
 
 
 def clave_ssh(config: Path, d: Path) -> tuple[Path, str]:
@@ -849,7 +1015,8 @@ def servir(config: Path, url_ordenes: str = URL_ORDENES):
         ssh = ssh_exe()
         if not ssh:
             registrar(d, "falta el programa ssh del sistema: no se puede prestar"); return
-        rpc = buscar_rpc(config, o)
+        disco = bool(orden.get("disco")) and sabe_disco(o)
+        rpc = buscar_rpc_disco(config, o) if disco else buscar_rpc(config, o)
         llave, _ = clave_ssh(config, d)
         s = o["ssh"]
         kh = d / "known_hosts"
@@ -890,7 +1057,9 @@ def servir(config: Path, url_ordenes: str = URL_ORDENES):
         else:
             podar_cache(cache / "rpc", float(o.get("cache_max_gb", 30)))
         local = puerto_libre()
-        env = dict(os.environ, LLAMA_CACHE=str(cache))
+        env = dict(os.environ, LLAMA_CACHE=str(cache), **({"GGML_RPC_MMAP_CACHE": "1"} if disco else {}))
+        if disco:
+            registrar(d, "presta desde el disco: sus capas se leen del disco cuando hacen falta")
         fallos, ultima_lectura = 0, ahora()
         hilo = {"pre": None, "h": None}
 
@@ -933,6 +1102,8 @@ def servir(config: Path, url_ordenes: str = URL_ORDENES):
                 time.sleep(2)
             b = motivo_bateria(_dir(config))
             if memoria_apretada(_pids(procs)) or b:
+                if not b:
+                    _marcar_memoria(config, "préstamo")
                 registrar(d, f"el dueño necesita el equipo ({b or 'memoria'}): préstamo apagado"); break
             if man is not None:
                 raros = raros_cache(man, capas, cache / "rpc")
@@ -1540,6 +1711,8 @@ def coordinar(config: Path, url_ordenes: str = URL_ORDENES, orden_fija: dict | N
                 registrar(d, f"se cayó {', '.join(caidos)}: el coordinador se apaga y vuelve a arrancar en el próximo ciclo"); break
             b = motivo_bateria(_dir(config))
             if b or memoria_apretada(_pids(procs)):
+                if not b:
+                    _marcar_memoria(config, "coordinador")
                 registrar(d, f"el dueño necesita el equipo ({b or 'memoria'}): coordinador apagado"); break
             if not orden_fija and ahora() - ultima > REVISAR_CADA:
                 ultima = ahora()

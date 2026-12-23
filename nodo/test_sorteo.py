@@ -51,7 +51,7 @@ class Sorteo(Base):
         self.assertEqual(out["resumen"]["fines"], {self.pub["prestado"]: u * 1})      # X_c = r_e en muestreo completo
         self.assertEqual(out["resumen"]["idle"], [self.pub["ocioso"]])
 
-    def test_muestra_normal_y_multa_29(self):
+    def test_muestra_normal_y_multa_21(self):   # reglas de hoy (min_clase 1): 21 x U; la v0.4.3 multa 29 x U
         rs = [self.resp("a", i) for i in range(400)]
         out = s.liquidar(rs, [], "faro", self.nodos, MODELOS)
         n = out["en_muestra"]
@@ -59,7 +59,7 @@ class Sorteo(Base):
         muestra = [r for r in rs if s.en_muestra("faro", hashlib.sha256(canon(r)).hexdigest())]
         vs = [self.verif("b", muestra[0], "RECHAZADA")]
         out = s.liquidar(rs, vs, "faro", self.nodos, MODELOS)
-        self.assertEqual(out["resumen"]["fines"], {self.pub["a"]: 29 * s.unidades(CFG, 20, 10)})
+        self.assertEqual(out["resumen"]["fines"], {self.pub["a"]: s.MULTA_PILOTO * s.unidades(CFG, 20, 10)})
 
     def test_firmas_falsas_no_cuentan(self):
         r = self.resp("prestado", 0)
@@ -369,3 +369,48 @@ class PanelMixto(Base):
         p1 = out["asignaciones"][self.rid(r)]
         self.assertEqual(len(p1), 3)
         self.assertEqual(len(set(p0) | set(p1)), 4)       # 4 candidatos: entra el que faltaba
+
+
+class SinMulta(Base):
+    """Lotes dirigidos (pago_lotes): siempre en la muestra, se pagan si otro nodo acepta y un rechazo no multa."""
+    def test_lote_paga_solo_verificada_y_no_multa(self):
+        rs = [self.resp("a", i) for i in range(3)]
+        ids = frozenset(self.rid(r) for r in rs)
+        vs = [self.verif("b", rs[0], "ACEPTADA"), self.verif("b", rs[1], "RECHAZADA")]
+        out = s.liquidar(rs, vs, "faro", self.nodos, MODELOS, ids, sin_multa=ids)
+        u = s.unidades(CFG, 20, 10)
+        self.assertEqual(out["en_muestra"], 3)
+        self.assertEqual(out["resumen"]["credits"], {self.pub["a"]: u})
+        self.assertEqual(out["resumen"]["fines"], {})
+        self.assertEqual(out["detalle"][self.rid(rs[1])]["decision"], "anulada")
+        self.assertFalse(any(e["disputa"] for e in out["detalle"].values()))
+        self.assertEqual(out["cuenta"]["pendiente"], 1)
+
+    def test_sin_lotes_igual_que_antes(self):
+        rs = [self.resp("a", i) for i in range(50)]
+        vs = [self.verif("b", rs[0], "RECHAZADA")]
+        self.assertEqual(s.liquidar(rs, vs, "faro", self.nodos, MODELOS),
+                         s.liquidar(rs, vs, "faro", self.nodos, MODELOS, sin_multa=frozenset()))
+
+
+class LoteMedidaDialogos(Base):
+    """Diálogo en vivo de un lote: solo cuentan las verificaciones con "medida_dialogos" (acepten o rechacen)."""
+    def resp_lote(self, autor, i):
+        return firmar(self.k[autor], {"tipo": "respuesta", "clave_publica": self.pub[autor], "modelo": "m", "clase_hw": "x86",
+                                      "prompt": f"lote {i}", "tokens": ["a"] * 10, "p_tokens": 20,
+                                      "lote": {"id": "L", "k": i}, "turnos": [{"rol": "auditado"}]})
+
+    def test_sin_marca_no_cuenta(self):
+        r = self.resp_lote("a", 0)
+        nodos = {k: dict(d, clase_hw="x86") for k, d in self.nodos.items()}
+        vieja = self.verif("b", r, "RECHAZADA")
+        out = s.liquidar([r], [vieja], "faro", nodos, MODELOS, epoca=1)
+        self.assertEqual(out["cuenta"].get("falta", 0), 0)            # el rechazo viejo no multa ni anula
+        nueva_si = firmar(self.k["c"], dict({k: v for k, v in self.verif("c", r, "ACEPTADA").items() if k != "firma"},
+                                            medida_dialogos=1))
+        out2 = s.liquidar([r], [vieja, nueva_si], "faro", nodos, MODELOS, epoca=1)
+        self.assertEqual(out2["cuenta"].get("valida", 0), 1)          # cuenta la aceptación con la medida nueva
+        vieja_si = self.verif("c", r, "ACEPTADA")
+        out3 = s.liquidar([r], [vieja_si], "faro", nodos, MODELOS, epoca=1)
+        base = s.liquidar([r], [], "faro", nodos, MODELOS, epoca=1)
+        self.assertEqual(out3["cuenta"], base["cuenta"])              # sin marca, como si nadie la hubiera verificado

@@ -29,7 +29,7 @@ func testEngine(t *testing.T, chain string) (sdk.Context, Engine, bankkeeper.Bas
 	authority := authtypes.NewModuleAddress("gov").String()
 	auth := authkeeper.NewAccountKeeper(cdc, runtime.NewKVStoreService(keys[authtypes.StoreKey]),
 		authtypes.ProtoBaseAccount, map[string][]string{module: {authtypes.Minter, authtypes.Burner}},
-		address.NewBech32Codec("cosmos"), "cosmos", authority)
+		address.NewBech32Codec(Bech32Prefix), Bech32Prefix, authority)
 	bank := bankkeeper.NewBaseKeeper(cdc, runtime.NewKVStoreService(keys[banktypes.StoreKey]),
 		auth, nil, authority, log.NewNopLogger())
 	must(t, bank.SetParams(ctx, banktypes.DefaultParams()))

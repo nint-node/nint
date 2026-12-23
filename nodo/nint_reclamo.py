@@ -4,7 +4,7 @@ La app calcula, con la clave del nodo, un código que NO lleva dirección ni lla
   semilla = SHA256("NINT:RECLAMO-SEMILLA:1\\0" chain_id "\\0" + 32 bytes privados del nodo)  -> llave de reclamo
   permiso = firma del nodo sobre "NINT:RECLAMO-PERMISO:1\\0" chain_id "\\0" nodo "\\0" llave
   código  = "NINT1-" + base64url sin relleno (pública del nodo 32 B | semilla 32 B | permiso 64 B)
-La persona lo pega en nint.ch/claim junto a su dirección cosmos1… (Keplr); el navegador firma la
+La persona lo pega en nint.ch/claim junto a su dirección nint1… (Keplr); el navegador firma la
 dirección con la llave de reclamo ("NINT:RECLAMO-CUENTA:1\\0" chain_id "\\0" nodo "\\0" cuenta) y envía
 {"tipo":"reclamo2","nodo","llave","permiso","cuenta","prueba"} a POST /v1/reclamo. Una vez por nodo.
 """

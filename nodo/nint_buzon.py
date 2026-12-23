@@ -15,7 +15,7 @@ firmado por la clave del nodo, y cada nodo y cada firmante vuelve a comprobar la
   GET  /v1/epocas/<n>/<fichero>      un fichero de la época
   POST /v1/firmas/<n>                {"signer","signature"} de un miembro del comité (se comprueba aquí)
   GET  /v1/registros/<nombre>/<f>?desde=N   el fichero a partir del byte N
-  POST /v1/reclamo                   {"tipo":"reclamo","nodo","cuenta","prueba"}: cuenta cosmos1… donde cobra
+  POST /v1/reclamo                   {"tipo":"reclamo","nodo","cuenta","prueba"}: cuenta nint1… donde cobra
                                      un nodo admitido (firmada por su clave; se aplica en la época siguiente)
                                      o {"tipo":"reclamo2","nodo","llave","permiso","cuenta","prueba"}: código de reclamo
                                      de la app (llave de reclamo con permiso del nodo) que se pega en nint.ch/claim
@@ -27,8 +27,8 @@ firmado por la clave del nodo, y cada nodo y cada firmante vuelve a comprobar la
   GET  /v1/peticion/<clave>          {"retiro": {...} | null, "validador": {...} | null}: pendientes de entrar en una época
   POST /v1/escalada                  pedido o voto de escalada firmado por un nodo admitido (regla 8)
   GET  /v1/escaladas                 escaladas abiertas tras la última época liquidada (para votar)
-  POST /v1/trabajo                   {"id","refund":cosmos1…,"minimo"}: un laboratorio registra un trabajo
-  GET  /v1/trabajo/<id>?refund=cosmos1…   la caja (dirección sin clave) donde pagar ese trabajo
+  POST /v1/trabajo                   {"id","refund":nint1…,"minimo"}: un laboratorio registra un trabajo
+  GET  /v1/trabajo/<id>?refund=nint1…   la caja (dirección sin clave) donde pagar ese trabajo
   GET  /v1/generador                 estado del generador de pruebas de las últimas épocas (faro + historia)
   POST /v1/tesoreria                 propuesta o voto de tesorería firmado por un nodo admitido
   GET  /v1/tesoreria                 propuestas que ya entraron en alguna época liquidada
@@ -77,7 +77,7 @@ DISTRIBUIDOS = {"instalar-nodo.sh", "instalar-nodo.ps1", "ciclo_nodo.py", "buzon
                 "instalar-firmante.sh", "instalar-firmante.ps1", "nint_epoca.py", "nint_sorteo.py", "nint_firmante.py",
                 "nint_firmante_red.py", "red.json", "nodos-inicio.json", "nint_nodo.py", "nint_enlace.py", "nint_policy_v2.py", "casos.json", "modelos.json",
                 "ciclo-nodo.sh", "SHA256SUMS", "nint_escalada.py", "nint_emision.py", "nint_tesoreria.py", "nint_clientes.py", "nint_generador.py", "nint_generador_ia.py", "nint_motor.py",
-                "nint_app.py", "nint_peticiones.py", "nint_pago_entrena.py", "nint_puente_mac.py",
+                "nint_app.py", "nint_peticiones.py", "nint_pago_entrena.py", "nint_puente_mac.py", "nint_lotes.py", "nint_ollama_propio.py",
                 "SHA256SUMS.firma", "nint_codigo_firmado.py",
                 "NOVEDADES.json", "nint_novedades.py"}   # resumen firmado de cada versión (revisar antes de actualizar)
 EPOCA_FICHEROS = {"export.json", "checkpoint.json", "registros.jsonl", "nodos.json", "modelos.json", "altas.jsonl", "reclamos.jsonl", "referidos.jsonl",
@@ -133,7 +133,7 @@ def bech32_bytes(c: str) -> bytes:
 
 def cuenta_de_nodo(nodo: str) -> str:
     """NodeAccount de la cadena (auditor_binding.go): cuenta derivada de la clave, sin clave privada."""
-    return bech32("cosmos", hashlib.sha256(("NINT-NODO-CUENTA-1\x00" + nodo).encode()).digest()[:20])
+    return bech32("nint", hashlib.sha256(("NINT-NODO-CUENTA-1\x00" + nodo).encode()).digest()[:20])
 
 
 def titulo(p: dict) -> dict:
@@ -397,7 +397,7 @@ class Buzon:
         if d.get("modelo") is not None:   # auditoría del modelo completo de un laboratorio
             fila["modelo"] = d["modelo"]
         if not cl.registro_valido(fila):
-            return 400, {"error": "id (letras, números, - o _), refund cosmos1…, minimo (1-100000) y, si va, un modelo "
+            return 400, {"error": "id (letras, números, - o _), refund nint1…, minimo (1-100000) y, si va, un modelo "
                                   "con nombre, pesos/plantilla/sistema_sha256, plantilla con {p} y config H, L, I, V"}
         f = self.datos / "trabajos" / f"{fila['id']}.json"
         with self.cerrojo:

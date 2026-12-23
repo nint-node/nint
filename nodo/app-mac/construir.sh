@@ -74,7 +74,10 @@ chmod 755 "$APP/Contents/MacOS/NINT" "$R/actualizar.sh" "$R/ciclo.sh" "$R/vigia.
 # 0.7: nint_copia.py (Copia y traspaso del nodo) va con la ventana.
 # 0.7.2: nint_pantalla.py (la ventana cabe en pantallas pequeñas: tamaño según pantalla + barra).
 # 0.7.5: nint_meta.py (próxima meta de la red, botón «Compartir» y aviso «la red real ya está en marcha»).
-cp -X "$NODO/nint_ventana.py" "$AQUI/nint_ventana_mac.py" "$NODO/nint_codigo_firmado.py" "$NODO/nint_copia.py" "$NODO/nint_pantalla.py" "$NODO/nint_novedades.py" "$NODO/nint_meta.py" "$R/"; cp -X "$NODO/app-store/assets/icono-ventana.png" "$R/"
+cp -X "$NODO/nint_ventana.py" "$AQUI/nint_ventana_mac.py" "$NODO/nint_codigo_firmado.py" "$NODO/nint_copia.py" "$NODO/nint_pantalla.py" "$NODO/nint_novedades.py" "$NODO/nint_meta.py" "$R/"; cp -X "$AQUI/assets/icono-mac.png" "$R/icono-ventana.png"; cp -X "$AQUI/assets/NINT.icns" "$R/"   # icono con esquinas redondeadas, como las apps de macOS
+# 0.8: ventana nueva: nint_estilo.py (esquinas redondeadas, botones en píldora, anillo con luces), nint_proponer.py
+# (botón «Proponer») y las letras de nint.ch (Spectral e IBM Plex Mono, licencia OFL) en letras/.
+cp -X "$NODO/nint_estilo.py" "$NODO/nint_proponer.py" "$R/"; mkdir -p "$R/letras"; cp -X "$NODO"/letras/* "$R/letras/"
 echo "$URL" > "$R/url"
 [ -f /Applications/Ollama.app/Contents/Resources/icon.icns ] || true
 cat > "$APP/Contents/Info.plist" <<P
@@ -88,6 +91,7 @@ cat > "$APP/Contents/Info.plist" <<P
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleExecutable</key><string>NINT</string>
   <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleIconFile</key><string>NINT</string>
   <key>LSMinimumSystemVersion</key><string>$([ "$MOTOR" = llamacpp ] && echo 13.3 || echo 14.0)</string>
   <key>LSUIElement</key><true/>
   <key>CFBundleURLTypes</key><array><dict>

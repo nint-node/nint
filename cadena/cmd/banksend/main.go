@@ -1,6 +1,6 @@
 // banksend (solo red de prueba): envía unidades de prueba desde una clave secp256k1 en bruto.
 //
-//	banksend [--prestamo] --rpc http://127.0.0.1:27757 --chain nint-nodos-1 --key cuenta.key --to cosmos1… --amount 1unint
+//	banksend [--prestamo] --rpc http://127.0.0.1:27757 --chain nint-nodos-1 --key cuenta.key --to nint1… --amount 1unint
 package main
 
 import (

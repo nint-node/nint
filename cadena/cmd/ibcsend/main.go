@@ -1,6 +1,6 @@
 // ibcsend (solo ensayo): firma y envía una transferencia ICS-20 desde una clave secp256k1 en bruto.
 //
-//	ibcsend clave.key | ibcsend --rpc http://127.0.0.1:27752 --chain nint-b-1 --key lab.key --to cosmos1… --amount 100uusdt --channel channel-0
+//	ibcsend clave.key | ibcsend --rpc http://127.0.0.1:27752 --chain nint-b-1 --key lab.key --to nint1… --amount 100uusdt --channel channel-0
 package main
 
 import (

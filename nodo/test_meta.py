@@ -9,10 +9,10 @@ AHORA = dt.datetime(2026, 12, 17, 12, tzinfo=dt.timezone.utc)
 
 def test_hito_por_defecto_sin_datos():
     texto, enlace = M.hito(None, "es", 9)
-    assert "GPT-OSS 120B" in texto and "OpenAI" in texto and "12 laptops" in texto and "9 nodos" in texto
+    assert "GPT-OSS 120B" in texto and "OpenAI" in texto and "Auditar GPT-OSS 120B, de OpenAI: hacen falta unos 12 nodos encendidos a la vez." in texto and "9 nodos" not in texto
     assert enlace == "https://nint.ch/es/red#hitos"
     texto, enlace = M.hito(None, "en", None)
-    assert "about 12 laptops" in texto and "nodes today" not in texto and enlace.endswith("#milestones")
+    assert "about 12 nodes switched on" in texto and "nodes today" not in texto and enlace.endswith("#milestones")
 
 
 def test_hito_desde_el_servidor_y_quitado():
@@ -46,3 +46,41 @@ def test_mensaje_con_codigo_y_destinos():
     assert nombres == ["WhatsApp", "Telegram", "Correo", "X"]
     wa = dict(M.destinos("en", texto, url))["WhatsApp"]
     assert urllib.parse.unquote(wa.split("text=", 1)[1]) == texto
+
+
+def test_cerrar_aviso_no_deja_hueco(monkeypatch):
+    """Al pulsar «Entendido» la ventana vuelve a la altura de antes (Tk deja el marco vacío con su tamaño)."""
+    import os
+    import pytest
+    tk = pytest.importorskip("tkinter")
+    if os.name != "nt" and not os.environ.get("DISPLAY"):
+        pytest.skip("sin pantalla")
+    r = tk.Tk()
+    try:
+        C = {"NEGRO": "#000", "PANEL": "#111", "ORO": "#e9d7a6", "BLANCO": "#fff", "GRIS": "#999", "ROJO": "#f00"}
+        def etiqueta(p, txt, tam, color, peso="normal", **kw):
+            return tk.Label(p, text=txt, bg=C["PANEL"], fg=color, **kw)
+        def boton(p, txt, orden, primario=False):
+            return tk.Button(p, text=txt, command=orden)
+        def tarjeta(p, padx=0, pady=0, **kw):
+            return tk.Frame(p, bg=C["PANEL"], padx=padx, pady=pady)
+        aj = {}
+        t = M.Tarjetas(tk, r, {"etiqueta": etiqueta, "boton": boton, "tarjeta": tarjeta, "colores": C},
+                       lambda: "es", lambda: {}, lambda: aj, lambda **k: aj.update(k), lambda _t: None)
+        cuerpo = tk.Frame(r); cuerpo.pack()
+        tk.Label(cuerpo, text="arriba").pack()
+        t.w = {}
+        t.montar_aviso(cuerpo)
+        tk.Label(cuerpo, text="abajo").pack()
+        r.update_idletasks(); sin = cuerpo.winfo_reqheight()
+        t.datos = {"aviso_red": {"id": "red-definitiva", "desde": "2026-01-01T00:00:00Z",
+                                 "titulo": {"es": "La red ya está en marcha"}, "texto": {"es": "Saldos desde cero."}}}
+        t.w["hito"] = tk.Frame(cuerpo); t.w["compartir"] = tk.Label(cuerpo); t.w["hito_sitio"] = tk.Frame(cuerpo)
+        monkeypatch.setattr(M, "hito", lambda *a: None)
+        t.refrescar(); r.update_idletasks()
+        con = cuerpo.winfo_reqheight()
+        assert con > sin + 20
+        t.cerrar_aviso(); r.update_idletasks()
+        assert cuerpo.winfo_reqheight() <= sin + 2
+    finally:
+        r.destroy()

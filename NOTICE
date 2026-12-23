@@ -2,3 +2,6 @@ NINT — Natural Intelligence
 Copyright 2026 Sebastian Goin del Rio and NINT contributors
 
 This product is licensed under the Apache License, Version 2.0.
+
+The node app windows include the Spectral and IBM Plex Mono typefaces (nodo/letras/), licensed under
+the SIL Open Font License 1.1 (see nodo/letras/OFL-*.txt).

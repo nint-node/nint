@@ -284,9 +284,15 @@ class LlamaCpp:
     def descargar_modelo(self, modelo: str):
         self.parar()   # recién cargado, como keep_alive 0 en Ollama
 
-    def generar(self, modelo: str, prompt: str, num_predict: int) -> dict:
+    def generar(self, modelo: str, prompt: str, num_predict: int, plantilla: str | None = None) -> dict:
         self.descargar_modelo(modelo)
-        r = self._completar(modelo, self.modelos[modelo]["plantilla"].format(p=prompt), num_predict, 1)
+        texto = plantilla or self.modelos[modelo]["plantilla"]
+        if prompt.startswith("⟦sistema⟧"):   # ia-atacante-2: sistema y usuario separados
+            import nint_generador_ia2 as g2
+            texto = g2.texto_modelo(texto, prompt)
+        else:
+            texto = texto.format(p=prompt)
+        r = self._completar(modelo, texto, num_predict, 1)
         probs = r.get("completion_probabilities") or r.get("probs") or []
         toks = [p.get("token", "") for p in probs]
         # llama-server cuenta también el fin de turno, como un token sin texto; Ollama no lo da.
@@ -294,6 +300,11 @@ class LlamaCpp:
             toks.pop()
         return {"response": r.get("content", ""), "logprobs": [{"token": t} for t in toks],
                 "prompt_eval_count": r.get("tokens_evaluated")}
+
+    def seguir(self, modelo: str, texto_crudo: str, n: int = 8) -> tuple:
+        """Como nint_nodo.Ollama.seguir: (texto greedy hasta n tokens, ¿se paró por fin de turno?)."""
+        r = self._completar(modelo, texto_crudo, n, 0)
+        return r.get("content") or "", r.get("stop_type") == "eos"
 
     def top(self, modelo: str, texto_crudo: str) -> list:
         r = self._completar(modelo, texto_crudo, 1, 10)

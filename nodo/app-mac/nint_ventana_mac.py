@@ -10,6 +10,7 @@ import datetime as dt
 import json
 import os
 import plistlib
+import re
 import subprocess
 import sys
 import threading
@@ -73,15 +74,17 @@ def escribir_json(p: Path, d):
 # ---------------------------------------------------------------- ajustes e idioma
 
 def idioma_sistema() -> str:
-    """Idioma del Mac (el primero de Preferencias del Sistema > General > Idioma): "es" o "en"."""
-    try:
-        r = subprocess.run(["defaults", "read", "-g", "AppleLanguages"], capture_output=True, text=True, timeout=5)
-        primero = next((l.strip(' ",()') for l in r.stdout.splitlines() if l.strip(' ",()')), "")
-        if primero:
-            return "es" if primero.lower().startswith("es") else "en"
-    except Exception:
-        pass
-    return "es" if (os.environ.get("LANG") or "").lower().startswith("es") else "en"
+    """Idioma del Mac para la ventana: "es" si cualquiera de los idiomas preferidos (Ajustes del Sistema > General >
+    Idioma y región) o la región es español; si no, "en"."""
+    pistas = []
+    for clave in ("AppleLanguages", "AppleLocale"):
+        try:
+            r = subprocess.run(["defaults", "read", "-g", clave], capture_output=True, text=True, timeout=5)
+            pistas += [l.strip(' ",()').lower() for l in r.stdout.splitlines() if l.strip(' ",()')]
+        except Exception:
+            pass
+    pistas.append((os.environ.get("LANG") or "").lower())
+    return "es" if any(p[:2] == "es" and (len(p) == 2 or p[2] in "-_.@") for p in pistas) else "en"
 
 
 def ajustes() -> dict:
@@ -185,12 +188,28 @@ def modelos() -> list:
 
 # ---------------------------------------------------------------- estado
 
-def _contar(carpeta: Path, patron: str = "*.jsonl") -> int:
+# Arranque de la red definitiva (nint-1): 17 dic 2026, 16:00 en Suiza. Los contadores de la ventana empiezan aquí.
+RED_DESDE = "2026-12-17T15:00:00Z"
+_HORA = re.compile(rb'"hora": ?"([0-9T:Z-]+)"')
+
+
+def _contar(carpeta: Path, patron: str = "*.jsonl", desde: str = RED_DESDE) -> int:
+    """Filas de los *.jsonl de la carpeta hechas en la red actual: los ficheros van por día (AAAA-MM-DD.jsonl);
+    los de antes del arranque no cuentan y, el día del arranque, solo las filas con "hora" desde entonces
+    (así no salen las pruebas del piloto)."""
     n = 0
+    dia = desde[:10]
     for f in carpeta.glob(patron):
+        if f.stem < dia:
+            continue
         try:
             with f.open("rb") as h:
-                n += sum(1 for _ in h)
+                if f.stem > dia:
+                    n += sum(1 for _ in h)
+                else:
+                    for linea in h:
+                        m = _HORA.search(linea)
+                        n += bool(m and m.group(1).decode() >= desde)
         except OSError:
             pass
     return n
@@ -395,5 +414,30 @@ def ajustes_extra(v, ui):
     boton(f, T("uninstall"), preguntar).pack(side="left")
 
 
+def version_en_disco() -> str | None:
+    try:
+        return plistlib.loads((R.parent / "Info.plist").read_bytes())["CFBundleShortVersionString"]
+    except Exception:
+        return None                                     # justo mientras se cambia la app
+
+
+def vigilar_version(cada: int = 300):
+    """actualizar.sh cambia NINT.app y recarga las tareas de fondo, pero esta ventana seguía con el código viejo
+    hasta cerrarla a mano. Si la app de Aplicaciones ya es otra versión, se abre la nueva y esta se cierra."""
+    while True:
+        time.sleep(cada)
+        v = version_en_disco()
+        if v and v != VERSION and VERSION != "dev" and not PRUEBA:
+            log(f"ventana: la app es ahora la {v} (esta era la {VERSION}); se abre la nueva")
+            time.sleep(20)                              # que actualizar.sh termine de recargar las tareas
+            try:
+                subprocess.Popen(["open", "-n", str(R.parent.parent)], start_new_session=True)
+            except OSError as exc:
+                log(f"ventana: no se pudo abrir la nueva: {exc}")
+                continue
+            os._exit(0)
+
+
 if __name__ == "__main__":
+    threading.Thread(target=vigilar_version, daemon=True).start()
     V.ventana(sys.modules[__name__])

@@ -81,7 +81,7 @@ if [ "$SO" = Darwin ]; then
 P
   if [ -z "${NINT_SIN_PROGRAMAR:-}" ]; then launchctl bootout "gui/$(id -u)/org.nint.firmante-red" 2>/dev/null || true; launchctl bootstrap "gui/$(id -u)" "$PL"; fi
 elif [ -z "${NINT_SIN_PROGRAMAR:-}" ]; then
-  ( crontab -l 2>/dev/null | grep -v nint_firmante_red.py; echo "*/10 * * * * nice -n 10 $CMD" ) | crontab -
+  ( crontab -l 2>/dev/null | grep -v nint_firmante_red.py || true; echo "*/10 * * * * nice -n 10 $CMD" ) | crontab -
 fi
 
 say "Listo. Firmante instalado."

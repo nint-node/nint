@@ -26,7 +26,7 @@ func TestFinesIdleLoansAndWeights(t *testing.T) {
 	authority := authtypes.NewModuleAddress("gov").String()
 	auth := authkeeper.NewAccountKeeper(cdc, runtime.NewKVStoreService(keys[authtypes.StoreKey]),
 		authtypes.ProtoBaseAccount, map[string][]string{module: {authtypes.Minter, authtypes.Burner}},
-		address.NewBech32Codec("cosmos"), "cosmos", authority)
+		address.NewBech32Codec(Bech32Prefix), Bech32Prefix, authority)
 	bank := bankkeeper.NewBaseKeeper(cdc, runtime.NewKVStoreService(keys[banktypes.StoreKey]),
 		auth, nil, authority, log.NewNopLogger())
 	must(t, bank.SetParams(ctx, banktypes.DefaultParams()))
@@ -59,7 +59,15 @@ func TestFinesIdleLoansAndWeights(t *testing.T) {
 
 	// A cobra 1000 (devuelve 290), luego multa de 100: va al fondo y la deuda no cambia.
 	must(t, engine.payRewards(ctx, []string{"a"}, map[string]int64{"a": 1000}))
+	// Lo que A ya puso con su 29 % es suyo: vota con 290 aunque no haya completado el depósito.
+	if engine.VoteWeight(ctx, a) != 290 {
+		t.Fatalf("vote weight after first pay: %d", engine.VoteWeight(ctx, a))
+	}
 	must(t, engine.applyFaults(ctx, map[string]int64{"a": 100}, nil))
+	// La multa sale primero de lo suyo.
+	if engine.VoteWeight(ctx, a) != 190 {
+		t.Fatalf("vote weight after fine: %d", engine.VoteWeight(ctx, a))
+	}
 	if l, _ := engine.LoanOf(ctx, a); l.Debt() != 710 || l.Deposit() != 900 || engine.FundFree(ctx) != 390 {
 		t.Fatalf("after fine: loan %+v free %d", l, engine.FundFree(ctx))
 	}

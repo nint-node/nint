@@ -42,6 +42,8 @@ type DevnetApp struct {
 	Bank     bankkeeper.BaseKeeper
 	Engine   Engine
 	IBC      ibcModules
+	// Keys: los almacenes de la app, para exportar el estado (cambio de prefijo).
+	Keys map[string]*storetypes.KVStoreKey
 }
 
 func NewDevnetApp(db dbm.DB, chainID, network string, committee []ed25519.PublicKey, quorumThreshold int, head Head,
@@ -51,7 +53,7 @@ func NewDevnetApp(db dbm.DB, chainID, network string, committee []ed25519.Public
 	if err != nil {
 		return nil, err
 	}
-	addrCodec := address.NewBech32Codec("cosmos")
+	addrCodec := address.NewBech32Codec(Bech32Prefix)
 	logger := log.NewNopLogger()
 	app := baseapp.NewBaseApp("nint", logger, db, txConfig.TxDecoder(), baseapp.SetChainID(chainID))
 	app.SetInterfaceRegistry(cdc.InterfaceRegistry())
@@ -65,7 +67,7 @@ func NewDevnetApp(db dbm.DB, chainID, network string, committee []ed25519.Public
 		perms[m] = p
 	}
 	auth := authkeeper.NewAccountKeeper(cdc, runtime.NewKVStoreService(keys[authtypes.StoreKey]),
-		authtypes.ProtoBaseAccount, perms, addrCodec, "cosmos", authority)
+		authtypes.ProtoBaseAccount, perms, addrCodec, Bech32Prefix, authority)
 	bank := bankkeeper.NewBaseKeeper(cdc, runtime.NewKVStoreService(keys[banktypes.StoreKey]),
 		auth, nil, authority, logger)
 	engine := Engine{Bank: bank, Store: keys[module], Committee: committee,
@@ -96,11 +98,20 @@ func NewDevnetApp(db dbm.DB, chainID, network string, committee []ed25519.Public
 			// Saldos iniciales, solo para redes de prueba (p. ej. ensayar IBC). Una red con
 			// tesorería gobernada los rechaza: nadie, tampoco el fundador, empieza con monedas.
 			TestBalances map[string]string `json:"test_balances"`
+			// Estado de una cadena anterior (nintred exportar), con las direcciones ya pasadas a
+			// nint1…: se escribe tal cual en los almacenes y no se aplica nada más del génesis.
+			Imported json.RawMessage `json:"nint_importado"`
 		}
 		if len(req.AppStateBytes) > 0 {
 			if err := json.Unmarshal(req.AppStateBytes, &genesis); err != nil {
 				return nil, err
 			}
+		}
+		if len(genesis.Imported) > 0 {
+			if err := importState(ctx, keys, genesis.Imported); err != nil {
+				return nil, err
+			}
+			return &abci.ResponseInitChain{Validators: req.Validators}, nil
 		}
 		if genesis.Policy != nil {
 			if err := engine.initPolicy(ctx, *genesis.Policy); err != nil {
@@ -164,7 +175,7 @@ func NewDevnetApp(db dbm.DB, chainID, network string, committee []ed25519.Public
 	if err := app.LoadLatestVersion(); err != nil {
 		return nil, err
 	}
-	return &DevnetApp{BaseApp: app, Codec: cdc, TxConfig: txConfig, Bank: bank, Engine: engine, IBC: ibcm}, nil
+	return &DevnetApp{BaseApp: app, Codec: cdc, TxConfig: txConfig, Bank: bank, Engine: engine, IBC: ibcm, Keys: keys}, nil
 }
 
 // DefaultTxGasLimit: la red no cobra comisión, así que el límite solo evita bucles sin fin. Con 1.000.000
@@ -210,11 +221,11 @@ func SignTx(ctx context.Context, config client.TxConfig, key cryptotypes.PrivKey
 
 // newCodec construye el codec y la configuración de transacciones de la red.
 func newCodec() (*codec.ProtoCodec, client.TxConfig, error) {
-	addrCodec := address.NewBech32Codec("cosmos")
+	addrCodec := address.NewBech32Codec(Bech32Prefix)
 	reg, err := codectypes.NewInterfaceRegistryWithOptions(codectypes.InterfaceRegistryOptions{
 		ProtoFiles: proto.HybridResolver,
 		SigningOptions: txsigning.Options{AddressCodec: addrCodec,
-			ValidatorAddressCodec: address.NewBech32Codec("cosmosvaloper")},
+			ValidatorAddressCodec: address.NewBech32Codec(Bech32Prefix + "valoper")},
 	})
 	if err != nil {
 		return nil, nil, err

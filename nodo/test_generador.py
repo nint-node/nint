@@ -144,7 +144,7 @@ class AuditoriaDeLaboratorio(unittest.TestCase):
                              "plantilla": "{p}"}]}
         lab_m = {"nombre": "lab/modelo:1", "pesos_sha256": "a" * 64, "plantilla_sha256": "b" * 64, "sistema_sha256": "c" * 64,
                  "plantilla": "<s>{p}</s>", "config": {"H": 1536, "L": 28, "I": 8960, "V": 151936}, "num_predict": 48}
-        lab = "cosmos1qypqxpq9qcrsszg2pvxq6rs0zqg3yyc5lzv7xu"
+        lab = "nint1qypqxpq9qcrsszg2pvxq6rs0zqg3yyc5z0q9n8"
         trabajo = {"id": "lab-modelo-1", "refund": lab, "minimo": 1, "modelo": lab_m}
         self.assertTrue(cl.registro_valido(trabajo))
         self.assertFalse(cl.registro_valido(dict(trabajo, modelo=dict(lab_m, plantilla="sin marca"))))

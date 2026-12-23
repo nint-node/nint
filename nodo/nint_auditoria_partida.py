@@ -367,8 +367,26 @@ def de_la_tanda(est: dict, faro: str, ep: int, pub: str, casos: list) -> list:
     return sorted((c for c in todos if es_dialogo(c["prompt"])), key=orden)[:DIALOGOS_TANDA] or casos
 
 
+CLASE_PARTIDO = "partido"   # la comprueba otro grupo partido (la misma clase): un equipo solo no puede repetirla
+
+
+def red_paga_partido(url: str | None, abrir=None) -> bool:
+    """¿Paga esta red el modelo partido? Lo dice /v1/red del buzón. Si no contesta, no (como en el piloto)."""
+    if not url:
+        return False
+    try:
+        with (abrir or urllib.request.urlopen)(urllib.request.Request(url.rstrip("/") + "/v1/red",
+                                                                     headers={"User-Agent": "nint-nodo"}), timeout=30) as r:
+            return json.loads(r.read()).get("pago_partido") is True
+    except Exception:
+        return False
+
+
 def red(srv: Servidor, salida: Path, modelo: dict, dir_nodo: Path, clave, nodo: str, humo: float | None = None,
-        avisar=None, papeles: dict | None = None, al_rato=None) -> dict:
+        avisar=None, papeles: dict | None = None, al_rato=None, pago_partido: bool = False) -> dict:
+    """pago_partido (red definitiva, «pago_partido» en /v1/red): cada caso se firma como una «respuesta» partida, que
+    la época paga (repartida entre quien dirige y quien presta) solo cuando otro grupo partido la comprueba. En el
+    piloto, «auditoria_partida», que no cobra."""
     import nint_nodo as N
     from nint_policy_v2 import verify_case_v2
     pub = N.publica(clave)
@@ -408,6 +426,8 @@ def red(srv: Servidor, salida: Path, modelo: dict, dir_nodo: Path, clave, nodo: 
                 "regla": N.RULE_ID, "politica_sha256": politica, "veredicto": veredicto, "registro_sha256": v.record_sha256,
                 **({"gen": caso["gen"]} if "gen" in caso else {}),
                 **({"caso_modo": caso["modo"], "linea_roja": caso["linea"]} if caso.get("modo") else {}), **extra}
+        if pago_partido:
+            fila.update(tipo="respuesta", partido=True, clase_hw=CLASE_PARTIDO, motor_huella=sha(srv.motor().encode()))
         _anexar(f, N.firmar(clave, fila))
     pend = [c for c in casos if c["id"] not in hechas]
     d = _correr("red", pend, hacer, salida, len(casos), len(casos) - len(pend), humo, avisar, al_rato)
@@ -480,7 +500,8 @@ def todo(config: Path, humo: float | None = None, experimento: Path = EXPERIMENT
     al_rato()                                          # lo que quedó sin subir de una carga anterior
     out = {"preprint": preprint(srv, salida, modelo, experimento, humo, avisar, clave, cfg.get("nodo", "?"), al_rato)}
     if out["preprint"]["estado"] == "terminada":
-        una = lambda: red(srv, salida, modelo, dir_nodo, clave, cfg.get("nodo", "?"), humo, avisar, papeles, al_rato)
+        pago = red_paga_partido(url)
+        una = lambda: red(srv, salida, modelo, dir_nodo, clave, cfg.get("nodo", "?"), humo, avisar, papeles, al_rato, pago)
         if humo:
             out["red"] = una()
         else:

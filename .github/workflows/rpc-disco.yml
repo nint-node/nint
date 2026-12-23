@@ -1,0 +1,66 @@
+# Compila el ggml-rpc-server de llama.cpp con el parche que lee los expertos del disco
+# (operacion/qwen4-disco/llama-b12977-rpc-mmap-cache.diff) y lo publica en una versión del repo con su sha256.
+# Solo se lanza a mano. Nada de la red lo usa hasta que presta.json lo nombre con su sha256.
+name: rpc-disco
+on:
+  workflow_dispatch:
+    inputs:
+      etiqueta:
+        description: "Etiqueta de la versión (p. ej. rpc-disco-b12977-1)"
+        required: true
+permissions:
+  contents: write
+env:
+  LLAMA_TAG: b12977
+jobs:
+  compilar:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            plat: linux-x86_64
+            arch: ""
+          - os: macos-latest
+            plat: darwin-arm64
+            arch: arm64
+          - os: macos-latest
+            plat: darwin-x86_64
+            arch: x86_64     # compilado desde el Mac arm64 de GitHub (los Mac Intel de GitHub ya no se ofrecen)
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bajar llama.cpp y aplicar el parche
+        run: |
+          git clone --depth 1 --branch "$LLAMA_TAG" https://github.com/ggml-org/llama.cpp
+          cd llama.cpp && git apply ../operacion/qwen4-disco/llama-b12977-rpc-mmap-cache.diff
+      - name: Compilar (estático, solo CPU)
+        run: |
+          cd llama.cpp
+          cmake -B build -DGGML_RPC=ON -DLLAMA_CURL=OFF -DBUILD_SHARED_LIBS=OFF -DGGML_METAL=OFF \
+                -DGGML_NATIVE=OFF -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 -DGGML_OPENMP=OFF -DGGML_RPC_RDMA=OFF \
+                ${{ matrix.arch && format('-DCMAKE_OSX_ARCHITECTURES={0}', matrix.arch) || '' }} \
+                ${{ runner.os == 'Linux' && '-DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc"' || '' }}
+          cmake --build build -j4 --target ggml-rpc-server
+          mkdir -p ../salida && cp build/bin/ggml-rpc-server ../salida/
+          file ../salida/ggml-rpc-server
+      - name: Empaquetar
+        run: |
+          cd salida && tar czf "../ggml-rpc-server-disco-${{ matrix.plat }}.tar.gz" ggml-rpc-server
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.plat }}
+          path: ggml-rpc-server-disco-${{ matrix.plat }}.tar.gz
+  publicar:
+    needs: compilar
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
+      - name: Crear la versión con los sha256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd art && mv */*.tar.gz . && sha256sum *.tar.gz > SHA256SUMS && cat SHA256SUMS
+          gh release create "${{ inputs.etiqueta }}" *.tar.gz SHA256SUMS --repo "$GITHUB_REPOSITORY" \
+            --title "${{ inputs.etiqueta }}" --notes "ggml-rpc-server de llama.cpp $LLAMA_TAG con lectura de expertos desde disco (GGML_RPC_MMAP_CACHE=1)."

@@ -10,7 +10,7 @@ import nint_tesoreria as te
 from nint_nodo import publica
 
 CHAIN = "nint-test"
-CUENTA = "cosmos1r7thtz9lxke9v90kcxark2acptc50deav4cprh"
+CUENTA = "nint1r7thtz9lxke9v90kcxark2acptc50dea3c56kv"
 
 
 class Proponer(unittest.TestCase):

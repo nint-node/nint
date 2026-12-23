@@ -58,11 +58,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	addressCodec := address.NewBech32Codec("cosmos")
+	addressCodec := address.NewBech32Codec(nint.Bech32Prefix)
 	reg, err := codectypes.NewInterfaceRegistryWithOptions(codectypes.InterfaceRegistryOptions{
 		ProtoFiles: proto.HybridResolver,
 		SigningOptions: txsigning.Options{AddressCodec: addressCodec,
-			ValidatorAddressCodec: address.NewBech32Codec("cosmosvaloper")},
+			ValidatorAddressCodec: address.NewBech32Codec(nint.Bech32Prefix + "valoper")},
 	})
 	if err != nil {
 		log.Fatal(err)

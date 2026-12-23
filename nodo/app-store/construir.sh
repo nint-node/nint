@@ -7,7 +7,7 @@
 #   trozo\       llama.cpp oficial b12977 (CPU): ggml-rpc-server.exe para prestar memoria y llama-server.exe
 #                para coordinar un modelo partido (0.1.7), con sus DLL y el runtime de Visual C++
 #   app\         nint_store.py (ventana + trabajo de fondo) y app\nodo\ (código del nodo, fijo)
-#   assets\      logotipos dorados (app-store/assets, hechos con dibujar_iconos.py)
+#   assets\      logotipos dorados (app-store/assets, hechos con hacer_iconos.py)
 set -eu
 AQUI="$(cd "$(dirname "$0")" && pwd)"; NODO="$(cd "$AQUI/.." && pwd)"
 B="$1"; VERSION="${2:-0.1.0.0}"; URL="${3:-https://nint.ch}"
@@ -80,12 +80,15 @@ P
 curl -fsSL --proto =https -o "$B/SHA256SUMS.red" "$URL/archivos/SHA256SUMS"
 curl -fsSL --proto =https -o "$B/SHA256SUMS.red.firma" "$URL/archivos/SHA256SUMS.firma" || { echo "la red no publica SHA256SUMS.firma" >&2; exit 1; }
 python3 "$NODO/nint_codigo_firmado.py" verificar "$B/SHA256SUMS.red" "$B/SHA256SUMS.red.firma" || { echo "SHA256SUMS sin firma válida: no se construye" >&2; exit 1; }
-for f in $(cat "$NODO/app-mac/ficheros") nint_generador_ia2.py nint_idiomas.py nint_dialogos.py nint_epoca.py nint_sorteo.py nint_emision.py nint_clientes.py nint_pago_entrena.py nint_firmante.py nint_firmante_red.py nint_presta.py nint_trozos.py nint_auditoria_partida.py experimento_controlado.py nint_codigo_firmado.py; do
+for f in $(cat "$NODO/app-mac/ficheros") nint_generador_ia2.py nint_generador_ia3.py nint_idiomas.py nint_dialogos.py nint_dialogos3.py nint_lotes.py nint_epoca.py nint_sorteo.py nint_emision.py nint_clientes.py nint_pago_entrena.py nint_prestamo.py nint_firmante.py nint_firmante_red.py nint_presta.py nint_trozos.py nint_auditoria_partida.py experimento_controlado.py nint_codigo_firmado.py; do
   e="$(awk -v f="$f" '$2==f {print $1}' "$B/SHA256SUMS.red")"
   [ -n "$e" ] || { echo "la red no publica $f" >&2; exit 1; }
   curl -fsSL --proto =https -o "$W/app/nodo/$f" "$URL/archivos/$f"
   [ "$(shasum -a 256 "$W/app/nodo/$f" | awk '{print $1}')" = "$e" ] || { echo "huella distinta: $f" >&2; exit 1; }
 done
+# 0.1.28: el paquete tiene que llevar todo lo que su propio código importa. Hasta la 0.1.27 faltaba nint_prestamo.py y
+# un Windows que presta memoria no podía firmar su papel, así que no cobraba el préstamo.
+python3 "$AQUI/comprobar_imports.py" "$W/app/nodo" || exit 1
 cp "$B/SHA256SUMS.red" "$W/app/nodo/SHA256SUMS"
 cp "$B/SHA256SUMS.red.firma" "$W/app/nodo/SHA256SUMS.firma"
 # El código que va en el paquete no se baja nunca más de la red desde la app: lo que no es del paquete se borra.
@@ -94,8 +97,10 @@ cp "$NODO/nint_copia.py" "$W/app/"            # 0.1.10: Copia y traspaso del nod
 cp "$NODO/nint_pantalla.py" "$W/app/"         # 0.1.13: la ventana cabe en pantallas pequeñas (tamaño + barra)
 cp "$NODO/nint_meta.py" "$W/app/"             # 0.1.18: próxima meta, botón «Compartir» y aviso de la red real
 cp "$NODO/nint_novedades.py" "$W/app/"       # 0.1.16: aviso de versión nueva en la Store con su resumen firmado
+cp "$NODO/nint_estilo.py" "$NODO/nint_proponer.py" "$W/app/"   # ventana nueva: formas redondeadas, anillo, «Proponer»
+mkdir -p "$W/app/letras"; cp "$NODO"/letras/* "$W/app/letras/"  # Spectral e IBM Plex Mono (OFL), las letras de nint.ch
 printf '%s' "$URL" > "$W/app/url"; printf '%s' "$VERSION" > "$W/app/version"
-cp "$AQUI"/assets/*.png "$W/assets/"        # logotipos dorados (dibujar_iconos.py)
+cp "$AQUI"/assets/*.png "$W/assets/"        # logotipos dorados (hacer_iconos.py)
 sed "s/__VERSION__/$VERSION/" "$AQUI/AppxManifest.xml" > "$W/AppxManifest.xml"
 
 # Nombres de fichero que la tienda no acepta (espacios y otros raros se codifican, pero mejor saberlo).

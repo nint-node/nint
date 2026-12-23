@@ -30,8 +30,8 @@ def pedir(url, datos: bytes | None = None, timeout=120):
 
 
 CODIGO = ("nint_codigo_firmado.py", "nint_epoca.py", "nint_sorteo.py", "nint_emision.py", "nint_escalada.py", "nint_tesoreria.py",
-          "nint_clientes.py", "nint_generador.py", "nint_generador_ia.py", "nint_nodo.py", "nint_policy_v2.py", "nint_firmante.py",
-          "nint_firmante_red.py", "nint_peticiones.py", "nint_prestamo.py", "nint_pago_entrena.py", "modelos.json")
+          "nint_clientes.py", "nint_generador.py", "nint_generador_ia.py", "nint_generador_ia2.py", "nint_idiomas.py", "nint_dialogos.py", "nint_generador_ia3.py", "nint_dialogos3.py", "nint_nodo.py", "nint_policy_v2.py", "nint_firmante.py",
+          "nint_firmante_red.py", "nint_peticiones.py", "nint_prestamo.py", "nint_pago_entrena.py", "nint_lotes.py", "modelos.json")
 
 
 ESTADO_SERIE = "codigo-serie"   # última serie de SHA256SUMS.firma aceptada (no se vuelve atrás)
@@ -140,6 +140,24 @@ def refrescar_modelos(d: Path, url: str) -> bool:
         return False
 
 
+def completar_del_nodo(d: Path):
+    """App del Mac: firmante.sh copia una lista fija de archivos. Los que necesita ia-atacante-2 se toman del código del nodo
+    (DATOS/codigo), que ciclo.sh ya comprobó con la lista de huellas firmada; aquí se mira otra vez cada huella. Nunca rompe."""
+    try:
+        c = d.parent / "codigo"
+        sumas = {p[1]: p[0] for p in (l.split() for l in (c / "SHA256SUMS").read_text().splitlines()) if len(p) >= 2}
+        nuevos = {f: (c / f).read_bytes() for f in ("nint_generador_ia2.py", "nint_idiomas.py", "nint_dialogos.py", "nint_generador_ia3.py", "nint_dialogos3.py")
+                  if f in sumas}
+        if any(hashlib.sha256(x).hexdigest() != sumas.get(f) for f, x in nuevos.items()):
+            return
+        for f, x in nuevos.items():
+            if not (HERE / f).exists() or (HERE / f).read_bytes() != x:
+                (HERE / (f + ".nuevo")).write_bytes(x)
+                (HERE / (f + ".nuevo")).replace(HERE / f)
+    except OSError:
+        pass
+
+
 def cambio_de_cadena(d: Path, url: str):
     """Si la red se relanzó (otro chain_id), guarda el estado de la cadena anterior en una carpeta
     aparte y empieza de cero con el red.json y los nodos iniciales nuevos (comprobados por su huella)."""
@@ -198,6 +216,8 @@ def main():
             actualizar_codigo(url, d)
         except Exception as ex:
             print(json.dumps({"estado": "código no actualizado", "motivo": str(ex)}, ensure_ascii=False))
+    else:
+        completar_del_nodo(d)
     cambio_de_cadena(d, url)
     prop, sal, firm = d / "propuestas", d / "salida", d / "firmadas"
     for x in (prop, sal, firm):

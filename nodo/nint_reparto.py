@@ -27,11 +27,35 @@ LLAVES = Path("/etc/nint-presta/authorized_keys")
 LLAVES_COORD = Path("/etc/nint-presta/coordinador_keys")
 PUBLICO = Path("/var/www/nint-descargas/presta.json")
 PROPUESTA = Path("/etc/nint-presta.propuesta.json")
-BUZON_PUBLICO = Path("/var/lib/nint-buzon/publico")
+BUZON_PUBLICO = Path("/var/lib/nint-buzon-def/publico")   # red definitiva (nint-1); el piloto está parado
 # El nodo del Mac de Sebastian sube por SSH, no por el buzón: sus registros están aquí, sueltos (<día>.jsonl).
 NODOS_SSH = (Path("/var/lib/nint-nodo/ajenos/mac"),)
 MIN_DISCO_COORD_GB = 40
 RESERVA_GB = 5          # memoria que se le deja al dueño: presta ram − 5
+# Prestar desde el disco (20 dic): conf["disco"] = {"max_gb", "margen_gb"} y conf["rpc_disco"] (el programa, ver
+# nint_presta.disco_valido). Un Mac o Linux con trozos guarda sus capas en el disco y solo usa ~1,5 GB de memoria.
+DISCO_MAX_GB = 12       # capas que se le piden como mucho a un equipo que presta desde el disco
+DISCO_MARGEN_GB = 10    # disco que se le deja libre además de sus capas
+DISCO_RAM_GB = 1.5      # memoria que de verdad usa mientras presta desde el disco (para nint_carga)
+
+
+def es_disco(conf: dict, d: dict) -> bool:
+    """¿Este equipo presta desde el disco? Encendido en conf, programa publicado, por trozos, y no es la app de Windows."""
+    return bool(conf.get("disco") and (conf.get("rpc_disco") or {}).get("binarios") and conf.get("por_trozos")
+                and not d.get("win") and (d.get("presta") or {}).get("rpc"))
+
+
+def usa_disco(conf: dict, d: dict) -> bool:
+    """Presta desde el disco solo si así aporta más que con su memoria."""
+    return es_disco(conf, d) and disco_gb(conf, d) > max(1, int(d.get("ram_gb", 0)) - RESERVA_GB)
+
+
+def disco_gb(conf: dict, d: dict) -> int:
+    c = conf["disco"] if isinstance(conf.get("disco"), dict) else {}
+    # como mucho su RAM − 1: el trozo reserva de golpe un hueco del tamaño de sus capas, y Linux (overcommit heurístico)
+    # rechaza una reserva mayor que su memoria
+    return int(max(0, min(float(c.get("max_gb", DISCO_MAX_GB)), d.get("ram_gb", 0) - 1,
+                          d.get("disco_gb", 0) - float(c.get("margen_gb", DISCO_MARGEN_GB)))))
 # Ficheros del modelo que NO ocupan memoria: solo traen la tabla per_layer_token_embd, que llama.cpp b12977 lee
 # del disco a trozos (lazy read: tabla > 4 GB y mmap). Comprobado en la cabecera del GGUF: 1 tensor en el fichero.
 # Medido el 12-12-2026 en un Windows de 32 GB: con 19,2 GB de capas llegó a 30 GB, y el programa del nodo se apaga al 93 %.
@@ -164,6 +188,46 @@ class CambiaGrande(Exception):
     """Publicar solo lo del atacante habría cambiado los papeles del modelo partido."""
 
 
+ASIGNACION_PENDIENTE = Path("/var/lib/nint-presta/asignacion-pendiente.json")
+
+
+def asignacion_de_orden(orden: dict, coord: str, clave, red: str) -> dict | None:
+    """Quién presta cuánto en este reparto, firmado por la red (nint_prestamo.asignacion). Sale de la misma orden que
+    se publica: solo los trozos de quien dirige (ni el atacante ni la reserva). None si no hay nada que asignar
+    (quien dirige aún espera las descargas: su único trozo es el de la reserva)."""
+    import nint_prestamo as pr
+    c = orden["prestamistas"][coord]
+    gb = {int(x["puerto"]): int(x["memoria_gb"]) for x in c["trozos"] if int(x["puerto"]) != PUERTO_RESERVA}
+    mem = {k: gb[int(p["puerto"])] for k, p in orden["prestamistas"].items()
+           if k != coord and "puerto" in p and not p.get("atacante") and int(p["puerto"]) in gb and gb[int(p["puerto"])] > 0}
+    if not mem:
+        return None
+    sh = [p["sha256"] for p in partes_modelo(c["modelo"])]
+    pesos = sh[0] if len(sh) == 1 else hashlib.sha256(":".join(sh).encode()).hexdigest()
+    hasta = int(min([float(c["hasta"])] + [float(orden["prestamistas"][k]["hasta"]) for k in mem]))
+    return pr.asignacion(clave, red, coord, pesos, mem, int(c.get("memoria_local_gb", 0)), orden["publicado"], hasta)
+
+
+def subir_asignacion(pago: dict, pendiente: Path = ASIGNACION_PENDIENTE, abrir=None) -> bool:
+    """Manda al buzón la asignación apuntada. Si falla, queda apuntada y se reintenta en la pasada siguiente (es la
+    misma, con la misma firma: mandarla dos veces no cambia nada). Nunca rompe la publicación."""
+    try:
+        a = json.loads(pendiente.read_text())
+    except (OSError, ValueError):
+        return True
+    try:
+        req = urllib.request.Request(pago["buzon"].rstrip("/") + "/v1/registros", data=json.dumps(a).encode(),
+                                     headers={"Content-Type": "application/x-ndjson", "User-Agent": "nint-reparto"})
+        with (abrir or urllib.request.urlopen)(req, timeout=30) as r:
+            res = json.loads(r.read())
+        if res.get("guardados") == 1 or res.get("repetidos") == 1:
+            pendiente.unlink(missing_ok=True)
+            return True
+    except Exception as e:        # buzón caído, red, respuesta rara: otra vez en la pasada siguiente
+        sys.stderr.write(f"asignación sin subir: {type(e).__name__}\n")
+    return False
+
+
 def publicar(conf: dict, llaves: Path = LLAVES, publico: Path = PUBLICO, llaves_coord: Path = LLAVES_COORD):
     """conf["_atacante"]: papeles del atacante IA (prestamistas aparte, que quien dirige el modelo partido no ve).
     conf["_solo_atacante"]: no escribe nada si los papeles del modelo partido no quedan como están."""
@@ -178,14 +242,16 @@ def publicar(conf: dict, llaves: Path = LLAVES, publico: Path = PUBLICO, llaves_
     grandes = set(conf.get("prestamistas", {})) | {x.get("clave") for x in (coord, conf.get("reserva") or {})}
     atac = {k: p for k, p in sorted((conf.get("_atacante") or {}).items()) if k not in grandes}   # el grande manda
     for pub, p in atac.items():
-        assert int(p["puerto"]) in PUERTOS_ATACANTE, p["puerto"]
+        assert 50100 <= int(p["puerto"]) <= 50999, p["puerto"]   # 508xx, o el puerto fijo que el nodo ya tenía
         filas.append(f'restrict,port-forwarding,permitlisten="127.0.0.1:{int(p["puerto"])}",command="/bin/false" '
                      f'{ssh_de_hex(pub)} nint-{pub[:8]}')
     orden = {"v": 1, "activo": bool(conf.get("activo", True)), "min_ram_gb": conf.get("min_ram_gb", 8),
              "cache_max_gb": conf.get("cache_max_gb", 30), "ssh": conf["ssh"], "motor": conf["motor"],
-             "prestamistas": {k: {x: v[x] for x in ("puerto", "hasta", "min_ram_gb") if x in v}
+             "prestamistas": {k: {x: v[x] for x in ("puerto", "hasta", "min_ram_gb", "disco") if x in v}
                               for k, v in conf.get("prestamistas", {}).items()},
              "publicado": int(time.time())}
+    if conf.get("disco") and conf.get("rpc_disco"):
+        orden["rpc_disco"] = conf["rpc_disco"]
     # Coordinador: su llave solo puede abrir -L hacia los puertos de los trozos (permitopen por trozo), en
     # otro usuario del servidor (nint-coord), así las llaves de los prestamistas siguen sin poder usar -L.
     filas_c = []
@@ -229,6 +295,17 @@ def publicar(conf: dict, llaves: Path = LLAVES, publico: Path = PUBLICO, llaves_
     _escribir(llaves, "\n".join(filas) + "\n")
     _escribir(llaves_coord, "\n".join(filas_c) + "\n")
     _escribir(publico, json.dumps(orden, indent=1, ensure_ascii=False))
+    pago = conf.get("pago_partido")   # {"red", "firmante": llave .pem, "buzon": url[, "pendiente"]}; solo en la red definitiva
+    if pago and coord.get("clave") and coord["clave"] in orden["prestamistas"]:
+        try:
+            from nint_nodo import cargar_clave
+            a = asignacion_de_orden(orden, coord["clave"], cargar_clave(Path(pago["firmante"])), pago["red"])
+            if a:
+                f = Path(pago.get("pendiente", ASIGNACION_PENDIENTE))
+                _escribir(f, json.dumps(a))
+                subir_asignacion(pago, f, pago.get("_abrir"))
+        except Exception as e:       # la orden ya está publicada: un fallo aquí no la deshace
+            sys.stderr.write(f"asignación: {type(e).__name__}: {e}\n")
     return orden
 
 
@@ -286,7 +363,7 @@ def declarados(buzon: Path = BUZON_PUBLICO, horas: float = 24, ahora: float | No
                 d["ram_gb"], d["_hr"] = r["ram_gb"], h            # un nodo puede pasar a otro equipo: vale el último
             if isinstance(r.get("disco_gb"), (int, float)) and h >= d.get("_hd", 0):
                 d["disco_gb"], d["_hd"] = r["disco_gb"], h        # el disco libre cambia: vale el último
-            if h >= d.get("_hp", 0):                             # qué puede hacer al prestar: vale el último
+            if "presta" in r and h >= d.get("_hp", 0):         # qué puede hacer al prestar: vale el último que lo dice
                 pr = r.get("presta")
                 d["presta"] = {"rpc": pr.get("rpc") is True, "llama": pr.get("llama") is True} if isinstance(pr, dict) else {}
                 d["_hp"] = h
@@ -344,6 +421,8 @@ def elegir(conf: dict, nodos: dict, horas_prestamo: float = 24, ahora: float | N
         trab = conf.get("_trabajos") or {}
 
     def presta_gb(k, d):
+        if usa_disco(conf, d):
+            return min(disco_gb(conf, d), float(topes.get(k, 1e9)))   # sus capas van al disco, no a la memoria
         gb = min(max(1, int(d["ram_gb"]) - RESERVA_GB), float(topes.get(k, 1e9)))
         return min(gb, nc.libre_gb(k, d, trab, "qwen4", topes.get(k))) if carga else gb
 
@@ -367,14 +446,22 @@ def elegir(conf: dict, nodos: dict, horas_prestamo: float = 24, ahora: float | N
     if coord_fijo and coord_fijo in nodos and coord_fijo not in fuera and puede(nodos[coord_fijo], "llama"):
         coord = coord_fijo
     viejos = conf.get("prestamistas", {})
-    usados = {int(p["puerto"]) for k, p in viejos.items() if k in nodos}
+    usados = {int(p["puerto"]) for k, p in viejos.items() if k in nodos} | {int(x) for x in conf.get("_puertos_atacante") or ()}
     libres = (x for x in range(50101, 51000) if x not in usados)
+    puerto_de = conf.get("_puertos_de") or {}
     prest = {}
     for k, d in sorted(nodos.items()):
         if k == coord or k in fuera or d.get("ram_gb", 0) < min_ram or not puede(d, "rpc"):
             continue
-        puerto = int(viejos[k]["puerto"]) if k in viejos else next(libres)
-        prest[k] = {"puerto": puerto, "memoria_gb": presta_gb(k, d), "hasta": int(ahora + horas_prestamo * 3600)}
+        if k in viejos:
+            puerto = int(viejos[k]["puerto"])
+        elif 50101 <= int(puerto_de.get(k, 0)) <= 50999 and int(puerto_de[k]) not in usados:
+            puerto = int(puerto_de[k])      # el que tuvo antes (p. ej. con el atacante): su nint_presta no nota cambios
+        else:
+            puerto = next(libres)
+        usados.add(puerto)
+        prest[k] = {"puerto": puerto, "memoria_gb": presta_gb(k, d), "hasta": int(ahora + horas_prestamo * 3600),
+                    **({"disco": True} if usa_disco(conf, d) else {})}
     nueva = {k: v for k, v in conf.items() if k not in ("prestamistas", "coordinador", "_propuesta")}
     nueva["prestamistas"] = prest
     total = sum(p["memoria_gb"] for p in prest.values())
@@ -654,7 +741,7 @@ def vigentes(caidos: dict, nodos: dict, ahora: float) -> dict:
     return out
 
 
-def ultima_respuesta(clave: str | None, carpeta: Path = Path("/var/lib/nint-buzon/auditoria-partida")) -> float:
+def ultima_respuesta(clave: str | None, carpeta: Path = Path("/var/lib/nint-buzon-def/auditoria-partida")) -> float:
     """Hora de la última respuesta del modelo partido que subió quien dirige (0 si no hay)."""
     try:
         f = max((carpeta / str(clave)[:16]).glob("*.jsonl"))
@@ -712,7 +799,7 @@ def repuestos(conf: dict, est: dict, pub: dict, nodos: dict, caidos: dict, ahora
         cands = [k for k in cands if k not in quiere]
     if not cands:
         return {}
-    usados = {int(p["puerto"]) for p in pr.values()}
+    usados = {int(p["puerto"]) for p in pr.values()} | {int(x) for x in conf.get("_puertos_atacante") or ()}
     libres = iter(x for x in range(50101, 50800) if x not in usados)
     puertos = {k: int(antes[k]["puerto"]) if k in antes else None for k in cands}
     for k in sorted(cands):
@@ -869,7 +956,7 @@ def carga_al_dia(conf: dict, estado_f: Path, ahora: float):
             uso[co["clave"]] = float(co.get("memoria_local_gb", 0))
         for k in con:
             v = (pub.get("prestamistas") or {}).get(k) or {}
-            uso[k] = float(v.get("memoria_gb", 0))
+            uso[k] = DISCO_RAM_GB if v.get("disco") else float(v.get("memoria_gb", 0))
         por = {k: {"gb": gb, "hasta": int(min([float(co.get("hasta", ahora))] if k == co.get("clave") else
                                                   [float(((pub.get("prestamistas") or {}).get(k) or {}).get("hasta", ahora))]))}
                for k, gb in uso.items()}
@@ -908,8 +995,18 @@ def _auto_todo(conf: dict, simulacro: bool = True, nodos: dict | None = None, ah
         if choque:
             raise _Espera(choque, _claves(prop))
         publicar_fn({**prop, "_atacante": tiene})
+    pide = pide_atacante(conf, ahora) if conf.get("atacante") else None
+    # Mientras el atacante pide memoria (su renovación, unas pocas veces al día), el modelo partido no le quita los
+    # nodos que ya tiene: se reparte con los demás o espera a que termine.
+    # Salvo quien puede dirigir el modelo partido (tiene el modelo entero): sin él no hay grupo (20 dic: el atacante
+    # retenía a Liv, la única que dirige, y Qwen 4 quedaba parado aunque hubiera memoria para formarse).
+    dirigen = {k for v in (est.get("completos") or {}).values() for k in v}
+    suyos = set(tiene) - dirigen if pide else set()
     try:
-        linea = _auto({**conf, "_del_atacante": sorted(set(tiene) | set(sale))}, False, {k: d for k, d in nodos.items() if k not in atascados}, ahora, publicar_fn=pub_grande,
+        linea = _auto({**conf, "_del_atacante": sorted(set(tiene) | set(sale)),
+                       "_puertos_atacante": sorted({int(x["puerto"]) for x in list(tiene.values()) + list(sale.values())}),
+                       "_puertos_de": {k: int(x) for k, x in (est.get("puerto_de") or {}).items() if k not in tiene and k not in sale}}, False,
+                      {k: d for k, d in nodos.items() if k not in atascados and k not in suyos}, ahora, publicar_fn=pub_grande,
                       vivo_fn=vivo_fn, **resto)
     except _Espera as e:
         quiere = e.quiere
@@ -919,14 +1016,29 @@ def _auto_todo(conf: dict, simulacro: bool = True, nodos: dict | None = None, ah
         with open(registro_f, "a", encoding="utf-8") as f:
             f.write(json.dumps(linea, ensure_ascii=False) + "\n")
     try:
-        linea = {**linea, **_atacante(conf, estado(), nodos, tiene, sale, quiere, ahora, estado_f, publicar_fn, vivo_fn)}
+        linea = {**linea, **_atacante(conf, estado(), nodos, tiene, sale, quiere, ahora, estado_f, publicar_fn, vivo_fn, pide),
+                 **({"atacante_pide": pide.get("modelo")} if pide else {})}
     except Exception as exc:                    # lo del atacante nunca estorba al modelo partido
         linea = {**linea, "atacante_error": f"{type(exc).__name__}: {exc}"[:200]}
         print(linea["atacante_error"], file=sys.stderr)
     return linea
 
 
-def _atacante(conf, est, nodos, tiene, sale, quiere, ahora, estado_f, publicar_fn, vivo_fn) -> dict:
+PIDE_ATACANTE = Path("/var/lib/nint-epocas-def/atacante/pide-memoria.json")   # conf["atacante"]["pide"]
+
+
+def pide_atacante(conf: dict, ahora: float) -> dict | None:
+    """La petición de memoria del atacante grande (la escribe nint_coordinador --atacante antes y durante su
+    renovación): {"modelo", "gb", "hasta"} vigente, o None."""
+    a = conf.get("atacante") or {}
+    try:
+        p = json.loads(Path(a.get("pide") or PIDE_ATACANTE).read_text())
+        return p if float(p.get("hasta", 0)) > ahora and float(p.get("gb", 0)) > 0 else None
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def _atacante(conf, est, nodos, tiene, sale, quiere, ahora, estado_f, publicar_fn, vivo_fn, pide=None) -> dict:
     a, pub = conf.get("atacante") or {}, est.get("publicado") or {}
     grande = _claves(pub) if pub.get("activo") else set()
     sale = dict(sale)
@@ -937,9 +1049,13 @@ def _atacante(conf, est, nodos, tiene, sale, quiere, ahora, estado_f, publicar_f
         for k, p in tiene.items():
             if ahora - p["desde"] > pa.MIN_TUNEL_S and not vivo_fn(int(p["puerto"])):
                 caidos[k] = ahora + pa.HORAS_CAIDO * 3600
-        del_grande = {k for v in (est.get("completos") or {}).values() for k in v} \
-            | set(vigentes(est.get("caidos") or {}, nodos, ahora))     # quien puede dirigir, y los que le fallan
-        no = grande | quiere | set(sale) | set(caidos) | del_grande | set(conf.get("fuera") or [])
+        dirigen = {k for v in (est.get("completos") or {}).values() for k in v}     # quien puede dirigir el modelo partido
+        fallan = set(vigentes(est.get("caidos") or {}, nodos, ahora))             # los que le fallan al modelo partido
+        del_grande = dirigen | fallan
+        # con petición vigente, el atacante también puede usar los que podrían dirigir el modelo partido (sin quitárselos
+        # si ya los usa: «grande» sigue fuera) y los que el modelo partido querría pero aún no tiene
+        # (un nodo que le falla al modelo partido tampoco le sirve al atacante: queda fuera siempre)
+        no = grande | set(sale) | set(caidos) | fallan | set(conf.get("fuera") or []) | quiere | (set() if pide else dirigen)
         cerca = {k: d for k, d in nodos.items() if d.get("ultima", 0) >= ahora - HORAS_SENAL * 3600}
         if conf.get("carga"):
             import nint_carga as nc
@@ -947,10 +1063,26 @@ def _atacante(conf, est, nodos, tiene, sale, quiere, ahora, estado_f, publicar_f
             lib = {k: nc.libre_gb(k, d, trab, "atacante", ahora=ahora) for k, d in cerca.items()}
             cerca = {k: dict(d, ram_gb=lib[k] + pa.RESERVA_GB) for k, d in cerca.items() if lib[k] >= 1}
         vig = {k: p for k, p in tiene.items() if k not in no and k in cerca}
-        ocupados = {int(x["puerto"]) for x in sale.values()}
+        fuente = cerca
+        if pide:
+            # Durante la renovación (19 dic): no se le cambia el prestamista al atacante mientras su túnel siga vivo
+            # (los caídos ya están en «caidos»), aunque haya perdido la señal o el registro de carga diga que va justo.
+            # Cambiarlo justo cuando arranca le deja sin memoria: el nuevo aún no tiene túnel.
+            sigue = {k: p for k, p in tiene.items() if k in nodos and k not in grande | quiere | set(caidos) | set(conf.get("fuera") or [])}
+            if sigue:
+                vig, fuente = sigue, {**cerca, **{k: nodos[k] for k in sigue if k not in cerca}}
+                no = no - set(sigue)
+        ocupados = {int(x["puerto"]) for x in sale.values()} \
+            | {int(p["puerto"]) for k, p in tiene.items() if k not in vig} \
+            | {int(p["puerto"]) for p in ((pub.get("prestamistas") or {}).values() if pub.get("activo") else ()) if "puerto" in p}
+        # el último puerto de cada nodo (modelo partido o atacante): se le vuelve a dar el mismo
+        previos = dict(est.get("puerto_de") or {})
+        previos.update({k: int(p["puerto"]) for k, p in ((pub.get("prestamistas") or {}).items()) if "puerto" in p})
+        previos.update({k: int(p["puerto"]) for k, p in tiene.items()})
         # Mientras los que hay basten, no se cambian por otros: cambiar corta al atacante.
-        nuevo = (pa.elegir(conf, {k: cerca[k] for k in vig}, no, ahora, vig, ocupados) if vig else None) \
-            or pa.elegir(conf, cerca, no, ahora, vig, ocupados) or {}
+        nuevo = (pa.elegir(conf, {k: fuente[k] for k in vig}, no, ahora, vig, ocupados, previos) if vig else None) \
+            or (vig if pide and vig else None) \
+            or pa.elegir(conf, fuente, no, ahora, vig, ocupados, previos) or {}
         nuevo = {k: dict(p, desde=tiene.get(k, {}).get("desde", ahora)) for k, p in nuevo.items()}
         if set(nuevo) == set(tiene) and min((p["hasta"] for p in tiene.values()), default=ahora + 9e9) - ahora > 3600:
             nuevo = tiene
@@ -965,8 +1097,11 @@ def _atacante(conf, est, nodos, tiene, sale, quiere, ahora, estado_f, publicar_f
             cf.update(activo=False, prestamistas={})
         publicar_fn({**cf, "_atacante": nuevo, "_solo_atacante": True})
         sale.update({k: {"puerto": p["puerto"], "desde": ahora} for k, p in tiene.items() if k not in nuevo})
-    antes = {k: est.get(k) for k in ("atacante", "atacante_sale", "atacante_caidos")}
-    est.update(atacante=nuevo, atacante_sale=sale, atacante_caidos=caidos)
+    antes = {k: est.get(k) for k in ("atacante", "atacante_sale", "atacante_caidos", "puerto_de")}
+    puerto_de = dict(est.get("puerto_de") or {})
+    puerto_de.update({k: int(p["puerto"]) for k, p in ((pub.get("prestamistas") or {}).items()) if "puerto" in p})
+    puerto_de.update({k: int(p["puerto"]) for k, p in nuevo.items()})
+    est.update(atacante=nuevo, atacante_sale=sale, atacante_caidos=caidos, puerto_de=puerto_de)
     if antes != {k: est[k] for k in antes}:
         tmp = estado_f.with_suffix(".tmp"); tmp.write_text(json.dumps(est, indent=1)); tmp.replace(estado_f)
     if a:
@@ -994,6 +1129,8 @@ def _auto(conf: dict, simulacro: bool = True, nodos: dict | None = None, ahora: 
     en_uso_fn = en_uso_fn or en_uso
     escucha_fn = escucha_fn or escucha
     respuesta_fn = respuesta_fn or ultima_respuesta
+    if conf.get("pago_partido") and not simulacro:   # la asignación que no llegó al buzón en la pasada anterior
+        subir_asignacion(conf["pago_partido"], Path(conf["pago_partido"].get("pendiente", ASIGNACION_PENDIENTE)), conf["pago_partido"].get("_abrir"))
     try:
         est = json.loads(estado_f.read_text())
     except (OSError, ValueError):
@@ -1115,7 +1252,16 @@ def _auto(conf: dict, simulacro: bool = True, nodos: dict | None = None, ahora: 
     # trozo, por su túnel (caidos); el coordinador, por HORAS_COORD_AUSENTE. Así no se para un trabajo en marcha.
     dentro = (set(pub.get("prestamistas") or {}) if pub.get("activo") else set()) | {k for k in (fijo, res_antes) if k} \
         | ({k for k in rep_pub if k in nodos} if pub.get("activo") else set())   # los repuestos ya tienen su parte: entran
-    nodos = {k: d for k, d in nodos.items() if k in dentro or d.get("ultima", 0) >= ahora - HORAS_SENAL * 3600}
+    # Pero un prestamista o repuesto que lleva más de SENAL_REPUESTO_S sin señal y sin túnel abierto está apagado: si se
+    # le mete en el grupo, nadie abre su conexión, a los MIN_TUNEL_S cae y hay que cargar todo otra vez (18 dic: grupos
+    # con equipos callados desde hacía 4 h, 5 recargas en una tarde). Los nuevos, igual: solo con señal reciente.
+    puertos_pub = {k: int(v["puerto"]) for k, v in {**rep_pub, **(pub.get("prestamistas") or {})}.items() if "puerto" in v}
+    senal = lambda k: nodos.get(k, {}).get("ultima", 0) >= ahora - SENAL_REPUESTO_S
+    for k in [k for k in dentro if k not in (fijo, res_antes) and k not in caidos and not senal(k)
+              and not (k in puertos_pub and escucha_fn(puertos_pub[k]))]:
+        caidos[k] = ahora + HORAS_CAIDO * 3600      # como un túnel caído: fuera HORAS_CAIDO, vuelve si da señal
+    dentro -= set(caidos)
+    nodos = {k: d for k, d in nodos.items() if k in dentro or senal(k)}
     base = dict(conf, prestamistas={**rep_pub, **(pub.get("prestamistas") or {})})   # así el repuesto conserva su puerto (y sus capas)
     if fijo and fijo == coord_antes and fijo in tienen:
         # El modelo ya funciona: cambiar la lista obliga a volver a cargarlo entero. Los nuevos esperan a que haya que

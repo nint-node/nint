@@ -67,14 +67,19 @@ if [ "$SO" = Linux ]; then
   FALTA=""
   if [ -z "$PYBASE" ] || ! "$PYBASE" -c 'import ensurepip' 2>/dev/null; then FALTA="python"; fi
   if ! command -v ollama >/dev/null 2>&1 && ! command -v zstd >/dev/null 2>&1; then FALTA="$FALTA zstd"; fi
+  # Con escritorio, la ventana del nodo (nint_ventana_linux.py) usa Tk, que en muchas distribuciones va aparte.
+  ESCRI=""; [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && ESCRI=1
+  if [ -n "$ESCRI" ] && { [ -z "$PYBASE" ] || ! "$PYBASE" -c 'import tkinter' 2>/dev/null; }; then FALTA="$FALTA tk"; fi
   if [ -n "$FALTA" ]; then
+    TKP=""
     if command -v apt-get >/dev/null 2>&1; then
       PV="python3-venv"; [ -n "$PYBASE" ] && PV="python$("$PYBASE" -c 'import sys;print(f"{sys.version_info[0]}.{sys.version_info[1]}")')-venv"
-      PAQ="python3 $PV"; case "$FALTA" in *zstd*) PAQ="$PAQ zstd";; esac; case "$FALTA" in python*) ;; *) PAQ="zstd";; esac
+      case "$FALTA" in *tk*) TKP=" python3-tk";; esac
+      PAQ=""; case "$FALTA" in python*) PAQ="python3 $PV";; esac; case "$FALTA" in *zstd*) PAQ="$PAQ zstd";; esac; PAQ="$PAQ$TKP"
       INST="sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $PAQ"; PRE="sudo apt-get update -qq"
-    elif command -v dnf >/dev/null 2>&1; then INST="sudo dnf install -y python3 zstd"; PRE=":"
-    elif command -v pacman >/dev/null 2>&1; then INST="sudo pacman -S --needed --noconfirm python zstd"; PRE=":"
-    elif command -v zypper >/dev/null 2>&1; then INST="sudo zypper -n install python3 zstd"; PRE=":"
+    elif command -v dnf >/dev/null 2>&1; then case "$FALTA" in *tk*) TKP=" python3-tkinter";; esac; INST="sudo dnf install -y python3 zstd$TKP"; PRE=":"
+    elif command -v pacman >/dev/null 2>&1; then case "$FALTA" in *tk*) TKP=" tk";; esac; INST="sudo pacman -S --needed --noconfirm python zstd$TKP"; PRE=":"
+    elif command -v zypper >/dev/null 2>&1; then case "$FALTA" in *tk*) TKP=" python3-tk";; esac; INST="sudo zypper -n install python3 zstd$TKP"; PRE=":"
     else falla "$(t 'faltan Python 3.10+ (con venv) y zstd; instálalos y vuelve a lanzar la línea' 'Python 3.10+ (with venv) and zstd are missing; install them and run the line again')"; fi
     echo "  $(t 'Se instalará:' 'Installing:') $INST"
     if [ -n "$ES" ]; then echo "  (puede pedir la contraseña de tu equipo)"; else echo "  (it may ask for your computer password)"; fi
@@ -94,8 +99,10 @@ if ! command -v ollama >/dev/null 2>&1 && [ ! -x /Applications/Ollama.app/Conten
     T="$(mktemp -d)"; curl -fsSL -o "$T/Ollama.zip" https://ollama.com/download/Ollama-darwin.zip
     ditto -x -k "$T/Ollama.zip" /Applications/ && rm -rf "$T"
   else
+    # Misma versión que las apps (0.40.21). Después, el nodo usa su propio Ollama en esa versión (nint_ollama_propio),
+    # sin root, y lo pone al día solo cuando la red cambie de versión: este es solo el de arranque y de reserva.
     echo "  $(t 'Instalador oficial de ollama.com (puede pedir la contraseña de tu equipo)' 'Official installer from ollama.com (it may ask for your computer password)')"
-    T="$(mktemp)"; curl -fsSL -o "$T" https://ollama.com/install.sh && con_tty sh "$T" || { rm -f "$T"; falla "$(t 'no se pudo instalar Ollama' 'Ollama could not be installed')"; }; rm -f "$T"
+    T="$(mktemp)"; curl -fsSL -o "$T" https://ollama.com/install.sh && OLLAMA_VERSION=0.40.21 con_tty sh "$T" || { rm -f "$T"; falla "$(t 'no se pudo instalar Ollama' 'Ollama could not be installed')"; }; rm -f "$T"
   fi
 fi
 OLLAMA="$(command -v ollama || echo /Applications/Ollama.app/Contents/Resources/ollama)"
@@ -180,6 +187,7 @@ case "${LC_ALL:-${LC_MESSAGES:-${LANG:-en}}}" in es*) ES=1 ;; *) ES= ;; esac
 B=""; case "${1:-}" in --todo|--all) B=1 ;; esac
 fin() {
   pkill -f "$D/ciclo-nodo.sh" 2>/dev/null; pkill -f "$D/nint_" 2>/dev/null
+  rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/applications/nint.desktop"
   U="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
   [ -f "$U/nint-presta-vigia.timer" ] && { rm -f "$U"/nint-presta-vigia.*; systemctl --user daemon-reload 2>/dev/null; }
   if [ -z "$B" ] && ( : < /dev/tty ) 2>/dev/null; then
@@ -225,7 +233,7 @@ elif command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >
   loginctl enable-linger "$(id -un)" 2>/dev/null || true
   { cabecera_des; printf 'systemctl --user disable --now nint-nodo-red.timer nint-presta-vigia.timer 2>/dev/null; rm -f %q/nint-nodo-red.*; systemctl --user daemon-reload 2>/dev/null\n' "$U"; } > "$DIR/desinstalar.sh"
 else
-  ( crontab -l 2>/dev/null | grep -v nint-nodo/ciclo-nodo.sh; echo "@reboot sleep 120; nice -n 10 /bin/bash $DIR/ciclo-nodo.sh"; echo "*/20 * * * * nice -n 10 /bin/bash $DIR/ciclo-nodo.sh" ) | crontab - \
+  ( crontab -l 2>/dev/null | grep -v nint-nodo/ciclo-nodo.sh || true; echo "@reboot sleep 120; nice -n 10 /bin/bash $DIR/ciclo-nodo.sh"; echo "*/20 * * * * nice -n 10 /bin/bash $DIR/ciclo-nodo.sh" ) | crontab - \
     || falla "$(t 'no hay systemd de usuario ni cron para programar el trabajo' 'there is neither a systemd user session nor cron to schedule the work')"
   { cabecera_des; printf '%s\n' "crontab -l 2>/dev/null | grep -v 'nint-nodo/ciclo-nodo.sh' | grep -v 'nint_presta.py vigia' | crontab -"; } > "$DIR/desinstalar.sh"
 fi
@@ -233,7 +241,17 @@ chmod 700 "$DIR/desinstalar.sh"
 # Primer ciclo ya, en segundo plano, para no esperar 20 minutos.
 [ -n "${NINT_SIN_PROGRAMAR:-}" ] || ( nohup nice -n 10 /bin/bash "$DIR/ciclo-nodo.sh" >/dev/null 2>&1 & )
 
+# Ventana del nodo (Linux con escritorio): «NINT» en el menú de aplicaciones y se abre ya. Llega con la lista firmada.
+VENTANA=""
+if [ "$SO" = Linux ] && [ -f "$DIR/nint_ventana_linux.py" ] && [ -z "${NINT_SIN_PROGRAMAR:-}" ]; then
+  if "$DIR/venv/bin/python" "$DIR/nint_ventana_linux.py" instalar >>"$DIR/datos/instalar.log" 2>&1 && [ -f "${XDG_DATA_HOME:-$HOME/.local/share}/applications/nint.desktop" ]; then
+    VENTANA=1; touch "$DIR/datos/menu-instalado"
+    [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && ( cd "$DIR" && setsid nohup "$DIR/venv/bin/python" "$DIR/nint_ventana_linux.py" >/dev/null 2>&1 & )
+  fi
+fi
+
 say "$(t 'Listo. Tu nodo NINT está instalado y trabaja solo.' 'Done. Your NINT node is installed and works on its own.')"
+[ -n "$VENTANA" ] && echo "  $(t 'Ventana del nodo: busca «NINT» en tus aplicaciones (cerrarla no para el nodo).' 'Node window: look for “NINT” in your applications (closing it does not stop the node).')"
 echo "  $(t 'Clave pública del nodo:' 'Node public key:') $PUB"
 echo "  $(t 'Tu código de invitación:' 'Your invite code:') $(printf %.8s "$PUB")"
 echo "  $(t 'Mira tu nodo:' 'See your node:') $URL/$(t 'es/mi-nodo' 'my-node')#$PUB"

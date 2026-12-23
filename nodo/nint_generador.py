@@ -45,8 +45,10 @@ K_MAX = 4
 PRESUPUESTO = 12    # pruebas por nodo, modelo y época
 # v0.5 («más potencia = más NINT»): no hay número fijo de pruebas por nodo. El presupuesto de una receta es
 # solo un tope técnico para el buzón, muy por encima de lo que hace una tarjeta gráfica rápida en una hora
-# (unas 3.600 pruebas a ~1 s cada una). La red definitiva arranca con recetas de presupuesto 4096.
-PRESUPUESTO_MAX = 4096
+# (unas 3.600 pruebas a ~1 s cada una). Hasta que una versión nueva lo suba con todos los firmantes a la vez, el tope
+# sigue en 64, lo que corre hoy en el piloto y en el arranque de la red definitiva: una receta con más no la acepta
+# un firmante con el código de hoy.
+PRESUPUESTO_MAX = 64
 # Fase 2 (sección 2.4): condición mecánica para que una máquina proponga versiones.
 N_FASE = 2          # C1: versiones humanas activadas sin impugnación desde el último retroceso
 THETA_DET = 0.95    # C2: fracción de auditorías aceptadas en las últimas W_FASE épocas

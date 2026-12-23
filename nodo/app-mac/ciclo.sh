@@ -20,6 +20,26 @@ if printf '%s' "$BAT" | grep -q "'Battery Power'"; then
   if [ -f "$DATA/solo-enchufado" ]; then log "con batería (${PCT:-?} %) y «solo enchufado»: espera a que se enchufe"; exit 0; fi
   if [ -n "$PCT" ] && [ "$PCT" -lt 40 ]; then log "con batería al $PCT %: no trabaja hasta que se enchufe o pase del 40 %"; exit 0; fi
 fi
+# 0a. Enchufado, el Mac no se duerme solo mientras NINT trabaja (la pantalla sí se apaga). Cada ciclo deja un
+# caffeinate de 25 min en su propia sesión (si no, launchd lo corta al acabar el ciclo) y retira el del ciclo
+# anterior, solo si de verdad es un caffeinate. Con batería, con la tapa cerrada, en pausa o con
+# $DATA/dejar-dormir se duerme como siempre (lo que quede de caffeinate caduca solo en 25 min).
+if printf '%s' "$BAT" | grep -q "AC Power" && [ ! -f "$DATA/dejar-dormir" ]; then
+  "$PY" - "$DATA/despierto-ciclo.pid" <<'PYEOF' 2>/dev/null || true
+import os, subprocess, sys
+p = sys.argv[1]
+try:
+    viejo = int(open(p).read().strip())
+    nombre = subprocess.run(["ps", "-p", str(viejo), "-o", "comm="], capture_output=True, text=True).stdout.strip()
+    if nombre.endswith("caffeinate"):
+        os.kill(viejo, 15)
+except Exception:
+    pass
+n = subprocess.Popen(["/usr/bin/caffeinate", "-s", "-t", "1500"], start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+open(p, "w").write(str(n.pid))
+PYEOF
+fi
 # 0b. ¿Hay una versión nueva de la app? (como mucho una vez cada 6 horas; ver actualizar.sh)
 [ -f "$R/actualizar.sh" ] && bash "$R/actualizar.sh"
 

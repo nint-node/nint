@@ -5,7 +5,7 @@
   sincronizar  descarga los registros de los demás nodos aprobados a datos/ajenos/<nombre>/,
                escribe datos/pares.json (nombre -> clave) para verificarlos, y sube los
                registros propios y las verificaciones que aún no subió.
-  reclamar     --cuenta cosmos1…: elige (una sola vez) la cartera donde cobra el nodo; pasa a ella
+  reclamar     --cuenta nint1…: elige (una sola vez) la cartera donde cobra el nodo; pasa a ella
                lo ya ganado en la época siguiente. Sin --cuenta, dice cómo va el reclamo.
 Uso: nint_enlace.py --config nodo.json --url https://IP alta|estado|sincronizar|reclamar
 """
@@ -136,11 +136,11 @@ def main():
     ap.add_argument("--config", type=Path, required=True)
     ap.add_argument("--url", required=True)
     ap.add_argument("orden", choices=("alta", "estado", "sincronizar", "reclamar", "escalar", "tesoreria", "proponer", "votar", "moneda", "generador", "invitado", "ficha"))
-    ap.add_argument("--cuenta", help="con reclamar: dirección cosmos1… de tu cartera")
+    ap.add_argument("--cuenta", help="con reclamar: dirección nint1… de tu cartera")
     ap.add_argument("--por", help="con invitado: código de quien te invitó (las primeras letras de la clave de su nodo, o su nombre)")
     ap.add_argument("--recibo", help="con escalar: id (sha256) de la respuesta que quieres que vote toda la red")
     ap.add_argument("--r-e", type=int, help="con escalar: r_e del recibo (la fianza es min(N, 63) x r_e)")
-    ap.add_argument("--para", help="con proponer: cartera cosmos1… que recibe el pago")
+    ap.add_argument("--para", help="con proponer: cartera nint1… que recibe el pago")
     ap.add_argument("--nint", type=float, help="con proponer: cuántos NINT (o cuántas unidades de --pago-moneda)")
     ap.add_argument("--pago-moneda", help="con proponer: pagar en otra moneda de la tesorería (p. ej. ibc/… del USDT); 6 decimales")
     ap.add_argument("--motivo", help="con proponer o moneda: para qué (máx. 280 caracteres)")
@@ -183,6 +183,14 @@ def main():
     clave = cargar_clave(d / "clave.pem")
     mia = publica(clave)
     url = a.url.rstrip("/")
+    if a.orden == "sincronizar" and not a.solo_bajar:   # red definitiva: papel firmado del préstamo (nunca rompe el ciclo)
+        try:
+            import nint_presta
+            if nint_presta.prestando(a.config):
+                nint_presta.firmar_papel(a.config, nint_presta.leer_ordenes(), url,
+                                         lambda req: urllib.request.urlopen(req, timeout=30, context=CTX))
+        except BaseException:
+            pass
 
     if a.orden == "alta":
         fila = firmar(clave, {"tipo": "alta", "clave_publica": mia, "clase_hw": cfg.get("clase_hw", ""),
@@ -202,8 +210,8 @@ def main():
             print(pedir(url + f"/v1/reclamo/{mia}").decode())
             return
         cuenta = a.cuenta.strip()
-        if not (cuenta.startswith("cosmos1") and len(cuenta) == 45 and cuenta == cuenta.lower()):
-            sys.exit("la cuenta tiene que ser una dirección cosmos1… (45 caracteres, en minúsculas)")
+        if not (cuenta.startswith("nint1") and len(cuenta) == 43 and cuenta == cuenta.lower()):
+            sys.exit("la cuenta tiene que ser una dirección nint1… (43 caracteres, en minúsculas)")
         cid = json.loads(pedir(url + "/v1/red"))["chain_id"]
         # El mismo mensaje que comprueba la cadena (auditor_binding.go): la clave del nodo firma la cuenta.
         msg = ("NINT:AUDITOR-ACCOUNT:1\x00" + cid + "\x00" + mia + "\x00" + cuenta).encode()
@@ -241,7 +249,7 @@ def main():
         cid = json.loads(pedir(url + "/v1/red"))["chain_id"]
         if a.orden == "proponer":
             if not (a.para and a.nint and a.nint > 0 and a.motivo):
-                sys.exit("proponer necesita --para cosmos1…, --nint y --motivo")
+                sys.exit("proponer necesita --para nint1…, --nint y --motivo")
             p = {"to": a.para.strip(), "amount_unint": int(round(a.nint * 1_000_000)), "memo": a.motivo[:280], "node": mia}
             if a.pago_moneda:
                 p["coin"] = a.pago_moneda.strip()

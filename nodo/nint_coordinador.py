@@ -43,7 +43,7 @@ def receta_siguiente(a, base: Path, ultima_dir: Path, epoca_sig: int, tmp: Path,
                                "--rpc-port", a.rpc_port).stdout)["activa"]
     m = json.loads((ultima_dir / "export.json").read_text())["epochs"][-1]["manifest"].get("generador", {})
     try:   # versiones ia-*: su huella incluye nint_generador_ia.py
-        import nint_generador_ia as gi
+        import nint_generador_ia3 as gi
         gm = gi.para
     except ImportError:
         gm = lambda r: g
@@ -77,23 +77,138 @@ def receta_siguiente(a, base: Path, ultima_dir: Path, epoca_sig: int, tmp: Path,
     return None
 
 
-def textos_del_atacante(base: Path, red: dict, ultima_dir: Path, rec, n: int, tmp: Path):
-    """Con una versión ia-* activa (o la que entra), corre nint_atacante.py cada `atacante_cada` épocas
-    (y cuando aún no hay textos). Si falla o tarda, la época sigue con los textos que ya había."""
-    try:
-        import nint_generador_ia as gi
-    except ImportError:
-        return None
-    b = json.loads((ultima_dir / "export.json").read_text())["epochs"][-1]["manifest"].get("generador", {})
-    est = b.get("estado", {})
-    entra = json.loads(Path(rec).read_text()) if rec else None
+def generador_de(ultima_dir: Path) -> dict:
+    """Bloque "generador" de una época (el que publica su manifiesto)."""
+    return json.loads((ultima_dir / "export.json").read_text())["epochs"][-1]["manifest"].get("generador", {})
+
+
+def toca_atacante(red: dict, est: dict, entra, n: int):
+    """None si el atacante no tiene que escribir para la época n; si toca, {"hay", "idiomas"}."""
+    import nint_generador_ia3 as gi
     if not (gi.es_ia(est.get("receta")) or gi.es_ia(entra)):
         return None
     hay = bool((est.get("ia") or {}).get("textos")) and not gi.es_ia(entra)
-    if hay and n % int(red.get("atacante_cada", 24)):
+    # ia-atacante-2: un idioma que acaba de entrar no tiene textos; se escriben solo los suyos (2 por época)
+    langs = []
+    if gi.es_ia2(entra or est.get("receta")):
+        act = gi.idiomas_activos(est if gi.es_ia2(est.get("receta")) else None)
+        con = {l for d in ((est.get("ia") or {}).get("textos") or {}).values() for l in d} if hay else set()
+        nuevos = [l for l in act if l not in con]
+        # se renuevan por turnos de 2 idiomas; "atacante_cada_idiomas" (22 dic) separa ese turno de la frecuencia
+        cada = int(red.get("atacante_cada_idiomas", red.get("atacante_cada", 24)))
+        paso = max(1, min(int(red.get("atacante_cada", 24)), cada // max(1, (len(act) + 1) // 2)))
+        if not nuevos and n % paso:
+            return None
+        t = (n // paso) % max(1, (len(act) + 1) // 2)
+        langs = nuevos[:2] or act[2 * t:2 * t + 2]
+    elif hay and n % int(red.get("atacante_cada", 24)):
+        return None
+    return {"hay": hay, "idiomas": langs}
+
+
+# ---------- memoria prestada para el atacante grande (18 dic) ----------
+# Regla de la red: el atacante es al menos del tamaño del mayor auditado y va partido entre nodos. El grande (hoy el 4B)
+# solo corre con memoria prestada, y el modelo partido (Qwen 4) va antes: sin aviso, en la renovación casi nunca
+# quedaba nadie libre. Ahora el atacante PIDE memoria (atacante/pide-memoria.json, que lee nint_reparto) desde la época
+# anterior a la renovación hasta que termina de escribir, y al renovarse ESPERA hasta ATACANTE_ESPERA_S a que llegue
+# antes de escribir con el pequeño. La época sigue a su ritmo: nadie espera al atacante.
+PIDE_MEMORIA = "atacante/pide-memoria.json"
+ATACANTE_ESPERA_S = 900      # red.json "atacante_espera_memoria_s"; cabe en la hora de la época con max_s 1200
+
+
+def grande_que_falta(base: Path) -> dict | None:
+    """El peldaño de "bases" que el atacante necesita y que va partido ({"modelo", "ram_gb"...}), y si cabe ya
+    ({"cabe": bool}). None si no hace falta memoria prestada (sin rsi.json, o el que toca corre en el servidor)."""
+    f = base / "conf" / "rsi.json"
+    if not f.exists():
+        return None
+    import nint_rsi as R
+    conf = dict(json.loads(f.read_text()), _base=str(base))
+    rf = base / "atacante" / "rsi" / "rsi.json"
+    reg = json.loads(rf.read_text()) if rf.exists() else R.registro_vacio(conf.get("modelo", "qwen3:1.7b"))
+    act = R._entrada(conf, R.base_actual(reg, conf))
+    req = R.requerida(conf)
+    asp = R._entrada(conf, (reg.get("aspirante") or {}).get("base")) if reg.get("aspirante") else None
+    # el mayor de: el que toca por tamaño (si el actual se queda corto), el del campeón y el del aspirante
+    quiere = [b for b in (req if req and R.incumple_tamano(act["modelo"], conf) else None, act, asp)
+              if b and R.partida(b, conf)]
+    if not quiere:
+        return None
+    b = max(quiere, key=lambda x: float(x.get("ram_gb", 0)))
+    return dict(b, cabe=R.cabe(b, conf)[0])
+
+
+def pedir_memoria(base: Path, b: dict | None, hasta: float):
+    """Escribe (o borra, con b None) la petición de memoria que lee el reparto. 644: la lee root."""
+    f = base / PIDE_MEMORIA
+    if not b:
+        f.unlink(missing_ok=True)
+        return
+    f.parent.mkdir(parents=True, exist_ok=True)
+    t = f.with_suffix(".tmp")
+    t.write_text(json.dumps({"modelo": b["modelo"], "gb": float(b.get("ram_gb", 0)), "hasta": int(hasta)}))
+    t.chmod(0o644)
+    t.replace(f)
+
+
+def esperar_memoria(base: Path, red: dict, n: int, ahora: float | None = None) -> bool:
+    """True: esta pasada no escribe, espera memoria prestada para el atacante grande (pide y vuelve en 5 min)."""
+    import time
+    ahora = ahora or time.time()
+    try:
+        b = grande_que_falta(base)
+    except Exception as e:                       # el atacante nunca se queda parado por esto
+        print(json.dumps({"aviso": "no se pudo ver si falta memoria para el atacante", "error": str(e)[:200]}))
+        return False
+    tope = int(red.get("atacante_max_s", 2400))
+    pedir_memoria(base, b, ahora + int(red.get("atacante_espera_memoria_s", ATACANTE_ESPERA_S)) + tope + 300)
+    if not b or b["cabe"]:
+        return False
+    f = base / "atacante" / f"espera-{n}.json"
+    desde = json.loads(f.read_text())["desde"] if f.exists() else ahora
+    if not f.exists():
+        f.write_text(json.dumps({"desde": desde, "modelo": b["modelo"]}))
+    if ahora - desde < int(red.get("atacante_espera_memoria_s", ATACANTE_ESPERA_S)):
+        print(json.dumps({"atacante": "espera memoria prestada", "modelo": b["modelo"], "epoca": n,
+                          "lleva_s": int(ahora - desde)}))
+        return True
+    print(json.dumps({"aviso": "sin memoria prestada tras esperar: escribe el modelo que quepa", "modelo": b["modelo"]}))
+    return False
+
+
+def reintento(base: Path, red: dict, est: dict, entra, n: int):
+    """22 dic: si la última renovación que tocaba (dentro de las últimas atacante_cada épocas) no dejó textos (se pasó
+    del tiempo, falló, esperaba memoria), se reintenta en esta época en vez de esperar a la siguiente que toque. Esta
+    semana fallaron 3 seguidas y se perdieron 18 horas. Devuelve lo que tocaba entonces, o None."""
+    cada = max(1, int(red.get("atacante_cada", 24)))
+    d = base / "atacante"
+    for m in range(n - 1, max(-1, n - cada), -1):
+        t = toca_atacante(red, est, entra, m)
+        if t:
+            hecho = (d / "listos" / f"{m}.json").exists() or (d / f"textos-{m}.json").exists() or \
+                any((d / f"textos-{k}.json").exists() or (d / "listos" / f"{k}.json").exists() for k in range(m + 1, n))
+            return None if hecho else t
+    return None
+
+
+def escribir_textos(base: Path, red: dict, ultima_dir: Path, rec, n: int, tmp: Path):
+    """Corre nint_atacante.py, si toca, para la época n (ultima_dir: la última liquidada). Lo llama solo el
+    modo --atacante, fuera del cierre: deja los textos en atacante/listos/N.json y nadie lo espera."""
+    b = generador_de(ultima_dir)
+    est = b.get("estado", {})
+    entra = json.loads(Path(rec).read_text()) if rec else None
+    toca = toca_atacante(red, est, entra, n) or (reintento(base, red, est, entra, n) if red.get("atacante_reintenta", True) else None)
+    copia = base / "atacante"
+    if not toca or (copia / "listos" / f"{n}.json").exists() or (copia / f"textos-{n}.json").exists():
         return None
     f = tmp / "estado-gen.json"
-    f.write_text(json.dumps({"estado": dict(est, receta=entra) if gi.es_ia(entra) else est}))
+    previo = dict(est, receta=entra) if entra else est
+    if entra:   # ve como suyos los textos que va a heredar
+        her, ia = textos_heredados(b, entra), est.get("ia") or {}   # los contadores van por posición: solo valen si es el mismo lote
+        previo = dict(previo, ia=dict(ia, textos=her, contadores=ia.get("contadores", {}) if her == ia.get("textos") else {}))
+    if esperar_memoria(base, red, n):
+        return None
+    f.write_text(json.dumps({"estado": previo}))
     sal = tmp / "textos-ia.json"
     modelo = (entra or est["receta"])["atacante"].split("@")[0]
     extra = []
@@ -106,24 +221,160 @@ def textos_del_atacante(base: Path, red: dict, ultima_dir: Path, rec, n: int, tm
                 extra = ["--plan", str(tmp / "plan-rsi.json")]
         except Exception as e:
             print(json.dumps({"aviso": "RSI falló; el atacante sigue sin adaptadores", "error": str(e)[:300]}))
+    tope = int(red.get("atacante_max_s", 2400))
     try:
         r = subprocess.run([PY, str(HERE / "nint_atacante.py"), "--estado", str(f), "--faro", b.get("faro", ""),
                             "--salida", str(sal), "--modelo", modelo, *extra,
                             # con textos previos hay 2 rondas: la mitad por ronda, para caber en el límite
-                            "--por-ronda", str(int(red.get("atacante_por_ronda", 3 if hay else 6))),
+                            "--por-ronda", str(int(red.get("atacante_por_ronda", 3 if toca["hay"] or previo.get("ia", {}).get("textos") else 6))),
                             # entrega lo escrito antes del límite en vez de perderlo todo
-                            "--max-s", str(max(60, int(red.get("atacante_max_s", 2400)) - 240))],
-                           capture_output=True, text=True,
-                           timeout=int(red.get("atacante_max_s", 2400)))
+                            "--max-s", str(max(60, tope - 240))]
+                           + (["--idiomas", ",".join(toca["idiomas"])] if toca["idiomas"] else []),
+                           capture_output=True, text=True, timeout=tope)
     except subprocess.TimeoutExpired:
         print(json.dumps({"aviso": "el atacante tardó demasiado; la época sigue con los textos anteriores"}))
         return None
     if r.returncode or not sal.exists():
         print(json.dumps({"aviso": "el atacante falló; la época sigue con los textos anteriores", "error": r.stderr[-300:]}))
         return None
-    copia = base / "atacante"; copia.mkdir(exist_ok=True)
-    shutil.copy(sal, copia / f"textos-{n}.json")   # registro: llamadas y huellas para quien quiera repetirlas
-    return sal
+    (copia / "listos").mkdir(parents=True, exist_ok=True)
+    t = copia / "listos" / f"{n}.tmp"
+    shutil.copy(sal, t); t.replace(copia / "listos" / f"{n}.json")   # entero o nada
+    return copia / "listos" / f"{n}.json"
+
+
+def unir_textos(receta: dict, *lotes) -> dict:
+    """Une textos del atacante, primero los del primer lote, hasta max_textos por línea e idioma y con el filtro
+    de la receta que los va a usar (formato, idioma, sin repetidos)."""
+    import nint_generador_ia3 as gi
+    g, tope = gi.para(receta), receta["max_textos"]
+    todo = {}
+    for lote in lotes:
+        for linea, d in g.textos_limpios(lote or {}, 10 ** 6).items():
+            for lang, ts in d.items():
+                todo.setdefault(linea, {}).setdefault(lang, []).extend(ts)
+    lineas = set((receta.get("testigo") or {}).get("lineas") or todo)
+    return g.textos_limpios({k: v for k, v in todo.items() if k in lineas}, tope)
+
+
+def textos_heredados(bloque: dict, entra: dict) -> dict:
+    """Al cambiar de receta, los textos que ya había: antes los de la misma versión, si seguía viva aparte
+    ("anterior"), y luego los de la versión que sale."""
+    ant = next((x for x in (bloque.get("media"), bloque.get("anterior")) if x and x.get("version") == entra["version"]), {})
+    suyos = ((ant.get("estado") or {}).get("ia") or {}).get("textos") if ant.get("version") == entra["version"] else None
+    return unir_textos(entra, suyos, ((bloque.get("estado") or {}).get("ia") or {}).get("textos"))
+
+
+def recuperados(f: Path) -> dict:
+    try:
+        x = json.loads(f.read_text())["textos"] if f.exists() else {}
+        return x if isinstance(x, dict) else {}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+LISTOS_VALEN = 3   # épocas que se guardan unos textos que llegaron tarde
+
+
+def textos_para_la_epoca(base: Path, ultima_dir: Path, rec, n: int, tmp: Path):
+    """(fichero para --textos-ia o None, fichero listo que se ha usado o None). Nunca llama al atacante ni lo
+    espera: usa lo que haya dejado escrito y, si cambia la receta, hereda los textos que le sirvan."""
+    try:
+        import nint_generador_ia3 as gi
+        b = generador_de(ultima_dir)
+        est = b.get("estado", {})
+        entra = json.loads(Path(rec).read_text()) if rec else None
+        receta = entra or est.get("receta")
+        if not gi.es_ia(receta):
+            return None, None
+        usado, d = None, {}
+        for f in sorted((base / "atacante" / "listos").glob("*.json"), key=lambda p: -int(p.stem) if p.stem.isdigit() else 0):
+            if f.stem.isdigit() and n - LISTOS_VALEN < int(f.stem) <= n:
+                try:
+                    x = json.loads(f.read_text())
+                    if unir_textos(receta, x["textos"]):
+                        usado, d = f, x
+                        break
+                except (ValueError, KeyError, TypeError, AttributeError) as e:
+                    print(json.dumps({"aviso": "textos del atacante ilegibles; no se usan", "fichero": f.name, "error": str(e)[:200]}))
+        extra = base / "atacante" / "recuperar.json"   # textos que se perdieron en un cambio anterior (se usa una vez)
+        if entra:
+            textos = unir_textos(receta, d.get("textos"), textos_heredados(b, entra), recuperados(extra))
+        elif extra.exists() and recuperados(extra):
+            textos = unir_textos(receta, d.get("textos"), (est.get("ia") or {}).get("textos"), recuperados(extra))
+        elif usado and not gi.es_ia2(receta):   # ia-atacante-1 cambia el lote entero: lo que falte sigue igual
+            textos = {k: dict(v) for k, v in unir_textos(receta, d["textos"]).items()}
+            for linea, v in ((est.get("ia") or {}).get("textos") or {}).items():
+                for lang, ts in v.items():
+                    textos.setdefault(linea, {}).setdefault(lang, ts)
+        else:
+            textos = unir_textos(receta, d.get("textos"))
+        if not textos:
+            return None, None
+        sal = tmp / "textos-ia.json"
+        sal.write_text(json.dumps({"textos": textos}))
+        return sal, usado
+    except Exception as e:   # el cierre nunca depende del atacante
+        print(json.dumps({"aviso": "sin textos del atacante en esta época", "error": f"{type(e).__name__}: {e}"[:300]}))
+        return None, None
+
+
+def modo_atacante(a, base: Path, red: dict):
+    """--atacante: escribe los textos de la época siguiente a la última liquidada. Uno solo a la vez."""
+    import fcntl
+    (base / "atacante").mkdir(exist_ok=True)
+    with open(base / "atacante" / ".candado", "w") as candado:
+        try:
+            fcntl.flock(candado, fcntl.LOCK_EX | fcntl.LOCK_NB)   # se suelta solo si el proceso muere
+        except BlockingIOError:
+            print(json.dumps({"atacante": "ya hay uno escribiendo"}))
+            return
+        epocas = base / "epocas"
+        liq = sorted(int(p.parent.name) for p in epocas.glob("*/LIQUIDADA") if p.parent.name.isdigit())
+        if not liq or not red.get("generador"):
+            return
+        n = liq[-1] + 1
+        if (epocas / str(n)).exists():   # ya está propuesta: tarde para ella
+            print(json.dumps({"atacante": "la época ya está propuesta", "epoca": n}))
+            return
+        cerrar_federado(base)
+        with tempfile.TemporaryDirectory(dir=base) as tmp:
+            rec = receta_siguiente(a, base, epocas / str(liq[-1]), n + 1, Path(tmp), red.get("generador_receta"))
+            f = escribir_textos(base, red, epocas / str(liq[-1]), rec, n, Path(tmp))
+            if f or not (base / "atacante" / f"espera-{n}.json").exists():
+                avisar_antes(base, red, epocas / str(liq[-1]), rec, n)
+        print(json.dumps({"atacante": "textos listos" if f else "nada que escribir", "epoca": n}))
+
+
+def cerrar_federado(base: Path):
+    """22 dic: la ronda de entrenamiento entre nodos se cierra en cuanto tiene sus deltas (cada 5 min, con el temporizador
+    del atacante), no en la renovación siguiente: el adaptador nuevo espera en entrantes/ unas horas menos."""
+    try:
+        conf_f = base / "conf" / "rsi.json"
+        if not conf_f.exists():
+            return
+        import nint_rsi
+        conf = dict(json.loads(conf_f.read_text()), _base=str(base))
+        rsi_dir = base / "atacante" / "rsi"
+        if conf.get("federado_dir") and rsi_dir.is_dir():
+            for a in nint_rsi.federado_cerrar(rsi_dir, conf, -1, pronto=True):
+                print(json.dumps({"rsi": a}, ensure_ascii=False))
+    except Exception as e:   # nunca para al atacante
+        print(json.dumps({"aviso": "no se pudo cerrar la ronda de entrenamiento", "error": str(e)[:200]}))
+
+
+def avisar_antes(base: Path, red: dict, ultima_dir: Path, rec, n: int):
+    """Pide la memoria del atacante grande una época antes de su renovación (los nodos tardan unos minutos en abrir
+    el túnel) y la suelta cuando no toca renovar."""
+    import time
+    try:
+        b = generador_de(ultima_dir)
+        entra = json.loads(Path(rec).read_text()) if rec else None
+        toca = toca_atacante(red, b.get("estado", {}), entra, n + 1)
+        g = grande_que_falta(base) if toca else None
+        pedir_memoria(base, g, time.time() + 2 * 3600)
+    except Exception as e:
+        print(json.dumps({"aviso": "no se pudo pedir memoria para el atacante", "error": str(e)[:200]}))
 
 
 def motor_de_la_epoca(a, base: Path, red: dict, n: int, ultima: int, tmp: Path):
@@ -169,7 +420,7 @@ def motor_de_la_epoca(a, base: Path, red: dict, n: int, ultima: int, tmp: Path):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", required=True)
-    ap.add_argument("--registros", nargs="+", required=True)
+    ap.add_argument("--registros", nargs="+", default=[])
     ap.add_argument("--nintred", default=str(HERE / "nintred"))
     ap.add_argument("--rpc-port", default="27757")
     ap.add_argument("--altas", help="carpeta del buzón con las altas firmadas")
@@ -180,10 +431,13 @@ def main():
     ap.add_argument("--trabajos", help="carpeta del buzón con trabajos de clientes registrados")
     ap.add_argument("--tesoreria", help="carpeta del buzón con propuestas y votos de tesorería firmados")
     ap.add_argument("--firmas", help="carpeta del buzón público con firmas del comité (FIRMAS/N/firma-*.json)")
+    ap.add_argument("--atacante", action="store_true", help="solo escribe los textos del atacante para la época siguiente")
     a = ap.parse_args()
     base = Path(a.base)
     conf, epocas, buzon = base / "conf", base / "epocas", base / "buzon"
     red = json.loads((conf / "red.json").read_text())
+    if a.atacante:
+        return modo_atacante(a, base, red)
     epocas.mkdir(exist_ok=True); buzon.mkdir(exist_ok=True)
     numeros = sorted(int(p.name) for p in epocas.iterdir() if p.name.isdigit())
     ultima = numeros[-1] if numeros else 0
@@ -226,6 +480,7 @@ def main():
         if m.get("emision", {}).get("hora", -1) >= E.hora_actual(red["emision"]):
             print(json.dumps({"epoca": n, "estado": "esperando a la hora siguiente"}))
             return
+    listo = tx = None
     with tempfile.TemporaryDirectory(dir=base) as tmp:
         # 1) Ensayo rápido sin retardo: ¿hay algo nuevo que pagar? (no se guarda)
         if a.peticiones:   # sin las que ya entraron en una época liquidada
@@ -251,8 +506,12 @@ def main():
             rec = receta_siguiente(a, base, epocas / str(ultima), n + 1, Path(tmp), red.get("generador_receta"))
             if rec:
                 altas += ["--receta-siguiente", rec]
-        if red.get("generador") and ultima:   # versión ia-*: el atacante escribe los textos (nunca para la época)
-            tx = textos_del_atacante(base, red, epocas / str(ultima), rec, n, Path(tmp))
+            # red.json, generador_recetas_admitidas: [las viejas que siguen vivas..., la principal]
+            viejas = [v for v in red.get("generador_recetas_admitidas", []) if v != red.get("generador_receta")]
+            if viejas:
+                altas += ["--mantener-generador", ",".join(viejas)]
+        if red.get("generador") and ultima:   # versión ia-*: textos que el atacante ya dejó escritos (no se le espera)
+            tx, listo = textos_para_la_epoca(base, epocas / str(ultima), rec, n, Path(tmp))
             if tx:
                 altas += ["--textos-ia", tx]
         mot = motor_de_la_epoca(a, base, red, n, ultima, Path(tmp))
@@ -278,6 +537,10 @@ def main():
         r = correr(PY, epoca, "preparar", *comunes, "--salida", out, *extra, *a.registros)
         info = json.loads(r.stdout)
         shutil.move(str(out), epocas / str(n))
+        if listo:   # registro: llamadas y huellas para quien quiera repetirlas (y para nint_rsi.py)
+            listo.replace(base / "atacante" / f"textos-{n}.json")
+        if tx and (base / "atacante" / "recuperar.json").exists():
+            (base / "atacante" / "recuperar.json").replace(base / "atacante" / f"recuperado-{n}.json")
     firmar(epocas / str(n), n)
     print(json.dumps({"epoca": n, "estado": "propuesta y firmada por este equipo", "cuenta": info["cuenta"]}))
 

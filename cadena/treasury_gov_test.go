@@ -32,7 +32,7 @@ func TestTreasuryOnlyMovesByNodeVote(t *testing.T) {
 	authority := authtypes.NewModuleAddress("gov").String()
 	auth := authkeeper.NewAccountKeeper(cdc, runtime.NewKVStoreService(keys[authtypes.StoreKey]),
 		authtypes.ProtoBaseAccount, map[string][]string{module: {authtypes.Minter, authtypes.Burner}},
-		address.NewBech32Codec("cosmos"), "cosmos", authority)
+		address.NewBech32Codec(Bech32Prefix), Bech32Prefix, authority)
 	bank := bankkeeper.NewBaseKeeper(cdc, runtime.NewKVStoreService(keys[banktypes.StoreKey]),
 		auth, nil, authority, log.NewNopLogger())
 	must(t, bank.SetParams(ctx, banktypes.DefaultParams()))
@@ -100,7 +100,7 @@ func TestTreasuryOnlyMovesByNodeVote(t *testing.T) {
 		bank.GetBalance(ctx, TreasuryAddress(), Denom).Amount.Int64() != 400 {
 		t.Fatalf("execution: p1 %s cara %s paid %d", status("p1"), status("cara"), bank.GetBalance(ctx, to, Denom).Amount.Int64())
 	}
-	if TreasuryAddress().String() != "cosmos1r7thtz9lxke9v90kcxark2acptc50deav4cprh" {
+	if TreasuryAddress().String() != "nint1r7thtz9lxke9v90kcxark2acptc50dea3c56kv" {
 		t.Fatalf("treasury address changed: %s", TreasuryAddress())
 	}
 	// La política gobernada exige la cuenta sin clave.

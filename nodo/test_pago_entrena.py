@@ -19,6 +19,18 @@ class PagoEntrena(Base):
     def reg(self, quien=("a", "b"), ronda=210, clave=None, red=RED):
         return pe.registro(clave or self.kred, red, ronda, A, L, [self.pub[q] for q in quien])
 
+    def test_paga_por_paso(self):
+        import nint_epoca as E
+        r = pe.registro(self.kred, RED, 211, A, L, [self.pub["a"], self.pub["b"]], pasos=60)
+        self.assertTrue(pe.valido(r, RED, self.firmante))
+        self.assertEqual(pe.creditos([r], RED, self.nodos, self.firmante, 3), {self.pub["a"]: 180, self.pub["b"]: 180})
+        self.assertEqual(pe.creditos([self.reg()], RED, self.nodos, self.firmante, 3), {self.pub["a"]: 3, self.pub["b"]: 3})
+        from nint_nodo import firmar
+        for malo in (0, -1, True, 1.5, pe.MAX_PASOS + 1):   # firmado bien, pero con pasos imposibles
+            x = firmar(self.kred, {k: v for k, v in dict(r, pasos=malo).items() if k != "firma"})
+            self.assertFalse(pe.valido(x, RED, self.firmante))
+        self.assertEqual(E._pago_entrena({"pago_entrena": True, "entrena_firmante": "x"})["u"], pe.U_DEFECTO)
+
     def test_solo_vale_firmado_por_la_red(self):
         self.assertTrue(pe.valido(self.reg(), RED, self.firmante))
         self.assertFalse(pe.valido(self.reg(clave=self.k["a"]), RED, self.firmante))     # un nodo no se paga solo
@@ -46,7 +58,8 @@ class PagoEntrena(Base):
         self.assertEqual(sin["resumen"]["credits"], {})
         self.assertEqual(con["resumen"]["credits"], {self.pub["a"]: 7, self.pub["b"]: 7})
         self.assertEqual(con["resumen"]["training"], {self.pub["a"]: 7, self.pub["b"]: 7})
-        self.assertIn(E.sha(E.s.canon(r)), E.cerrados([r], con))                         # no se vuelve a pagar
+        self.assertIn(E.sha(E.s.canon(r)), E.cerrados([r], con, {"pago_entrena": {"firmante": self.firmante}}))   # no se vuelve a pagar
+        self.assertNotIn(E.sha(E.s.canon(r)), E.cerrados([r], sin))                      # apagado: nada cambia
 
     def test_epoca_con_emision(self):
         import nint_epoca as E
