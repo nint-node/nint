@@ -68,6 +68,14 @@ class UltimaRevision(Base):
         acepta = dos + [self.verif_h("b", r, "ACEPTADA", "2026-12-23T00:00:00Z", "arm")]
         self.assertEqual(s.liquidar([r], acepta, "faro", self.nodos, MODELOS, {rid}, ultima_revision=True)["cuenta"]["pendiente"], 1)
 
+    def test_arrastrada_dos_claves_misma_cuenta_no_multan(self):
+        r = self.resp("prestado", 0)
+        rid = self.rid(r)
+        dos = [self.verif_h("a", r, "RECHAZADA", "2026-12-23T00:00:00Z"), self.verif_h("c", r, "RECHAZADA", "2026-12-23T00:00:00Z")]
+        duenos = {self.pub["a"]: "cuenta1", self.pub["c"]: "cuenta1"}
+        out = s.liquidar([r], dos, "faro", self.nodos, MODELOS, {rid}, ultima_revision=True, duenos=duenos)
+        self.assertEqual(out["cuenta"]["pendiente"], 1)
+
     def test_arrastrada_mayoria_de_su_clase(self):
         r = self.resp("prestado", 0)
         rid = self.rid(r)

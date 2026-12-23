@@ -166,7 +166,7 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
                      **({"sin_multa": de_lotes} if de_lotes else {}),
                      **({"min_clase": min_clase, "epoca": n, "origen": retencion.get("origen"), "retenidas": retenidas}
                         if min_clase >= 2 else {}), **({"prestamos": prestamos} if prestamos is not None else {}),
-                     **({"ultima_revision": True, "hasta": cierre_de(emision, hora)} if ultima_revision else {}))
+                     **({"ultima_revision": True, "hasta": cierre_de(emision, hora), "duenos": s.duenos_de(nodos)} if ultima_revision else {}))
     resumen = liq["resumen"]
     if sin_acabar:   # trabajó: no se le castiga como si hubiera estado parado
         resumen["idle"] = [k for k in resumen["idle"] if k not in sin_acabar]
