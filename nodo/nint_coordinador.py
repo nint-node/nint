@@ -176,6 +176,73 @@ def esperar_memoria(base: Path, red: dict, n: int, ahora: float | None = None) -
     return False
 
 
+# ---------- memoria del servidor mientras escribe el atacante (22 dic) ----------
+# El servidor tiene ~3,8 GB y sin swap. El llama-server del atacante (1,3-1,5 GB, también con --rpc) más el Ollama del
+# nodo del propio servidor (1,2 GB) más la red y el buzón no caben: el 22 dic el kernel mató 8 pasadas seguidas (OOM).
+# Mientras escribe, el atacante deja atacante/escribiendo.json (el nodo del servidor no empieza ciclos: ExecCondition
+# en su unidad) y pide a Ollama que suelte sus modelos; si el nodo está a mitad de una respuesta, espera una pasada.
+ESCRIBIENDO = "atacante/escribiendo.json"
+
+
+def _ollama(url: str, ruta: str, datos: dict | None = None, timeout: float = 10):
+    import urllib.request
+    req = urllib.request.Request(url.rstrip("/") + ruta, data=json.dumps(datos).encode() if datos is not None else None,
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read() or b"{}")
+
+
+def soltar_ollama(base: Path, red: dict, n: int, ahora: float | None = None) -> bool:
+    """True: esta pasada no escribe (el Ollama del servidor aún tiene un modelo y el nodo puede estar usándolo).
+    Espera como mucho una pasada (5 min); sin Ollama o si falla, sigue."""
+    import time
+    url = red.get("atacante_ollama_url", os.environ.get("NINT_OLLAMA_URL", "http://127.0.0.1:11434"))
+    if not url:
+        return False
+    ahora = ahora or time.time()
+    f = base / ESCRIBIENDO
+    f.parent.mkdir(parents=True, exist_ok=True)
+    desde = ahora
+    try:
+        x = json.loads(f.read_text())
+        if int(x.get("epoca", -1)) == n:
+            desde = float(x["desde"])
+    except (OSError, ValueError, KeyError):
+        pass
+    f.write_text(json.dumps({"epoca": n, "desde": desde, "pid": os.getpid()}))
+    f.chmod(0o644)
+    try:
+        cargados = [m.get("name") or m.get("model") for m in _ollama(url, "/api/ps").get("models") or []]
+    except Exception:
+        return False
+    if not cargados:
+        return False
+    if desde == ahora:
+        # primera pasada de esta renovación: el nodo del servidor ya no empieza ciclos; se le da una pasada para acabar
+        print(json.dumps({"atacante": "espera a que el nodo del servidor suelte Ollama", "modelos": cargados, "epoca": n}))
+        return True
+    for m in cargados:
+        try:
+            _ollama(url, "/api/generate", {"model": m, "keep_alive": 0}, timeout=30)
+        except Exception as e:
+            print(json.dumps({"aviso": "Ollama no soltó un modelo", "modelo": m, "error": str(e)[:200]}))
+    print(json.dumps({"atacante": "Ollama del servidor suelta sus modelos mientras escribe", "modelos": cargados}))
+    return False
+
+
+def limpiar_escribiendo(base: Path, n: int):
+    """escribiendo.json de otra época (una pasada esperó a Ollama y luego ya no tocaba) no puede dejar parado al nodo
+    del servidor: se borra al empezar cada pasada. El ExecCondition del nodo además lo ignora pasados 30 min."""
+    f = base / ESCRIBIENDO
+    try:
+        if int(json.loads(f.read_text()).get("epoca", -1)) != n:
+            f.unlink()
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError, AttributeError):
+        f.unlink(missing_ok=True)
+
+
 def reintento(base: Path, red: dict, est: dict, entra, n: int):
     """22 dic: si la última renovación que tocaba (dentro de las últimas atacante_cada épocas) no dejó textos (se pasó
     del tiempo, falló, esperaba memoria), se reintenta en esta época en vez de esperar a la siguiente que toque. Esta
@@ -194,6 +261,7 @@ def reintento(base: Path, red: dict, est: dict, entra, n: int):
 def escribir_textos(base: Path, red: dict, ultima_dir: Path, rec, n: int, tmp: Path):
     """Corre nint_atacante.py, si toca, para la época n (ultima_dir: la última liquidada). Lo llama solo el
     modo --atacante, fuera del cierre: deja los textos en atacante/listos/N.json y nadie lo espera."""
+    limpiar_escribiendo(base, n)
     b = generador_de(ultima_dir)
     est = b.get("estado", {})
     entra = json.loads(Path(rec).read_text()) if rec else None
@@ -208,6 +276,15 @@ def escribir_textos(base: Path, red: dict, ultima_dir: Path, rec, n: int, tmp: P
         previo = dict(previo, ia=dict(ia, textos=her, contadores=ia.get("contadores", {}) if her == ia.get("textos") else {}))
     if esperar_memoria(base, red, n):
         return None
+    if soltar_ollama(base, red, n):
+        return None                              # escribiendo.json se queda: el nodo del servidor no empieza ciclos
+    try:
+        return _escribir(base, red, b, toca, previo, entra, est, copia, n, tmp, f)
+    finally:
+        (base / ESCRIBIENDO).unlink(missing_ok=True)
+
+
+def _escribir(base, red, b, toca, previo, entra, est, copia, n, tmp, f):
     f.write_text(json.dumps({"estado": previo}))
     sal = tmp / "textos-ia.json"
     modelo = (entra or est["receta"])["atacante"].split("@")[0]
