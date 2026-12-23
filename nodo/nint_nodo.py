@@ -266,7 +266,8 @@ def idioma(cfg: dict) -> str | None:
 # el disco por tramos, y ningún dato de la persona.
 
 IDIOMAS_PRUEBAS = ("en", "en", "es")   # inglés 2 de cada 3; un idioma nuevo entra aquí cuando entra en la receta
-TRAMOS_RAM = (1, 2, 3, 4, 6, 8, 12, 15, 24, 30, 46, 62, 94, 126, 190, 254)   # 15 y 30: equipos de 16 y 32 que ven algo menos
+# Los tamaños que se venden, para que nadie preste menos por decir un tramo; 15, 30, 46…: los que ven algo menos del suyo
+TRAMOS_RAM = (1, 2, 3, 4, 6, 8, 12, 15, 16, 18, 24, 30, 32, 36, 46, 48, 62, 64, 94, 96, 126, 128, 190, 192, 254, 256)
 TRAMOS_DISCO = (1, 10, 25, 45)   # casi nada · un trozo pequeño · un trozo grande · el modelo entero (nint_reparto pide 40)
 
 

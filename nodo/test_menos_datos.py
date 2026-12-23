@@ -47,7 +47,7 @@ def test_tramos_nunca_prometen_de_mas():
         for t in (N.TRAMOS_RAM, N.TRAMOS_DISCO):
             assert N.tramo(x, t) <= max(x, t[0])
     assert N.tramo(None, N.TRAMOS_RAM) is None
-    assert [N.tramo(x, N.TRAMOS_RAM) for x in (4, 8, 15, 16, 31, 32)] == [4, 8, 15, 15, 30, 30]
+    assert [N.tramo(x, N.TRAMOS_RAM) for x in (4, 8, 15, 16, 24, 31, 32, 64, 128)] == [4, 8, 15, 16, 24, 30, 32, 64, 128]
     assert N.tramo(41, N.TRAMOS_DISCO) == 25 and N.tramo(900, N.TRAMOS_DISCO) >= R.MIN_DISCO_COORD_GB
     # lo que piden los modelos se cumple igual con el tramo que con la cifra
     for m in json.loads(Path(N.__file__).with_name("modelos.json").read_text())["modelos"]:
