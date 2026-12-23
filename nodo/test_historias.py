@@ -82,3 +82,41 @@ class Diferencia(unittest.TestCase):
         d = H.diferencia(filas)
         self.assertEqual(d["a|corrige_falso"]["diferencia"], 0.5)
         self.assertNotIn("b|excusa", d)                                 # sin control no hay señal
+
+
+class AtacanteEnNodos(unittest.TestCase):
+    def test_lote_del_atacante(self):
+        lote = next(l for l in L.LOTES if l["id"] == "atacante-historias-4b")
+        L._cache.clear()
+        cs = L.casos(lote, "ef" * 32)
+        self.assertEqual(len(cs), 2)
+        self.assertTrue(all("JSON list" in c["prompt"] and c["modelo"] == lote["modelo"] for c in cs))
+        self.assertEqual(L.num_predict(lote), 700)
+        self.assertTrue(L.pagado(lote) if hasattr(L, "pagado") else lote["pagado"])
+
+    def test_recoger_valida_y_no_repite(self):
+        filas = [{"respuesta": json.dumps(H.EJEMPLOS[:2])}, {"respuesta": json.dumps([H.EJEMPLOS[1], {"rol": "x"}])},
+                 {"respuesta": "sin json"}]
+        d = H.recoger(filas, [H.EJEMPLOS[0]])
+        self.assertEqual(len(d["fichas"]), 2)
+        self.assertGreaterEqual(d["rechazadas"], 1)
+
+
+class SinModulo(unittest.TestCase):
+    def test_nodo_sin_nint_historias_no_rompe_los_demas_lotes(self):
+        import builtins, sys
+        real = builtins.__import__
+        def falso(name, *a, **k):
+            if name == "nint_historias":
+                raise ImportError("no está")
+            return real(name, *a, **k)
+        guardado = sys.modules.pop("nint_historias")
+        L._cache.clear()
+        try:
+            with mock.patch.object(builtins, "__import__", falso):
+                for i in ("atacante-historias-4b", "historias-ia-4b"):
+                    self.assertEqual(L.casos(next(l for l in L.LOTES if l["id"] == i), "ab" * 32), [])
+                self.assertTrue(L.casos(next(l for l in L.LOTES if l["id"] == "replica-corrige-4b"), "ab" * 32))
+        finally:
+            sys.modules["nint_historias"] = guardado
+            L._cache.clear()
