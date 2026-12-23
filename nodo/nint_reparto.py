@@ -331,6 +331,8 @@ def con_fichas(out: dict, f: Path, ahora: float, horas: float = 24) -> dict:
             if h > out.get(k, {}).get("ultima", 0) and ahora - horas * 3600 <= h <= ahora + 900:
                 out[k] = {**{y: z for y, z in out.get(k, {}).items() if y in ("reg", "descarga", "win", "app_nueva")},
                           "ultima": h, "ram_gb": round(x["ram_gb"]), "disco_gb": int(x["disco_libre_gb"]), "presta": x["presta"]}
+                if "descarga" in x:                    # apps desde el 23 dic: la descarga va en la ficha, no en los registros
+                    out[k].update(reg=h, descarga=x["descarga"] if isinstance(x["descarga"], dict) else None)
             # Va a cerrarse para actualizarse (app de Windows): salida planeada, no caída. Vale hasta que mande otra ficha.
             if x.get("actualizar_pendiente") is True and k in out and ahora - SALIDA_HORAS * 3600 <= h <= ahora + 900:
                 out[k]["saliendo"] = h

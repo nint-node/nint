@@ -232,7 +232,7 @@ class Tarea:
     def subir(self, delta: Path) -> dict:
         crudo = delta.read_bytes()
         fila = self.firmar(self.clave, {"tipo": "delta_rsi", "clave_publica": self.mia, "ronda": self.est["ronda"],
-                                        "hora": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                        "hora": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT00:00:00Z"),   # solo el día
                                         "delta_sha256": hashlib.sha256(crudo).hexdigest(),
                                         "delta": base64.b64encode(crudo).decode()})
         try:
