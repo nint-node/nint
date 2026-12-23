@@ -280,6 +280,14 @@ def ram_gb():
 # En Mac ni en servidores Linux se aplica: macOS comprime memoria y los Mac de 8 GB prestan y auditan sin frenarse (12-16 dic).
 RAM_JUSTA_GB = 12          # por debajo, el equipo es «justo» (igual que RAM_JUSTA de la app Windows)
 MARGEN_DUENO_GB = 2.0      # memoria libre que NINT nunca le quita al dueño en un equipo justo
+# El modelo pequeño (23 dic): con 8 GB y el navegador abierto rara vez quedan los 3,4 GB que pedía, y el nodo pasaba
+# horas sin hacer nada. Ocupa ~1,4 GB unos segundos por prueba, así que se le pide menos margen; el 4B, el préstamo y
+# el entrenamiento siguen dejando los 2 GB enteros.
+LIGERO_GB = 2.0            # un modelo que ocupa hasta esto es «ligero»
+MARGEN_LIGERO_GB = 1.0     # lo que se le deja al dueño si está usando el equipo
+MARGEN_AUSENTE_GB = 0.6    # y si nadie toca teclado ni ratón desde hace AUSENTE_S
+AUSENTE_S = 10 * 60
+CORTE_MIN_GB = 0.4         # por debajo de esto la ronda se corta siempre
 ESPERA_MEMORIA = 30 * 60   # s sin volver a intentar lo pesado tras soltarlo por memoria
 MARCA_MEMORIA = "memoria-justa"
 
@@ -304,6 +312,31 @@ def libre_real_gb():
     except Exception:
         pass
     return None
+
+
+def sin_usar_s():
+    """Segundos desde la última tecla o movimiento de ratón (Windows). None si no se sabe: se supone que el dueño
+    está delante."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        class U(ctypes.Structure):
+            _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
+        u = U(); u.cbSize = ctypes.sizeof(U)
+        if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(u)):
+            return None
+        return ((ctypes.windll.kernel32.GetTickCount() - u.dwTime) & 0xFFFFFFFF) / 1000
+    except Exception:
+        return None
+
+
+def margen_gb(m: dict) -> float:
+    """Memoria que hay que dejarle al dueño para usar este modelo en un equipo justo."""
+    if memoria_modelo_gb(m) > LIGERO_GB:
+        return MARGEN_DUENO_GB
+    quieto = sin_usar_s()
+    return MARGEN_AUSENTE_GB if quieto is not None and quieto >= AUSENTE_S else MARGEN_LIGERO_GB
 
 
 def equipo_justo(total=None) -> bool:
@@ -774,13 +807,16 @@ class Nodo:
         anexar(self.dir / "registro.jsonl", {"hora": ahora(), "nodo": self.nombre, "mensaje": texto})
 
     def memoria_corta(self) -> bool:
-        """En un equipo justo, si con el modelo ya cargado al dueño le queda menos de la mitad de su margen, la
+        """En un equipo justo, si con el modelo ya cargado al dueño le queda menos de la mitad de su margen (el del
+        modelo más grande de la ronda: con solo el ligero, el margen es menor y se mira si el dueño ha vuelto), la
         ronda se corta aquí (lo hecho se guarda) y no se empieza nada pesado durante ESPERA_MEMORIA."""
         if not equipo_justo():
             return False
         libre = libre_real_gb()
-        if libre is None or libre >= MARGEN_DUENO_GB / 2:
+        margen = max([margen_gb(m) for m in getattr(self, "ronda", None) or []], default=MARGEN_DUENO_GB)
+        if libre is None or libre >= max(CORTE_MIN_GB, margen / 2):
             return False
+        self.sin_memoria = {"libre_gb": round(libre, 1)}
         self.registrar(f"ronda cortada: al dueño le quedan {libre:.1f} GB libres; se retoma en {ESPERA_MEMORIA // 60} min")
         marcar_memoria_justa(self.dir, "ronda")
         return True
@@ -805,22 +841,44 @@ class Nodo:
             raise ValueError("huella distinta en el modelo descargado")
         parcial.replace(dest)
 
+    def soltar_modelos(self):
+        """En un equipo justo, descarga los modelos de la red que quedaron cargados de la ronda anterior (keep_alive
+        de 2-5 min, y entre rondas pasa uno): contaban como memoria ocupada y hacían saltarse la siguiente."""
+        if self.motor_local or not equipo_justo():
+            return
+        try:
+            nuestros = {m["nombre"] for m in self.cfg["modelos"]}
+            cargados = [x["name"] for x in (self.ollama.llamar("/api/ps", None, timeout=5) or {}).get("models", [])
+                        if x.get("name") in nuestros]
+            for nombre in cargados:
+                self.ollama.llamar("/api/generate", {"model": nombre, "keep_alive": 0}, timeout=60)
+            if cargados:
+                time.sleep(2)                           # el sistema tarda un momento en dar la memoria por libre
+        except Exception:
+            pass
+
     def modelos_listos(self) -> list:
         listos = []
+        self.ronda, self.sin_memoria = listos, None
+        self.soltar_modelos()    # antes de medir: lo que NINT dejó cargado no es memoria ocupada por el dueño
         ram = ram_gb()
         holgura = holgura_gb()   # None salvo en equipos justos (Windows/Linux de menos de 12 GB)
+        libre = None if holgura is None else holgura + MARGEN_DUENO_GB
+        faltan = []              # GB libres que pedía cada modelo saltado por memoria
         falta = espera_memoria(self.dir) if equipo_justo() else 0
         if falta:
             self.registrar(f"ronda sin modelos: hace poco el dueño necesitó la memoria (se retoma en {falta // 60 + 1} min)")
+            self.sin_memoria = {"espera_min": falta // 60 + 1, **({"libre_gb": round(libre, 1)} if libre is not None else {})}
             return []
         for m in self.cfg["modelos"]:
             if min_ram_de(m) and ram is not None and ram < min_ram_de(m):   # ram ya redondeada
                 continue   # modelo para equipos con más memoria: este nodo no lo audita ni lo verifica
             if m.get("solo_lotes") and not _hay_lote(m["nombre"]):
                 continue   # modelo solo para lotes dirigidos: sin lote abierto no se baja ni se usa
-            if holgura is not None and holgura < memoria_modelo_gb(m):
-                self.registrar(f"{m['nombre']} se salta esta ronda: quedan {holgura + MARGEN_DUENO_GB:.1f} GB libres y "
-                               f"necesita {memoria_modelo_gb(m):.1f} GB + {MARGEN_DUENO_GB:g} GB para el dueño")
+            if libre is not None and libre - margen_gb(m) < memoria_modelo_gb(m):
+                self.registrar(f"{m['nombre']} se salta esta ronda: quedan {libre:.1f} GB libres y "
+                               f"necesita {memoria_modelo_gb(m):.1f} GB + {margen_gb(m):g} GB para el dueño")
+                faltan.append(memoria_modelo_gb(m) + margen_gb(m))
                 continue   # equipo justo y el dueño está usando la memoria: esta ronda no (o solo los pequeños)
             if m.get("laboratorio") and (self.motor_local or not self.preparar_laboratorio(m)):
                 continue
@@ -847,6 +905,8 @@ class Nodo:
                 self.registrar(f"modelo {m['nombre']} NO coincide con la huella fijada: {distinto}")
                 continue
             listos.append(dict(m, **h))
+        if not listos and faltan:
+            self.sin_memoria = {"libre_gb": round(libre, 1), "necesita_gb": round(min(faltan), 1)}
         return listos
 
     def bajar_ollama(self, m: dict) -> bool:
@@ -1418,6 +1478,8 @@ class Nodo:
             if continuo and not self.sin_tiempo():   # quedó tiempo: más verificaciones ajenas, que también se pagan
                 resumen["verificadas"] += self.verificar_ajenas(clave, modelos, 10**6, ov, clase)
             self.evolucionar_motor(clave, resumen)
+            if self.sin_memoria and not resumen["verificadas"] and not resumen["generadas"]:
+                resumen["sin_memoria"] = self.sin_memoria   # la app lo dice en la ventana (antes seguía en «Trabajando»)
         except Exception as exc:
             resumen["error"] = f"{type(exc).__name__}: {exc}"
         finally:
