@@ -1,4 +1,4 @@
-"""Lo que un nodo dice de su equipo (23 dic): el día y no la hora, memoria y disco por tramos, y nada de la persona."""
+"""Lo que un nodo dice de su equipo (23 dic): el día y no la hora, el disco por tramos cuando sobra, y nada de la persona."""
 import datetime as dt
 import json
 import sys
@@ -37,22 +37,20 @@ def test_registros_sin_hora_ni_cifras_ni_idioma_del_equipo(tmp_path, equipo, mon
     n.generador = lambda: {}
     ver = n.revisar(fila, clave, pub, {TL.MODELO: TL.M}, 1.2, "0.0", "cpu")
     for r in (fila, ver):
-        assert r["hora"].endswith("T00:00:00Z") and r["ram_gb"] == 30 and "descarga" not in r and N.canon(r)
-    assert ver["resultado"] == "ACEPTADA" and ver["disco_gb"] == 45 and "idioma" not in ver
+        assert r["hora"].endswith("T00:00:00Z") and r["ram_gb"] == 31 and "descarga" not in r and N.canon(r)
+    assert ver["resultado"] == "ACEPTADA" and ver["disco_gb"] == 200 and "idioma" not in ver
     assert fila["idioma"] == N.idioma_pruebas(pub, fila["hora"])
 
 
-def test_tramos_nunca_prometen_de_mas():
-    for x in range(0, 600):
-        for t in (N.TRAMOS_RAM, N.TRAMOS_DISCO):
-            assert N.tramo(x, t) <= max(x, t[0])
-    assert N.tramo(None, N.TRAMOS_RAM) is None
-    assert [N.tramo(x, N.TRAMOS_RAM) for x in (4, 8, 15, 16, 24, 31, 32, 64, 128)] == [4, 8, 15, 16, 24, 30, 32, 64, 128]
-    assert N.tramo(41, N.TRAMOS_DISCO) == 25 and N.tramo(900, N.TRAMOS_DISCO) >= R.MIN_DISCO_COORD_GB
-    # lo que piden los modelos se cumple igual con el tramo que con la cifra
-    for m in json.loads(Path(N.__file__).with_name("modelos.json").read_text())["modelos"]:
-        pide = m.get("min_ram_gb") or 0
-        assert all((N.tramo(x, N.TRAMOS_RAM) >= pide) == (x >= pide) for x in range(1, 257)), m["nombre"]
+def test_nadie_presta_menos_por_decir_el_disco_por_tramos():
+    disco = lambda x: N.tramo(x, N.TRAMOS_DISCO)
+    assert disco(None) is None and disco(0) == 1 and disco(273) == 200
+    assert all(disco(x) <= x for x in range(1, 3000))
+    for ram in (8, 16, 31, 64):
+        for x in range(1, 1200):
+            d = {"ram_gb": ram}
+            assert R.disco_gb({"disco": True}, {**d, "disco_gb": disco(x)}) == R.disco_gb({"disco": True}, {**d, "disco_gb": x})
+            assert (disco(x) >= R.MIN_DISCO_COORD_GB) == (x >= R.MIN_DISCO_COORD_GB)
 
 
 def test_idioma_de_las_pruebas_sale_de_la_llave_y_mantiene_ingles_y_espanol():
@@ -77,7 +75,7 @@ def test_ficha_por_tramos_y_con_la_descarga(tmp_path, equipo, monkeypatch):
     manda = lambda: E.mandar_ficha({"clase_hw": "linux-x86_64-cpu"}, tmp_path, "http://x", clave[1], clave[0])
     assert manda() and not manda()
     f = mandadas[0]
-    assert (f["equipo"]["ram_gb"], f["equipo"]["disco_libre_gb"], f["descarga"]) == (30, 45, None) and N.firma_valida(f, clave[0])
+    assert (f["equipo"]["ram_gb"], f["equipo"]["disco_libre_gb"], f["descarga"]) == (31, 200, None) and N.firma_valida(f, clave[0])
     (tmp_path / "presta").mkdir()
     d = tmp_path / "presta" / "descarga.json"
     d.write_text(json.dumps(DESCARGA(time.time()))); assert manda() and not manda()       # empieza: enseguida

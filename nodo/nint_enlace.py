@@ -21,7 +21,7 @@ AJENOS_DIAS = 3   # días de trabajo ajeno que baja un nodo nuevo (las revisione
 
 
 def ficha(cfg: dict, d: Path) -> dict:
-    """Qué equipo es: memoria y disco por tramos y el tipo de máquina, sin nombres ni rutas. Así la red sabe si puede
+    """Qué equipo es: memoria, sitio en el disco y el tipo de máquina, sin nombres ni rutas. Así la red sabe si puede
     ayudar con un modelo grande antes de que suba su primer trabajo."""
     from nint_nodo import _presta, equipo_publico
     e = equipo_publico(d)

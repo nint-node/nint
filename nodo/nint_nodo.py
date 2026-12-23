@@ -262,13 +262,13 @@ def idioma(cfg: dict) -> str | None:
 
 
 # ---------- lo que un registro dice del equipo (23 dic): lo justo para repartir el trabajo ----------
-# Va firmado y no se puede recortar después, así que no se pone nada que no haga falta: el día y no la hora, la memoria y
-# el disco por tramos, y ningún dato de la persona.
+# Va firmado y no se puede recortar después, así que no se pone nada que no haga falta: el día y no la hora, el disco
+# por tramos cuando sobra, y ningún dato de la persona.
 
 IDIOMAS_PRUEBAS = ("en", "en", "es")   # inglés 2 de cada 3; un idioma nuevo entra aquí cuando entra en la receta
-# Los tamaños que se venden, para que nadie preste menos por decir un tramo; 15, 30, 46…: los que ven algo menos del suyo
-TRAMOS_RAM = (1, 2, 3, 4, 6, 8, 12, 15, 16, 18, 24, 30, 32, 36, 46, 48, 62, 64, 94, 96, 126, 128, 190, 192, 254, 256)
-TRAMOS_DISCO = (1, 10, 25, 45)   # casi nada · un trozo pequeño · un trozo grande · el modelo entero (nint_reparto pide 40)
+# La memoria va entera, en GB: con un tramo se prestaría menos, y prestar lo máximo es lo primero (Sebastian, 23 dic).
+# El disco, justo cuando falta (de eso depende cuánto presta o si puede dirigir un modelo); de ahí en adelante, por tramos.
+TRAMOS_DISCO = (*range(1, 46), 60, 80, 100, 150, 200, 300, 400, 600, 800)
 
 
 def dia() -> str:
@@ -290,8 +290,8 @@ def tramo(x, tramos: tuple):
 
 
 def equipo_publico(carpeta=None) -> dict:
-    """Memoria y, con carpeta, sitio en el disco, por tramos."""
-    r, g = tramo(ram_gb(), TRAMOS_RAM), tramo(disco_gb(carpeta), TRAMOS_DISCO) if carpeta is not None else None
+    """Memoria en GB y, con carpeta, sitio en el disco (por tramos cuando sobra)."""
+    r, g = ram_gb(), tramo(disco_gb(carpeta), TRAMOS_DISCO) if carpeta is not None else None
     return {**({"ram_gb": r} if r else {}), **({"disco_gb": g} if g else {})}
 
 
