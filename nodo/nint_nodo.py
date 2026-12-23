@@ -1292,9 +1292,20 @@ class Nodo:
         }
         return salida
 
+    def pendientes_red(self) -> set:
+        """Respuestas que la red tiene en la muestra sin decidir (pendientes.json de la última época liquidada, que baja
+        nint_enlace.py). Son las únicas cuya revisión decide un pago: se revisan antes que las demás."""
+        try:
+            return set(json.loads((self.dir / "pendientes-red.json").read_text()).get("ids", []))
+        except (OSError, ValueError, AttributeError):
+            return set()
+
     def verificar_ajenas(self, clave, modelos, cuantas: int, ov: str, clase: str) -> int:
         por_nombre = {m["nombre"]: m for m in modelos}
         hechas_set = set(self.estado.setdefault("verificadas", []))
+        # 23 dic: una respuesta pendiente se puede volver a revisar UNA vez con el código de ahora (p. ej. tras el arreglo
+        # del comprobador, PR 126): en la liquidación cuenta la última revisión de cada nodo.
+        revis_set = set(self.estado.setdefault("reverificadas", []))
         hechas = 0
         umbral = float(self.cfg.get("umbral", 1.2))
         pares = dict(self.cfg.get("pares", {}))
@@ -1304,35 +1315,56 @@ class Nodo:
             except (OSError, ValueError):
                 pass
         raices = [self.dir / "ajenos"] + [Path(r) for r in self.cfg.get("ajenos_extra", [])]
-        for par, pub in sorted(pares.items()):
-            for archivo in sorted(f for r in raices for f in (r / par).glob("*.jsonl")):
-                for fila in leer_jsonl(archivo):
-                    if hechas >= cuantas or self.memoria_corta() or self.sin_tiempo():
-                        return hechas
-                    if fila.get("tipo") != "respuesta" or "firma" not in fila:
-                        continue
-                    huella = sha(canon(fila))
-                    if huella in hechas_set:
-                        continue
-                    if es_dialogo(fila.get("prompt")) and not le_tocan_dialogos(self.generador(), fila, publica(clave)):
-                        continue   # sin apuntarla: si este nodo pasa a ser rápido, la verifica
-                    try:
-                        salida = self.revisar(fila, clave, pub, por_nombre, umbral, ov, clase)
-                    except FueraDePlazo:   # se salta (la revisa otro nodo) y cuenta como una de esta ronda
-                        self.registrar(f"revisión de {fila.get('nodo')} ({fila.get('modelo')}) saltada: pasó de su tope de tiempo")
-                        hechas_set.add(huella)
-                        self.estado["verificadas"] = sorted(hechas_set)
-                        hechas += 1
-                        self.guardar_estado()
-                        continue
-                    if salida is None:
-                        hechas_set.add(huella)
-                        continue
-                    anexar(self.dir / "verificaciones" / f"{hoy()}.jsonl", firmar(clave, salida))
-                    hechas_set.add(huella)
-                    self.estado["verificadas"] = sorted(hechas_set)
-                    hechas += 1
-                    self.guardar_estado()
+        mia = publica(clave)
+        pend = self.pendientes_red()
+
+        def filas():
+            for par, pub in sorted(pares.items()):
+                for archivo in sorted(f for r in raices for f in (r / par).glob("*.jsonl")):
+                    for fila in leer_jsonl(archivo):
+                        if fila.get("tipo") == "respuesta" and "firma" in fila:
+                            yield pub, fila
+
+        # Primero las pendientes de la red (las de mi misma clase de equipo delante: su veredicto es el que decide);
+        # después, como siempre, todo lo demás en orden.
+        primero = []
+        if pend:
+            vistas = set()
+            for pub, fila in filas():
+                huella = sha(canon(fila))
+                if huella in pend and huella not in revis_set and huella not in vistas and fila.get("clave_publica") != mia:
+                    vistas.add(huella)
+                    primero.append((fila.get("clase_hw") != clase, pub, fila, huella))
+            primero.sort(key=lambda x: (x[0], x[3]))
+
+        def orden():
+            for _, pub, fila, huella in primero:
+                yield pub, fila, huella, True
+            for pub, fila in filas():
+                yield pub, fila, sha(canon(fila)), False
+
+        for pub, fila, huella, es_pend in orden():
+            if hechas >= cuantas or self.memoria_corta() or self.sin_tiempo():
+                return hechas
+            if (huella in revis_set) if es_pend else (huella in hechas_set):
+                continue
+            if es_dialogo(fila.get("prompt")) and not le_tocan_dialogos(self.generador(), fila, mia):
+                continue   # sin apuntarla: si este nodo pasa a ser rápido, la verifica
+            try:
+                salida = self.revisar(fila, clave, pub, por_nombre, umbral, ov, clase)
+            except FueraDePlazo:   # se salta (la revisa otro nodo) y cuenta como una de esta ronda
+                self.registrar(f"revisión de {fila.get('nodo')} ({fila.get('modelo')}) saltada: pasó de su tope de tiempo")
+                salida = None
+                hechas += 1
+            if salida is not None:
+                anexar(self.dir / "verificaciones" / f"{hoy()}.jsonl", firmar(clave, salida))
+                hechas += 1
+            hechas_set.add(huella)
+            if es_pend:
+                revis_set.add(huella)
+                self.estado["reverificadas"] = sorted(revis_set & pend)   # solo las que siguen pendientes
+            self.estado["verificadas"] = sorted(hechas_set)
+            self.guardar_estado()
         return hechas
 
     def votar_escaladas(self, clave, modelos, ov: str, clase: str, cuantas: int = 2) -> int:

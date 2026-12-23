@@ -414,6 +414,16 @@ def main():
             (d / "asignadas.json").write_text(json.dumps({"epoca": ultima, "asignaciones": ret.get("asignaciones", {})}))
     except Exception:
         pass
+    # Respuestas pendientes de la red (23 dic): el nodo las revisa antes que las demás, porque solo esas deciden pagos.
+    try:
+        lista = json.loads(pedir(url + "/v1/epocas"))
+        ultima = max((int(n) for n, fs in lista.items() if "LIQUIDADA" in fs and "pendientes.json" in fs), default=None)
+        if ultima is not None:
+            ids = json.loads(pedir(f"{url}/v1/epocas/{ultima}/pendientes.json"))
+            if isinstance(ids, list) and all(isinstance(x, str) and len(x) == 64 for x in ids):
+                (d / "pendientes-red.json").write_text(json.dumps({"epoca": ultima, "ids": ids}))
+    except Exception:
+        pass
     # Escaladas abiertas (para votar en el ciclo del nodo) y votos firmados pendientes de subir.
     try:
         (d / "escaladas-abiertas.json").write_text(pedir(url + "/v1/escaladas").decode())

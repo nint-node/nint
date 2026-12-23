@@ -80,7 +80,8 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
               corta: bool = False, referidos=(), textos_ia: dict | None = None, comite: dict | None = None,
               mantener: str | None = None, min_clase: int = 1, retencion: dict | None = None,
               pago_partido: bool = False, presta_firmante: str | None = None, peticiones=(),
-              pago_entrena: dict | None = None, sin_repetir: bool = False, pago_lotes: bool = False):
+              pago_entrena: dict | None = None, sin_repetir: bool = False, pago_lotes: bool = False,
+              ultima_revision: bool = False):
     """Determinista: mismos registros, época anterior y sorteo -> mismo export y checkpoint.
     sorteo = {"secreto": hex revelado, "compromiso_siguiente": H(secreto siguiente), "vdf": {T, salida, prueba}}
     (None solo para las épocas de prueba antiguas, con faro predecible).
@@ -101,6 +102,8 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
     pago_entrena = {"firmante", "u"} (red.json "pago_entrena", "entrena_firmante", "u_entrena"): paga U a quienes
     aportaron a una ronda de entrenamiento del atacante, según el registro firmado (nint_pago_entrena.py).
     sin_repetir (red.json "sin_repetidas", v0.5): una misma prueba de un nodo solo cuenta una vez.
+    ultima_revision (red.json "ultima_revision", 23 dic): de cada nodo cuenta solo su última revisión de una respuesta, para
+    que una revisión repetida con el código arreglado sustituya a un rechazo viejo (nint_sorteo.ultimas).
     pago_lotes (red.json "pago_lotes"): las respuestas a lotes dirigidos (nint_lotes.py) se pagan como una prueba, pero
     solo cuando otro nodo las verifica (siempre van a la muestra), y nunca se multan ni van a escalada."""
     retencion = retencion or {}
@@ -162,7 +165,8 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
                      frozenset(forzadas) | de_lotes if de_lotes else forzadas,
                      **({"sin_multa": de_lotes} if de_lotes else {}),
                      **({"min_clase": min_clase, "epoca": n, "origen": retencion.get("origen"), "retenidas": retenidas}
-                        if min_clase >= 2 else {}), **({"prestamos": prestamos} if prestamos is not None else {}))
+                        if min_clase >= 2 else {}), **({"prestamos": prestamos} if prestamos is not None else {}),
+                     **({"ultima_revision": True} if ultima_revision else {}))
     resumen = liq["resumen"]
     if sin_acabar:   # trabajó: no se le castiga como si hubiera estado parado
         resumen["idle"] = [k for k in resumen["idle"] if k not in sin_acabar]
@@ -744,7 +748,8 @@ def _reglas(red_conf: dict) -> dict:
     """Reglas nuevas que red.json enciende (todas apagadas por defecto)."""
     return {"min_clase": int(red_conf.get("min_clase", 1)), "pago_partido": bool(red_conf.get("pago_partido")),
             "presta_firmante": red_conf.get("presta_firmante"), "pago_entrena": _pago_entrena(red_conf),
-            "sin_repetir": red_conf.get("sin_repetidas") is True, "pago_lotes": red_conf.get("pago_lotes") is True}
+            "sin_repetir": red_conf.get("sin_repetidas") is True, "pago_lotes": red_conf.get("pago_lotes") is True,
+            "ultima_revision": red_conf.get("ultima_revision") is True}
 
 
 def hora_actual(params: dict) -> int:

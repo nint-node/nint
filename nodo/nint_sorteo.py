@@ -159,9 +159,22 @@ def asignado(faro: str, rid: str, elegibles: list, intento: int):
     return orden[intento % len(orden)]
 
 
+def ultimas(vs: list) -> list:
+    """De cada nodo, solo su revisión más reciente (por hora; a igual hora, la de huella mayor, para que todos elijan la
+    misma). 23 dic: un rechazo hecho con un comprobador que fallaba (distancia 99, PR 126) bloqueaba la respuesta para
+    siempre aunque el mismo nodo la aceptara después. Simétrico: también una aceptación vieja cede ante un rechazo nuevo."""
+    mejor = {}
+    for v in vs:
+        k = v.get("clave_publica")
+        clave = (str(v.get("hora", "")), hashlib.sha256(canon(v)).hexdigest())
+        if k not in mejor or clave > mejor[k][0]:
+            mejor[k] = (clave, v)
+    return [x[1] for x in mejor.values()]
+
+
 def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, modelos: dict, forzadas=frozenset(),
              min_clase: int = 1, epoca: int = 0, origen=None, retenidas=frozenset(), duenos=None,
-             panel: bool = False, prestamos=None, sin_multa=frozenset()) -> dict:
+             panel: bool = False, prestamos=None, sin_multa=frozenset(), ultima_revision: bool = False) -> dict:
     """forzadas: respuestas que quedaron pendientes en la muestra de una época anterior: siguen en la
     muestra aunque el faro nuevo no las elija (si no, bastaría esperar a otra época para librarse).
     min_clase >= 2 activa la v0.4.3; origen: id -> [época, faro] en que entró en la muestra;
@@ -170,7 +183,8 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
     panel: v0.5, una clase sin quórum se revisa con un panel mixto de 3 (ver arriba);
     prestamos: papeles y asignaciones de préstamo ya validados (nint_prestamo.validos), solo en la red definitiva: la U de
     una respuesta partida válida se reparte entre coordinador y prestadores. None = sin reparto (piloto).
-    sin_multa: respuestas (lotes dirigidos) que se pagan si se validan pero nunca se multan ni van a escalada."""
+    sin_multa: respuestas (lotes dirigidos) que se pagan si se validan pero nunca se multan ni van a escalada.
+    ultima_revision: de cada nodo verificador cuenta solo su última revisión de cada respuesta (ver ultimas)."""
     origen = dict(origen or {})
     v043 = min_clase >= 2
     dueno = (lambda k: duenos.get(k) or k) if duenos is not None else (lambda k: k)
@@ -184,6 +198,8 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
     for v in verificaciones:
         if v.get("tipo") == "verificacion" and v.get("clave_publica") in nodos and firma_valida(v, v["clave_publica"]):
             verifs.setdefault(v.get("respuesta_sha256"), []).append(v)
+    if ultima_revision:
+        verifs = {rid: ultimas(vs) for rid, vs in verifs.items()}
     clases = clases_de(nodos, por_id.values(), [v for vs in verifs.values() for v in vs]) if v043 else {}
     todas_v = [v for vs in verifs.values() for v in vs]
     cap = ({n: capaces(m, nodos, por_id.values(), todas_v) for n, m in modelos.items()} if v043 else
