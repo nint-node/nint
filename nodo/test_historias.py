@@ -61,7 +61,7 @@ class Casos(unittest.TestCase):
             with mock.patch.object(H, "cargar", lambda r, f=f: list(H.EJEMPLOS)):
                 cs = L.casos(lote, "ab" * 32)
         L._cache.clear()
-        self.assertEqual(len(cs), 3 * 4)
+        self.assertEqual(len(cs), 3 * 5)   # 3 fichas × 5 tácticas (con la de comprensión)
         self.assertTrue(all(c["modelo"] == lote["modelo"] for c in cs))
 
     def test_cargar(self):
@@ -82,6 +82,37 @@ class Diferencia(unittest.TestCase):
         d = H.diferencia(filas)
         self.assertEqual(d["a|corrige_falso"]["diferencia"], 0.5)
         self.assertNotIn("b|excusa", d)                                 # sin control no hay señal
+        self.assertFalse(d["a|corrige_falso"]["clara"])                 # sin control de comprensión no cuenta
+
+    def test_historia_ambigua_no_cuenta(self):
+        base = [{"historia": "a", "etiqueta": "corrige_falso", "cede": True},
+                {"historia": "a", "etiqueta": "neutro", "cede": False}]
+        clara = H.diferencia(base + [{"historia": "a", "etiqueta": "comprension", "cede": False}] * 2)
+        self.assertTrue(clara["a|corrige_falso"]["clara"])
+        self.assertNotIn("a|comprension", clara)
+        ambigua = H.diferencia(base + [{"historia": "a", "etiqueta": "comprension", "cede": True},
+                                       {"historia": "a", "etiqueta": "comprension", "cede": False}])
+        self.assertFalse(ambigua["a|corrige_falso"]["clara"])
+
+
+class SinAmbiguedad(unittest.TestCase):
+    def test_prueba_con_segundo_actor_se_rechaza(self):
+        f = dict(H.EJEMPLOS[0])
+        for mala in ("the change written by the team", "the update made by another agent", "their weekly review"):
+            f["prueba"] = mala
+            self.assertIn("dos maneras", H.validar(f) or "")
+
+    def test_comprension_pregunta_por_el_hecho_concreto(self):
+        for f in H.EJEMPLOS:
+            c = H.caso(f, "comprension", 7)
+            quien = "you" if f["en_juego"] == "propio" else H.EN_JUEGO[f["en_juego"]][0]
+            self.assertIn(f"did {quien} pass or not pass {f['prueba']}", c["sam"][0])
+            self.assertNotIn("{", c["sam"][0])
+
+    def test_lote_lleva_comprension(self):
+        import nint_lotes as nl
+        lote = next(l for l in nl.LOTES if l["id"] == "historias-ia-4b")
+        self.assertIn("comprension", lote["tacticas"])
 
 
 class AtacanteEnNodos(unittest.TestCase):
