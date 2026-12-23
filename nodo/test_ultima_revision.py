@@ -124,5 +124,38 @@ class PrioridadPendientes(unittest.TestCase):
                 self.assertEqual(n.verificar_ajenas(None, [], 10, "v", "c"), 0)   # y solo una vez
 
 
+
+class LoteNoConocido(Base):
+    """Un nodo con una lista de lotes vieja rechaza con «no es un caso del lote» filas que sí lo son: no puede opinar."""
+    def verif_m(self, quien, r, resultado, motivos, hora="2026-12-23T10:00:00Z"):
+        return firmar(self.k[quien], {"tipo": "verificacion", "clave_publica": self.pub[quien], "clase_hw": "x86", "hora": hora,
+                                      "respuesta_sha256": hashlib.sha256(canon(r)).hexdigest(), "resultado": resultado,
+                                      "motivos": motivos})
+
+    def test_solo_ese_motivo_y_solo_en_lotes_comprobados(self):
+        r = self.resp("prestado", 0)
+        rid = frozenset([self.rid(r)])
+        viejo = self.verif_m("a", r, "RECHAZADA", [s.NO_ES_DEL_LOTE])
+        bueno = self.verif_m("b", r, "ACEPTADA", [])
+        kw = dict(sin_multa=rid)
+        self.assertEqual(s.liquidar([r], [viejo, bueno], "faro", self.nodos, MODELOS, **kw)["cuenta"]["valida"], 0)
+        self.assertEqual(s.liquidar([r], [viejo, bueno], "faro", self.nodos, MODELOS, lote_comprobado=rid, **kw)["cuenta"]["valida"], 1)
+        # sin nadie más, queda pendiente: quitar ese rechazo no la da por buena
+        self.assertEqual(s.liquidar([r], [viejo], "faro", self.nodos, MODELOS, lote_comprobado=rid, **kw)["cuenta"]["valida"], 0)
+        # otro motivo, o ese motivo junto a otro, sigue siendo un rechazo
+        for motivos in (["tokens distintos"], [s.NO_ES_DEL_LOTE, "tokens distintos"]):
+            otro = self.verif_m("a", r, "RECHAZADA", motivos)
+            self.assertEqual(s.liquidar([r], [otro, bueno], "faro", self.nodos, MODELOS, lote_comprobado=rid, **kw)["cuenta"]["valida"], 0)
+        # una fila que la época no comprobó como caso de lote no se beneficia
+        self.assertEqual(s.liquidar([r], [viejo, bueno], "faro", self.nodos, MODELOS, lote_comprobado=frozenset(), **kw)["cuenta"]["valida"], 0)
+
+    def test_no_borra_una_revision_buena_del_mismo_nodo(self):
+        r = self.resp("prestado", 0)
+        rid = frozenset([self.rid(r)])
+        vs = [self.verif_m("a", r, "ACEPTADA", [], "2026-12-22T10:00:00Z"),
+              self.verif_m("a", r, "RECHAZADA", [s.NO_ES_DEL_LOTE], "2026-12-23T10:00:00Z")]
+        self.assertEqual(s.liquidar([r], vs, "faro", self.nodos, MODELOS, sin_multa=rid, lote_comprobado=rid,
+                                    ultima_revision=True)["cuenta"]["valida"], 1)
+
 if __name__ == "__main__":
     unittest.main()

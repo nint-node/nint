@@ -93,6 +93,7 @@ def en_muestra(faro: str, rid: str) -> bool:
     return h("NINT-MUESTRA-1", faro, rid) % 10**6 < F_MUESTRA
 
 
+NO_ES_DEL_LOTE = "no es un caso del lote"   # motivo de nint_nodo cuando la fila no está en su lista de lotes
 MEDIDA_DIALOGOS = 1   # versión de la medida de diálogos en vivo que cuenta en los lotes (nint_nodo, "medida_dialogos")
 
 
@@ -182,7 +183,8 @@ def ultimas(vs: list, hasta: str | None = None) -> list:
 
 def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, modelos: dict, forzadas=frozenset(),
              min_clase: int = 1, epoca: int = 0, origen=None, retenidas=frozenset(), duenos=None,
-             panel: bool = False, prestamos=None, sin_multa=frozenset(), ultima_revision: bool = False, hasta: str | None = None) -> dict:
+             panel: bool = False, prestamos=None, sin_multa=frozenset(), ultima_revision: bool = False, hasta: str | None = None,
+             lote_comprobado=frozenset()) -> dict:
     """forzadas: respuestas que quedaron pendientes en la muestra de una época anterior: siguen en la
     muestra aunque el faro nuevo no las elija (si no, bastaría esperar a otra época para librarse).
     min_clase >= 2 activa la v0.4.3; origen: id -> [época, faro] en que entró en la muestra;
@@ -194,7 +196,10 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
     sin_multa: respuestas (lotes dirigidos) que se pagan si se validan pero nunca se multan ni van a escalada.
     ultima_revision: de cada nodo verificador cuentan solo sus revisiones más recientes de cada respuesta (ver ultimas, con
     hasta = cierre de la época); y una respuesta arrastrada de épocas anteriores (forzadas) solo se multa si nadie la acepta y
-    la rechazan dos dueños distintos de su clase (si no, decide la mayoría de su clase o sigue pendiente)."""
+    la rechazan dos dueños distintos de su clase (si no, decide la mayoría de su clase o sigue pendiente).
+    lote_comprobado: respuestas de lotes dirigidos que quien liquida ya comprobó letra por letra contra la lista publicada
+    (nint_lotes.caso_de). En ellas no cuenta como veredicto una revisión cuyo único motivo sea «no es un caso del lote»:
+    viene de un nodo con una lista de lotes más vieja, que no puede opinar. Cualquier otro motivo de rechazo sigue contando."""
     origen = dict(origen or {})
     v043 = min_clase >= 2
     dueno = (lambda k: duenos.get(k) or k) if duenos is not None else (lambda k: k)
@@ -240,6 +245,8 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
             # de los diálogos (nint_nodo con "medida_dialogos": 1), acepten o rechacen. Las de antes medían el máximo
             # sobre miles de tokens y rechazaban casi todo entre equipos distintos. Simétrico, para que no sirva de trampa.
             vs = [v for v in vs if v.get("medida_dialogos") == MEDIDA_DIALOGOS]
+        if rid in lote_comprobado:   # antes de ultimas(), para que una revisión que no cuenta no borre una que sí
+            vs = [v for v in vs if v.get("motivos") != [NO_ES_DEL_LOTE]]
         if ultima_revision:   # después del filtro de medida, para que una revisión que no cuenta no borre una que sí
             vs = ultimas(vs, hasta)
         misma = [v for v in vs if clase_base(v.get("clase_hw")) == clase]
