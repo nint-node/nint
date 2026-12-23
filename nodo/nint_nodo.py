@@ -1465,10 +1465,14 @@ class Nodo:
         return Path.home() / ".ollama" / "models" / "blobs"
 
     def evolucionar_motor(self, clave, resumen: dict):
-        if self.motor_local:
-            return
         """Ensayo, propuesta y voto automáticos de las versiones candidatas del motor (nint_motor.py).
         Lo firmado queda en motor/salida.jsonl y nint_enlace.py lo sube al buzón."""
+        if self.motor_local:
+            return
+        # La app de la Store no baja programas. Además, al llama-server.exe oficial que se bajaba aquí le falta el runtime
+        # de Visual C++: en un Windows nuevo salía «falta VCRUNTIME140.dll» al acabar la primera ronda (23 dic).
+        if self.cfg.get("sin_descargar_motores"):
+            return
         try:
             info = json.loads((self.dir / "motor.json").read_text())
         except (OSError, ValueError):
