@@ -26,15 +26,16 @@ def medir(nombre):
     return cpu
 S.lista_modelos = lambda: [{"nombre": "qwen2.5:1.5b-instruct"}]
 S.poner_al_dia_modelos = lambda: None; S.random.randint = lambda a, b: 0
-S.nucleos_fisicos = lambda: None
-S.motor(); medir("sin tope, hilos por defecto")
-S.limitar_cpu(50); S.parar_motor(); S.motor(); medir("como hoy: tope 50")
-# el equipo de la foto en pequeño: hilos = un cuarto de los lógicos
-S.hilos_motor = lambda n, todos: None if todos else 1
 S.nucleos_fisicos = lambda: real
-S.ajustar_procesador(arranque=True); S.motor(); c = medir("nuevo: 1 hilo, tope %d" % S.tope_cpu(1, os.cpu_count()))
+propio = S.hilos_motor
+def con(nombre, hilos, tope):
+    S.hilos_motor = lambda *a: hilos
+    S.limitar_cpu(tope); S.parar_motor(); S.motor(); medir(nombre)
+for vuelta in (1, 2):
+    con("como hoy: hilos del motor, tope 50", None, 50)
+    con("2 hilos (todos los nucleos), tope 50", 2, 50)
+    con("1 hilo (mitad de los nucleos), tope 35", 1, 35)
+S.hilos_motor = propio
+S.ajustar_procesador(arranque=True); S.motor(); medir("lo que elige NINT aqui")
 print(S.LOG.read_text(encoding="utf-8"))
-import re
-print(re.findall(r"n_threads(?:_batch)? *= *\d+", S.MOTOR_LOG.read_text(encoding="utf-8", errors="replace")))
-S.limitar_cpu(15); medir("mismo job, tope bajado a 15 en marcha")
 S.parar_motor()

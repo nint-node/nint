@@ -30,10 +30,11 @@ def revisiones(S, ms, dia="2026-12-23", n=6, modelo="m"):
             f.write(json.dumps({"hora": dia, "modelo": modelo, "pasos": 9, "segundos": ms / 100}) + "\n")
 
 
-@pytest.mark.parametrize("nucleos,todos,hilos", [(6, False, 3), (4, False, 2), (8, False, 4), (5, False, 3), (2, False, None),
-                                                 (1, False, None), (None, False, None), (6, True, None)])
-def test_mitad_de_los_nucleos(S, nucleos, todos, hilos):
-    assert S.hilos_motor(nucleos, todos) == hilos
+@pytest.mark.parametrize("nucleos,logicos,todos,hilos", [
+    (6, 12, False, 3), (4, 8, False, 2), (8, 16, False, 4), (4, 4, False, 2), (2, 4, False, 2), (2, 2, False, 1),
+    (6, 12, True, 6), (4, 4, True, 2), (None, 12, False, None), (6, None, False, None)])
+def test_mitad_de_los_nucleos(S, nucleos, logicos, todos, hilos):
+    assert S.hilos_motor(nucleos, logicos, todos) == hilos
 
 
 @pytest.mark.parametrize("hilos,logicos,tope", [(3, 12, 35), (2, 8, 35), (2, 4, 50), (3, 6, 50), (None, 12, 50), (3, None, 50)])
@@ -52,9 +53,9 @@ def test_nodo_nuevo_sin_medidas_usa_la_mitad(S):
 
 
 def test_equipo_lento_sigue_con_todos(S):
-    revisiones(S, 150); revisiones(S, 500, modelo="grande")      # cuenta el modelo en que va más lento
+    revisiones(S, 150); revisiones(S, 900, modelo="grande")      # cuenta el modelo en que va más lento
     S.ajustar_procesador(arranque=True)
-    assert S.env_hilos() == {}
+    assert S.env_hilos()["LLAMA_ARG_THREADS"] == "6"
 
 
 def test_vuelve_a_todos_si_con_la_mitad_va_muy_lento(S, monkeypatch):
@@ -64,9 +65,9 @@ def test_vuelve_a_todos_si_con_la_mitad_va_muy_lento(S, monkeypatch):
     S.ajustar_procesador(arranque=True)
     revisiones(S, 5000, dia="2026-12-22")                        # de antes del cambio: no cuenta
     S.ajustar_procesador()
-    assert S.env_hilos() and len(paradas) == 1
+    assert S.env_hilos()["LLAMA_ARG_THREADS"] == "3" and len(paradas) == 1
     revisiones(S, 900, dia="2026-12-24")
     S.ajustar_procesador()
-    assert S.env_hilos() == {} and len(paradas) == 2             # el motor se reabre con todos
+    assert S.env_hilos()["LLAMA_ARG_THREADS"] == "6" and len(paradas) == 2             # el motor se reabre con todos
     S.ajustar_procesador()
     assert len(paradas) == 2

@@ -104,7 +104,7 @@ FIRMA_CODIGO = ("nint_epoca.py", "nint_sorteo.py", "nint_emision.py", "nint_esca
                 "nint_firmante.py", "nint_firmante_red.py", "nint_pago_entrena.py", "modelos.json")
 CPU_MAX = 50                                           # % del procesador como máximo (todo el trabajo)
 CPU_MARGEN = 10                                        # % por encima de los hilos del motor (python, subidas, préstamo)
-MS_TOKEN_MITAD = 800                                   # con media máquina, más lento que esto: vuelve a usarla entera
+MS_TOKEN_MITAD = 800                                   # con media máquina, más lento que esto: usa todo lo que deja CPU_MAX
 BATERIA_MIN = 40                                       # sin cargador y por debajo de esto: pausa
 DISCO_MIN = 3 * 1024 ** 3                              # libre necesario para bajar el primer modelo
 ESPERA_MAX = 10 * 60                                   # espera al azar antes de la primera descarga
@@ -410,15 +410,16 @@ def nucleos_fisicos() -> int | None:
         return None
 
 
-def hilos_motor(nucleos: int | None, todos: bool) -> int | None:
-    """Hilos del motor: la mitad de los núcleos, 2 como poco. None = los que elija el motor (uno por núcleo).
-    En un equipo con dos hilos por núcleo, un hilo por núcleo ya es el 50 % que marca Windows, así que CPU_MAX solo
-    no frenaba nada: todos los núcleos a tope. Las respuestas no dependen de los hilos (medido con Ollama 0.40.21:
-    mismos tokens y mismas probabilidades con 1, 2 y 4)."""
-    if todos or not nucleos:
+def hilos_motor(nucleos: int | None, logicos: int | None, todos: bool) -> int | None:
+    """Hilos del motor: la mitad de los núcleos (2 como poco); con todos=True, los que caben en CPU_MAX. None = no se
+    sabe: los que elija el motor. En Windows Ollama abre un hilo por procesador lógico y el tope los frenaba a la
+    mitad del tiempo: los hilos se esperan unos a otros dando vueltas, y eso calienta sin dar trabajo. Con menos hilos
+    que no chocan con el tope va igual o más rápido gastando menos (medido en Windows, 2 núcleos y 4 lógicos). Las
+    respuestas no dependen de los hilos: mismos tokens y mismas probabilidades (Ollama 0.40.21)."""
+    if not nucleos or not logicos:
         return None
-    n = max(2, (nucleos + 1) // 2)
-    return n if n < nucleos else None
+    caben = max(1, logicos * CPU_MAX // 100)
+    return caben if todos else min(caben, max(2, (nucleos + 1) // 2))
 
 
 def tope_cpu(hilos: int | None, logicos: int | None) -> int:
@@ -448,28 +449,28 @@ def ms_por_token(desde: str = "") -> int | None:
 
 
 def hilos_todos() -> bool:
-    """¿Este equipo es tan lento que necesita todos sus núcleos? Con la mitad puede ir hasta el doble de lento, y un
-    nodo lento se queda sin diálogos (o no los acaba a tiempo) y gana menos. Se decide una vez por versión con lo
-    medido antes y, si con la mitad resulta demasiado lento, vuelve a usarlos todos."""
+    """¿Este equipo es tan lento que necesita todos los hilos que caben en el tope? Un nodo lento se queda sin diálogos
+    (o no los acaba a tiempo) y gana menos. Se decide una vez por versión con lo medido antes y, si con la mitad de los
+    núcleos resulta demasiado lento, pasa a usarlos todos."""
     e = leer_estado()
     if e.get("hilos_version") != VERSION:
         ms = ms_por_token()
-        todos = bool(ms and ms * 2 > MS_TOKEN_MITAD)
+        todos = bool(ms and ms > MS_TOKEN_MITAD)
         poner_estado(hilos_version=VERSION, hilos_todos=todos, hilos_desde=ahora())
         return todos
     if e.get("hilos_todos"):
         return True
     ms = ms_por_token(e.get("hilos_desde") or "")
     if ms and ms > MS_TOKEN_MITAD:
-        log(f"con la mitad de los núcleos va a {ms} ms por token: vuelve a usarlos todos")
+        log(f"con la mitad de los núcleos va a {ms} ms por token: pasa a usarlos todos")
         poner_estado(hilos_todos=True)
         return True
     return False
 
 
 def env_hilos() -> dict:
-    """Variables con las que Ollama arranca su llama-server con menos hilos (vacío: los de siempre)."""
-    n = hilos_motor(nucleos_fisicos(), bool(leer_estado().get("hilos_todos")))
+    """Variables con las que Ollama arranca su llama-server con menos hilos (vacío: los que elija él)."""
+    n = hilos_motor(nucleos_fisicos(), os.cpu_count(), bool(leer_estado().get("hilos_todos")))
     return {"LLAMA_ARG_THREADS": str(n), "LLAMA_ARG_THREADS_BATCH": str(n)} if n else {}
 
 
@@ -481,9 +482,9 @@ def ajustar_procesador(arranque: bool = False):
         return
     parar_motor()                                       # el motor toma sus hilos al arrancar; motor() lo abre otra vez
     nucleos = nucleos_fisicos()
-    hilos = hilos_motor(nucleos, todos)
+    hilos = hilos_motor(nucleos, os.cpu_count(), todos)
     tope = tope_cpu(hilos, os.cpu_count())
-    log(f"procesador: {nucleos or '?'} núcleos, motor con {hilos or 'todos'}, tope {tope} %: "
+    log(f"procesador: {nucleos or '?'} núcleos, motor con {hilos or '?'} hilos, tope {tope} %: "
         f"{'sí' if limitar_cpu(tope) else 'no disponible'}")
 
 
