@@ -40,11 +40,49 @@ class UltimaRevision(Base):
         self.assertEqual(s.liquidar(rs, vs, "faro", self.nodos, MODELOS),
                          s.liquidar(rs, vs, "faro", self.nodos, MODELOS, ultima_revision=False))
 
-    def test_ultimas_determinista(self):
+    def test_mismo_dia_cuentan_las_dos(self):
         r = self.resp("prestado", 0)
-        a = self.verif_h("a", r, "ACEPTADA", "2026-12-23T10:00:00Z")
-        b = self.verif_h("a", r, "RECHAZADA", "2026-12-23T10:00:00Z")   # misma hora: gana la de huella mayor
-        self.assertEqual(s.ultimas([a, b]), s.ultimas([b, a]))
+        a = self.verif_h("a", r, "ACEPTADA", "2026-12-23T00:00:00Z")
+        b = self.verif_h("a", r, "RECHAZADA", "2026-12-23T00:00:00Z")
+        self.assertEqual(len(s.ultimas([a, b])), 2)
+        self.assertEqual(s.liquidar([r], [a, b], "faro", self.nodos, MODELOS, ultima_revision=True)["cuenta"]["falta"], 1)
+
+    def test_hora_futura_o_mal_escrita_no_fija_el_voto(self):
+        r = self.resp("prestado", 0)
+        hoy = self.verif_h("a", r, "RECHAZADA", "2026-12-23T00:00:00Z")
+        for mala in ("2099-01-01T00:00:00Z", "zzzz", 7):
+            otra = self.verif_h("a", r, "ACEPTADA", mala)
+            self.assertEqual(s.ultimas([hoy, otra], "2026-12-23T17:07:00Z"), [hoy])
+        sola = self.verif_h("a", r, "ACEPTADA", "2099-01-01T00:00:00Z")
+        self.assertEqual(s.ultimas([sola], "2026-12-23T17:07:00Z"), [sola])   # si es la única, cuenta
+
+    def test_arrastrada_un_rechazo_suelto_no_multa(self):
+        r = self.resp("prestado", 0)
+        rid = self.rid(r)
+        uno = [self.verif_h("a", r, "RECHAZADA", "2026-12-23T00:00:00Z")]
+        self.assertEqual(s.liquidar([r], uno, "faro", self.nodos, MODELOS, {rid}, ultima_revision=True)["cuenta"]["pendiente"], 1)
+        self.assertEqual(s.liquidar([r], uno, "faro", self.nodos, MODELOS, {rid})["cuenta"]["falta"], 1)        # apagado: como antes
+        self.assertEqual(s.liquidar([r], uno, "faro", self.nodos, MODELOS, ultima_revision=True)["cuenta"]["falta"], 1)  # nueva: como antes
+        dos = uno + [self.verif_h("c", r, "RECHAZADA", "2026-12-23T00:00:00Z")]
+        self.assertEqual(s.liquidar([r], dos, "faro", self.nodos, MODELOS, {rid}, ultima_revision=True)["cuenta"]["falta"], 1)
+        acepta = dos + [self.verif_h("b", r, "ACEPTADA", "2026-12-23T00:00:00Z", "arm")]
+        self.assertEqual(s.liquidar([r], acepta, "faro", self.nodos, MODELOS, {rid}, ultima_revision=True)["cuenta"]["pendiente"], 1)
+
+    def test_arrastrada_mayoria_de_su_clase(self):
+        r = self.resp("prestado", 0)
+        rid = self.rid(r)
+        vs = [self.verif_h("a", r, "RECHAZADA", "2026-12-23T00:00:00Z"), self.verif_h("b", r, "ACEPTADA", "2026-12-23T00:00:00Z"),
+              self.verif_h("c", r, "ACEPTADA", "2026-12-23T00:00:00Z")]
+        self.assertEqual(s.liquidar([r], vs, "faro", self.nodos, MODELOS, {rid}, ultima_revision=True)["cuenta"]["valida"], 1)
+        self.assertEqual(s.liquidar([r], vs[:2], "faro", self.nodos, MODELOS, {rid}, ultima_revision=True)["cuenta"]["pendiente"], 1)
+
+    def test_medida_antes_que_ultimas(self):
+        r = firmar(self.k["prestado"], {"tipo": "respuesta", "clave_publica": self.pub["prestado"], "modelo": "m", "clase_hw": "x86",
+                                        "prompt": "d", "tokens": ["a"] * 10, "p_tokens": 20, "lote": {"id": "l"}, "turnos": [1]})
+        buena = firmar(self.k["a"], {"tipo": "verificacion", "clave_publica": self.pub["a"], "clase_hw": "x86", "hora": "2026-12-22T00:00:00Z",
+                                     "respuesta_sha256": self.rid(r), "resultado": "ACEPTADA", "medida_dialogos": s.MEDIDA_DIALOGOS})
+        vieja = self.verif_h("a", r, "RECHAZADA", "2026-12-23T00:00:00Z")   # sin la medida: no cuenta ni borra la buena
+        self.assertEqual(s.liquidar([r], [buena, vieja], "faro", self.nodos, MODELOS, ultima_revision=True)["cuenta"]["valida"], 1)
 
 
 class PrioridadPendientes(unittest.TestCase):

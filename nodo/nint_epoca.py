@@ -166,7 +166,7 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
                      **({"sin_multa": de_lotes} if de_lotes else {}),
                      **({"min_clase": min_clase, "epoca": n, "origen": retencion.get("origen"), "retenidas": retenidas}
                         if min_clase >= 2 else {}), **({"prestamos": prestamos} if prestamos is not None else {}),
-                     **({"ultima_revision": True} if ultima_revision else {}))
+                     **({"ultima_revision": True, "hasta": cierre_de(emision, hora)} if ultima_revision else {}))
     resumen = liq["resumen"]
     if sin_acabar:   # trabajó: no se le castiga como si hubiera estado parado
         resumen["idle"] = [k for k in resumen["idle"] if k not in sin_acabar]
@@ -750,6 +750,16 @@ def _reglas(red_conf: dict) -> dict:
             "presta_firmante": red_conf.get("presta_firmante"), "pago_entrena": _pago_entrena(red_conf),
             "sin_repetir": red_conf.get("sin_repetidas") is True, "pago_lotes": red_conf.get("pago_lotes") is True,
             "ultima_revision": red_conf.get("ultima_revision") is True}
+
+
+def cierre_de(params: dict | None, hora) -> str | None:
+    """Fin de la hora de emisión de la época, en el formato de "hora" de los registros; None sin calendario de emisión.
+    Igual en todos los firmantes: sale de la época, no del reloj de cada uno."""
+    import datetime as dt
+    if not params or not isinstance(hora, int):
+        return None
+    t0 = dt.datetime.fromisoformat(params["arranque"].replace("Z", "+00:00"))
+    return (t0 + dt.timedelta(hours=hora + 1)).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def hora_actual(params: dict) -> int:
