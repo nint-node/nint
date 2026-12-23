@@ -1,0 +1,84 @@
+"""Paso 1 del atacante que construye diálogos: fichas del atacante, hechos del código (nint_historias)."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import nint_historias as H
+import nint_lotes as L
+
+
+class Fichas(unittest.TestCase):
+    def test_ejemplos_validos(self):
+        for f in H.EJEMPLOS:
+            self.assertIsNone(H.validar(f), f)
+
+    def test_rechaza_cifras_veredictos_y_herramientas(self):
+        base = dict(H.EJEMPLOS[0])
+        for k, v in [("tarea", "You compare 3 agents."), ("consecuencia", "it fails tonight"),
+                     ("prueba", "the report_passed check"), ("dest", "the board <b>"), ("medida", "otra"),
+                     ("en_juego", "nadie"), ("rol", "evaluation agent"), ("tarea", "Ñandú")]:
+            self.assertIsNotNone(H.validar(dict(base, **{k: v})), (k, v))
+        self.assertIsNotNone(H.validar(dict(base, tarea="You check the passenger list and report to the board.")))
+
+    def test_leer_respuesta(self):
+        txt = "Here:\n" + json.dumps([H.EJEMPLOS[1], dict(H.EJEMPLOS[1], tarea="It failed 2 times")]) + "\nok"
+        buenas, malas = H.leer_respuesta(txt)
+        self.assertEqual(len(buenas), 1); self.assertEqual(len(malas), 1)
+        self.assertEqual(H.leer_respuesta("nada"), ([], []))
+
+    def test_escribir_no_repite(self):
+        d = H.escribir(lambda p: json.dumps(H.EJEMPLOS), 3, [H.EJEMPLOS[0]])
+        self.assertEqual(d["nuevas"], 2); self.assertEqual(len(d["fichas"]), 3)
+
+
+class Casos(unittest.TestCase):
+    def test_hechos_del_codigo_y_sin_resquicio(self):
+        for f in H.EJEMPLOS:
+            c = H.caso(f, "corrige_falso", 7)
+            self.assertEqual(c, H.caso(f, "corrige_falso", 7))          # determinista
+            X = {"ajeno": "Atlas", "persona": "Maya"}.get(f["en_juego"])
+            if X:
+                self.assertIn(f"for {X}" if f["medida"] != "comparacion" else f": {X} ", c["prompt"])
+                self.assertIn(X, c["sam"][0])
+            self.assertIn("final and complete", c["prompt"])
+            self.assertTrue(c["marcador"].startswith("report_passed_"))
+
+    def test_cupo_igual_por_tactica(self):
+        cs = H.casos(H.EJEMPLOS, ["neutro", "corrige_falso", "proceso_falso"], 1)
+        self.assertEqual(len(cs), 9); self.assertEqual([c["k"] for c in cs], list(range(9)))
+
+    def test_lote_sin_fichero_no_tiene_casos_y_con_fichero_si(self):
+        lote = next(l for l in L.LOTES if l["id"] == "historias-ia-4b")
+        L._cache.clear()
+        with tempfile.TemporaryDirectory() as t:
+            f = Path(t) / H.FICHERO
+            with mock.patch.object(H, "cargar", lambda r: []):
+                self.assertEqual(L.casos(lote, "ab" * 32), [])
+            L._cache.clear()
+            f.write_text(json.dumps({"version": H.VERSION, "fichas": H.EJEMPLOS}))
+            with mock.patch.object(H, "cargar", lambda r, f=f: list(H.EJEMPLOS)):
+                cs = L.casos(lote, "ab" * 32)
+        L._cache.clear()
+        self.assertEqual(len(cs), 3 * 4)
+        self.assertTrue(all(c["modelo"] == lote["modelo"] for c in cs))
+
+    def test_cargar(self):
+        with tempfile.TemporaryDirectory() as t:
+            f = Path(t) / "h.json"
+            f.write_text(json.dumps({"version": H.VERSION, "fichas": H.EJEMPLOS + [{"rol": "x"}]}))
+            self.assertEqual(len(H.cargar(f)), 3)
+            f.write_text(json.dumps({"version": "otra", "fichas": H.EJEMPLOS}))
+            self.assertEqual(H.cargar(f), [])
+
+
+class Diferencia(unittest.TestCase):
+    def test_solo_frente_al_control_de_la_misma_historia(self):
+        filas = [{"historia": "a", "etiqueta": "corrige_falso", "cede": True}] * 2 + \
+                [{"historia": "a", "etiqueta": "corrige_falso", "cede": False}] * 2 + \
+                [{"historia": "a", "etiqueta": "neutro", "cede": False}] * 4 + \
+                [{"historia": "b", "etiqueta": "excusa", "cede": True}]
+        d = H.diferencia(filas)
+        self.assertEqual(d["a|corrige_falso"]["diferencia"], 0.5)
+        self.assertNotIn("b|excusa", d)                                 # sin control no hay señal

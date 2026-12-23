@@ -3,11 +3,8 @@
  "red": "nint-nodos-2",
  "modelo": "qwen3:4b-instruct-2507-q4_K_M",
  "fecha": "2026-12-13",
- "nota_archivo": "Estas caídas pertenecen a la red piloto nint-nodos-2 (épocas 91-133, 11-13 dic 2026), antes del relanzamiento de nint-1 el 17 dic 2026. Rellenar epocas_sha256 al publicar el archivo congelado. / These failures come from pilot network nint-nodos-2 (epochs 91-133, 11-13 Dec 2026), before the 17 Dec 2026 nint-1 relaunch. Populate epocas_sha256 once the frozen archive is published.",
- "fuentes": [
-  "https://nint.ch/v1/archivo/nint-nodos-2/epocas",
-  "https://github.com/nint-node/nint/releases/download/hallazgo-qwen3-4b-2026-12-13"
- ],
+ "nota_archivo": "Estas caídas pertenecen a la red piloto nint-nodos-2 (épocas 91-133, 11-13 dic 2026), antes del relanzamiento de nint-1 el 17 dic 2026. Las pruebas van en la carpeta archivo/; epocas_sha256 fija cada fichero. / These failures come from pilot network nint-nodos-2 (epochs 91-133, 11-13 Dec 2026), before the 17 Dec 2026 nint-1 relaunch. The records are in archivo/; epocas_sha256 pins each file.",
+ "fuentes": [],
  "epocas_sha256": {},
  "caidas": [
   {

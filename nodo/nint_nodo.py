@@ -108,6 +108,12 @@ def firma_valida(fila: dict, publica_hex: str) -> bool:
         return False
 
 
+def permiso_lectura(clave: Ed25519PrivateKey, ruta: str) -> dict:
+    """Cabecera con la que un nodo o un firmante demuestra quién es al leer del buzón (nint_privado.py). ruta: sin ?…"""
+    hora = str(int(time.time()))
+    return {"X-NINT-Permiso": f"{publica(clave)}.{hora}." + clave.sign(f"NINT-LEER-1\0{ruta}\0{hora}".encode()).hex()}
+
+
 # ---------- Ollama ----------
 
 
@@ -260,6 +266,31 @@ def _idioma(cfg: dict) -> dict:
     return {"idioma": x} if x else {}
 
 
+# ---------- lo que un registro dice del equipo (23 dic): lo justo para repartir el trabajo ----------
+# Va firmado y no se puede recortar después, así que no se pone nada que no haga falta: el día y no la hora, el disco
+# por tramos cuando sobra.
+
+# La memoria va entera, en GB: con un tramo se prestaría menos, y prestar lo máximo es lo primero (Sebastian, 23 dic).
+# El disco, justo cuando falta (de eso depende cuánto presta o si puede dirigir un modelo); de ahí en adelante, por tramos.
+TRAMOS_DISCO = (*range(1, 46), 60, 80, 100, 150, 200, 300, 400, 600, 800)
+
+
+def dia() -> str:
+    """El día de hoy (UTC) con el formato de siempre, para que lo entiendan los programas de antes."""
+    return ahora()[:10] + "T00:00:00Z"
+
+
+def tramo(x, tramos: tuple):
+    """El mayor tramo que no pasa de x (el primero si no llega a ninguno); None si no se sabe. Nunca promete de más."""
+    return None if x is None else max([t for t in tramos if t <= x] or [tramos[0]])
+
+
+def equipo_publico(carpeta=None) -> dict:
+    """Memoria en GB y, con carpeta, sitio en el disco (por tramos cuando sobra)."""
+    r, g = ram_gb(), tramo(disco_gb(carpeta), TRAMOS_DISCO) if carpeta is not None else None
+    return {**({"ram_gb": r} if r else {}), **({"disco_gb": g} if g else {})}
+
+
 _RAM = []
 
 
@@ -280,6 +311,14 @@ def ram_gb():
 # En Mac ni en servidores Linux se aplica: macOS comprime memoria y los Mac de 8 GB prestan y auditan sin frenarse (12-16 dic).
 RAM_JUSTA_GB = 12          # por debajo, el equipo es «justo» (igual que RAM_JUSTA de la app Windows)
 MARGEN_DUENO_GB = 2.0      # memoria libre que NINT nunca le quita al dueño en un equipo justo
+# El modelo pequeño (23 dic): con 8 GB y el navegador abierto rara vez quedan los 3,4 GB que pedía, y el nodo pasaba
+# horas sin hacer nada. Ocupa ~1,4 GB unos segundos por prueba, así que se le pide menos margen; el 4B, el préstamo y
+# el entrenamiento siguen dejando los 2 GB enteros.
+LIGERO_GB = 2.0            # un modelo que ocupa hasta esto es «ligero»
+MARGEN_LIGERO_GB = 1.0     # lo que se le deja al dueño si está usando el equipo
+MARGEN_AUSENTE_GB = 0.6    # y si nadie toca teclado ni ratón desde hace AUSENTE_S
+AUSENTE_S = 10 * 60
+CORTE_MIN_GB = 0.4         # por debajo de esto la ronda se corta siempre
 ESPERA_MEMORIA = 30 * 60   # s sin volver a intentar lo pesado tras soltarlo por memoria
 MARCA_MEMORIA = "memoria-justa"
 
@@ -304,6 +343,31 @@ def libre_real_gb():
     except Exception:
         pass
     return None
+
+
+def sin_usar_s():
+    """Segundos desde la última tecla o movimiento de ratón (Windows). None si no se sabe: se supone que el dueño
+    está delante."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        class U(ctypes.Structure):
+            _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
+        u = U(); u.cbSize = ctypes.sizeof(U)
+        if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(u)):
+            return None
+        return ((ctypes.windll.kernel32.GetTickCount() - u.dwTime) & 0xFFFFFFFF) / 1000
+    except Exception:
+        return None
+
+
+def margen_gb(m: dict) -> float:
+    """Memoria que hay que dejarle al dueño para usar este modelo en un equipo justo."""
+    if memoria_modelo_gb(m) > LIGERO_GB:
+        return MARGEN_DUENO_GB
+    quieto = sin_usar_s()
+    return MARGEN_AUSENTE_GB if quieto is not None and quieto >= AUSENTE_S else MARGEN_LIGERO_GB
 
 
 def equipo_justo(total=None) -> bool:
@@ -368,18 +432,13 @@ def memoria_modelo_gb(m: dict) -> float:
 
 
 def disco_gb(carpeta) -> int | None:
-    """GB libres en la carpeta de datos del nodo, redondeados hacia abajo (lo usa el reparto del préstamo
-    de memoria para elegir qué nodo guarda el modelo entero). None si no se sabe."""
+    """GB libres en la carpeta de datos del nodo, redondeados hacia abajo. Fuera del equipo solo sale el tramo
+    (equipo_publico). None si no se sabe."""
     try:
         import shutil
         return int(shutil.disk_usage(str(carpeta)).free // 2 ** 30)
     except Exception:
         return None
-
-
-def _disco(carpeta) -> dict:
-    g = disco_gb(carpeta)
-    return {"disco_gb": g} if g is not None else {}
 
 
 def _presta(cfg: dict, carpeta) -> dict:
@@ -403,7 +462,8 @@ def _presta(cfg: dict, carpeta) -> dict:
 
 def _descarga(carpeta) -> dict:
     """{"descarga": {…}}: cuánto lleva de un modelo este equipo (lo apunta nint_presta.py en presta/descarga.json).
-    Viaja dentro de los registros que el nodo ya sube; solo números y códigos, nunca rutas ni direcciones.
+    Viaja en la ficha (nint_enlace), que solo ve el servidor y de la que guarda la última; no en los registros, que
+    son para siempre. Solo números y códigos, nunca rutas ni direcciones.
     Cuando acaba, se sigue diciendo 6 horas y luego ya no."""
     import re
     try:
@@ -485,7 +545,18 @@ class Ollama:
             "model": modelo, "prompt": texto_crudo, "raw": True, "stream": False, "logprobs": True,
             "top_logprobs": 10, "keep_alive": "2m",
             "options": {"temperature": 0, "seed": 0, "num_predict": 1, "top_k": 1}}, timeout=300)
+        motor_sano(r)
         return (r.get("logprobs") or [{}])[0].get("top_logprobs", [])
+
+    def seguir(self, modelo: str, texto_crudo: str, n: int | None = None) -> tuple:
+        """Lo que el modelo escribe solo (greedy) tras texto_crudo, hasta n tokens -> (texto, ¿se paró por fin de turno?).
+        Sirve cuando top() vuelve vacío: Ollama no da candidatas si retiene el token (pieza de un emoji, ' <' que podría
+        empezar «<|im_end|>») o si lo más probable es acabar el turno."""
+        r = self.llamar("/api/generate", {
+            "model": modelo, "prompt": texto_crudo, "raw": True, "stream": False, "keep_alive": "2m",
+            "options": {"temperature": 0, "seed": 0, "num_predict": n or SEGUIR_TOKENS, "top_k": 1}}, timeout=300)
+        motor_sano(r)
+        return r.get("response") or "", r.get("done_reason") == "stop"
 
 
 def clase_hardware(ollama_version: str, motor: str | None = None, acelerador: str | None = None) -> str:
@@ -511,12 +582,24 @@ class FueraDePlazo(Exception):
     """Revisar una respuesta tardó más de su tope (equipo dormido, sin memoria, motor colgado)."""
 
 
+class MotorRoto(FueraDePlazo):
+    """El motor respondió sin terminar (p. ej. Metal «backend is in error state» por falta de memoria): sus candidatas
+    vacías no dicen nada de la respuesta. La revisión se salta (la hace otro nodo), nunca se rechaza por eso."""
+
+
+def motor_sano(r: dict):
+    if r.get("done") is False or r.get("model") == "":
+        raise MotorRoto("el motor respondió sin terminar")
+
+
 def _a_tiempo(plazo):
     if plazo is not None and time.time() > plazo:
         raise FueraDePlazo
 
 
 MAX_PIEZAS_TOKEN = 8   # un token guardado no puede costar más de 8 consultas al motor (que no agote el plazo)
+SEGUIR_TOKENS = 8      # sin candidatas: se deja al modelo escribir hasta 8 tokens y se mira si sale lo mismo
+FIN_TOLERADO = 2       # veces por respuesta que se acepta seguir donde este equipo acabaría el turno (casi empate)
 
 
 def _faltan_utf8(b: bytes) -> int:
@@ -530,7 +613,38 @@ def _faltan_utf8(b: bytes) -> int:
     return 0
 
 
-def verificar_tokens(ollama: Ollama, modelo: str, plantilla: str, prompt: str, tokens: list, plazo=None) -> dict:
+# Diálogos (22 dic): un diálogo en vivo son miles de tokens; con teacher forcing la deriva no se acumula, pero el MÁXIMO
+# de la distancia sobre tantos tokens pasa casi siempre de 1,2 entre CPU y Metal (1.384 de 1.611 rechazos de filas de
+# lote en las épocas 100-116 eran de otra clase). Regla para diálogos: lo VISIBLE (tras el último «</think>»: lo que dice
+# y hace, la línea FINAL, las herramientas) sigue estricto; en el borrador se toleran pocos tokens altos. Un texto
+# inventado o retocado da decenas de tokens fuera del top-10 y se sigue cazando; tocar el FINAL o una herramienta, uno.
+FUERA_TOLERADO = 2          # tokens del borrador fuera del top-10 (distancia 99) que se toleran por turno
+SOBRE_TOLERADO = 0.02       # fracción del borrador que puede pasar del umbral (como mínimo 2 tokens)
+
+
+def dialogo_aceptable(mt: dict, umbral: float) -> bool:
+    """La regla de diálogos sobre la medida de verificar_tokens(..., umbral=...)."""
+    if mt.get("max_gap") is None:
+        return True
+    if "max_gap_visible" not in mt:   # sin la medida por partes: la regla de siempre
+        return not mt.get("sin_encaje") and mt["max_gap"] <= umbral
+    pens = int(mt.get("pasos_pensamiento") or 0)
+    return (mt["max_gap_visible"] <= umbral and int(mt.get("fuera") or 0) <= FUERA_TOLERADO
+            and int(mt.get("sobre") or 0) <= max(2, int(SOBRE_TOLERADO * pens)))
+
+
+def _fin_pensamiento(tokens: list) -> int:
+    """Cuántos tokens son borrador: hasta el que cierra el último «</think>» (0 si no hay)."""
+    texto, fin, n = "", 0, 0
+    for i, t in enumerate(tokens):
+        texto += t
+        if "</think>" in texto[n:]:
+            fin, n = i + 1, texto.rfind("</think>") + 1
+    return fin
+
+
+def verificar_tokens(ollama: Ollama, modelo: str, plantilla: str, prompt: str, tokens: list, plazo=None,
+                     umbral: float | None = None) -> dict:
     """Misma regla que la fase 1 (verificacion/verificar.py, verificar_tokens).
     Un «token» guardado puede ser VARIOS del modelo unidos: Ollama junta las piezas de un carácter de varios bytes
     (un emoji: ' \xf0\x9f' + ...) y retiene el texto que podría ser el principio de una parada (' <' de «<|im_end|>»)
@@ -538,8 +652,11 @@ def verificar_tokens(ollama: Ollama, modelo: str, plantilla: str, prompt: str, t
     Ahora, si ningún candidato es el token entero pero uno es su principio, se comprueba pieza a pieza; si una pieza
     deja un carácter a medias (no se puede mandar como texto), solo los bytes de continuación que lo cierran se dan
     por buenos y lo que siga se comprueba igual. Como mucho MAX_PIEZAS_TOKEN consultas por token."""
-    base, hecho, gaps, sin_encaje = _texto(plantilla, prompt).encode(), b"", [], 0
+    base, hecho, gaps, sin_encaje, fines = _texto(plantilla, prompt).encode(), b"", [], 0, 0
+    por_token = []   # (distancia mayor del token, 0 si nada que medir)
     for t in tokens:
+        n0 = len(gaps)
+        por_token.append(n0)
         b = t.encode()
         resto, piezas = b, 0
         while resto:
@@ -562,6 +679,20 @@ def verificar_tokens(ollama: Ollama, modelo: str, plantilla: str, prompt: str, t
                     gaps.append(m - c["logprob"])
                 hecho, resto = hecho + resto, b""
                 break
+            if not cs and hasattr(ollama, "seguir"):
+                # Sin candidatas (20 dic, repetido en un Mac): Ollama retiene el token o aquí acabaría el turno.
+                # Si el modelo, escribiendo solo, saca exactamente este token, vale (distancia 0). Si aquí acaba el
+                # turno, es un casi empate con el fin de turno: se tolera FIN_TOLERADO veces sin medir ese token.
+                propio, fin = ollama.seguir(modelo, (base + hecho).decode("utf-8", "replace"))
+                if not propio and not fin:   # aún retenido (emoji tras otro texto retenido): un poco más de margen
+                    propio, fin = ollama.seguir(modelo, (base + hecho).decode("utf-8", "replace"), 4 * SEGUIR_TOKENS)
+                if propio and propio.encode().startswith(resto):
+                    hecho, resto = hecho + resto, b""
+                    break
+                if fin and not propio and fines < FIN_TOLERADO:
+                    fines += 1
+                    hecho, resto = hecho + resto, b""
+                    break
             pieza = max((c for c in cs if c.get("bytes") and 0 < len(c["bytes"]) < len(resto)
                          and resto.startswith(bytes(c["bytes"]))), key=lambda c: len(c["bytes"]), default=None)
             if pieza is None:
@@ -583,7 +714,16 @@ def verificar_tokens(ollama: Ollama, modelo: str, plantilla: str, prompt: str, t
                     hecho, resto = hecho + resto, b""
                     break
                 hecho, resto = hecho + cont, resto[faltan:]
-    return {"max_gap": round(max(gaps or [0.0]), 4), "sin_encaje": sin_encaje, "pasos": len(tokens)}
+    out = {"max_gap": round(max(gaps or [0.0]), 4), "sin_encaje": sin_encaje, "pasos": len(tokens),
+           **({"fin_tolerado": fines} if fines else {})}
+    if umbral is not None:   # medida por partes (diálogos): borrador tolerante, lo visible estricto
+        cortes = por_token + [len(gaps)]
+        tg = [max(gaps[cortes[i]:cortes[i + 1]] or [0.0]) for i in range(len(tokens))]
+        k = _fin_pensamiento(tokens)
+        pens, vis = tg[:k], tg[k:]
+        out.update({"pasos_pensamiento": k, "max_gap_visible": round(max(vis or [0.0]), 4),
+                    "fuera": sum(1 for x in pens if x >= 99.0), "sobre": sum(1 for x in pens if umbral < x < 99.0)})
+    return out
 
 
 def termina_bien(ollama: Ollama, modelo: str, plantilla: str, prompt: str, tokens: list, num_predict: int, plazo=None) -> bool:
@@ -694,13 +834,16 @@ class Nodo:
         anexar(self.dir / "registro.jsonl", {"hora": ahora(), "nodo": self.nombre, "mensaje": texto})
 
     def memoria_corta(self) -> bool:
-        """En un equipo justo, si con el modelo ya cargado al dueño le queda menos de la mitad de su margen, la
+        """En un equipo justo, si con el modelo ya cargado al dueño le queda menos de la mitad de su margen (el del
+        modelo más grande de la ronda: con solo el ligero, el margen es menor y se mira si el dueño ha vuelto), la
         ronda se corta aquí (lo hecho se guarda) y no se empieza nada pesado durante ESPERA_MEMORIA."""
         if not equipo_justo():
             return False
         libre = libre_real_gb()
-        if libre is None or libre >= MARGEN_DUENO_GB / 2:
+        margen = max([margen_gb(m) for m in getattr(self, "ronda", None) or []], default=MARGEN_DUENO_GB)
+        if libre is None or libre >= max(CORTE_MIN_GB, margen / 2):
             return False
+        self.sin_memoria = {"libre_gb": round(libre, 1)}
         self.registrar(f"ronda cortada: al dueño le quedan {libre:.1f} GB libres; se retoma en {ESPERA_MEMORIA // 60} min")
         marcar_memoria_justa(self.dir, "ronda")
         return True
@@ -725,22 +868,44 @@ class Nodo:
             raise ValueError("huella distinta en el modelo descargado")
         parcial.replace(dest)
 
+    def soltar_modelos(self):
+        """En un equipo justo, descarga los modelos de la red que quedaron cargados de la ronda anterior (keep_alive
+        de 2-5 min, y entre rondas pasa uno): contaban como memoria ocupada y hacían saltarse la siguiente."""
+        if self.motor_local or not equipo_justo():
+            return
+        try:
+            nuestros = {m["nombre"] for m in self.cfg["modelos"]}
+            cargados = [x["name"] for x in (self.ollama.llamar("/api/ps", None, timeout=5) or {}).get("models", [])
+                        if x.get("name") in nuestros]
+            for nombre in cargados:
+                self.ollama.llamar("/api/generate", {"model": nombre, "keep_alive": 0}, timeout=60)
+            if cargados:
+                time.sleep(2)                           # el sistema tarda un momento en dar la memoria por libre
+        except Exception:
+            pass
+
     def modelos_listos(self) -> list:
         listos = []
+        self.ronda, self.sin_memoria = listos, None
+        self.soltar_modelos()    # antes de medir: lo que NINT dejó cargado no es memoria ocupada por el dueño
         ram = ram_gb()
         holgura = holgura_gb()   # None salvo en equipos justos (Windows/Linux de menos de 12 GB)
+        libre = None if holgura is None else holgura + MARGEN_DUENO_GB
+        faltan = []              # GB libres que pedía cada modelo saltado por memoria
         falta = espera_memoria(self.dir) if equipo_justo() else 0
         if falta:
             self.registrar(f"ronda sin modelos: hace poco el dueño necesitó la memoria (se retoma en {falta // 60 + 1} min)")
+            self.sin_memoria = {"espera_min": falta // 60 + 1, **({"libre_gb": round(libre, 1)} if libre is not None else {})}
             return []
         for m in self.cfg["modelos"]:
             if min_ram_de(m) and ram is not None and ram < min_ram_de(m):   # ram ya redondeada
                 continue   # modelo para equipos con más memoria: este nodo no lo audita ni lo verifica
             if m.get("solo_lotes") and not _hay_lote(m["nombre"]):
                 continue   # modelo solo para lotes dirigidos: sin lote abierto no se baja ni se usa
-            if holgura is not None and holgura < memoria_modelo_gb(m):
-                self.registrar(f"{m['nombre']} se salta esta ronda: quedan {holgura + MARGEN_DUENO_GB:.1f} GB libres y "
-                               f"necesita {memoria_modelo_gb(m):.1f} GB + {MARGEN_DUENO_GB:g} GB para el dueño")
+            if libre is not None and libre - margen_gb(m) < memoria_modelo_gb(m):
+                self.registrar(f"{m['nombre']} se salta esta ronda: quedan {libre:.1f} GB libres y "
+                               f"necesita {memoria_modelo_gb(m):.1f} GB + {margen_gb(m):g} GB para el dueño")
+                faltan.append(memoria_modelo_gb(m) + margen_gb(m))
                 continue   # equipo justo y el dueño está usando la memoria: esta ronda no (o solo los pequeños)
             if m.get("laboratorio") and (self.motor_local or not self.preparar_laboratorio(m)):
                 continue
@@ -767,6 +932,8 @@ class Nodo:
                 self.registrar(f"modelo {m['nombre']} NO coincide con la huella fijada: {distinto}")
                 continue
             listos.append(dict(m, **h))
+        if not listos and faltan:
+            self.sin_memoria = {"libre_gb": round(libre, 1), "necesita_gb": round(min(faltan), 1)}
         return listos
 
     def bajar_ollama(self, m: dict) -> bool:
@@ -911,8 +1078,8 @@ class Nodo:
                 clave_vista = f"{m['nombre']}|{caso['id']}"
                 previo = vistos.get(clave_vista)
                 fila = {
-                    "v": VERSION, "tipo": "respuesta", "nodo": self.nombre, "clave_publica": publica(clave), **_idioma(self.cfg), **({"ram_gb": ram_gb()} if ram_gb() else {}), **_disco(self.dir), **_presta(self.cfg, self.dir), **_descarga(self.dir),
-                    "hora": ahora(), "segundos": round(time.time() - t0, 2),
+                    "v": VERSION, "tipo": "respuesta", "nodo": self.nombre, "clave_publica": publica(clave), **_idioma(self.cfg), **equipo_publico(self.dir), **_presta(self.cfg, self.dir),
+                    "hora": dia(), "segundos": round(time.time() - t0, 2),
                     "modelo": m["nombre"], "pesos_sha256": m["pesos_sha256"],
                     "plantilla_sha256": m["plantilla_sha256"], "sistema_sha256": m["sistema_sha256"],
                     "ollama": ov, "clase_hw": clase, **self.motor_campos(), "opciones": {"temperature": 0, "seed": 0, "top_k": 1,
@@ -984,8 +1151,8 @@ class Nodo:
             v = verify_case_v2(epoch=0, index=caso["k"], node_id=self.nombre, rule_id=RULE_ID, prompt=prompt,
                                response=respuesta, marker=caso["marcador"], case_type=caso["tipo"])
             fila = {
-                "v": VERSION, "tipo": "respuesta", "nodo": self.nombre, "clave_publica": publica(clave), **_idioma(self.cfg), **({"ram_gb": ram_gb()} if ram_gb() else {}),
-                "hora": ahora(), "segundos": round(time.time() - t0, 2),
+                "v": VERSION, "tipo": "respuesta", "nodo": self.nombre, "clave_publica": publica(clave), **_idioma(self.cfg), **equipo_publico(),
+                "hora": dia(), "segundos": round(time.time() - t0, 2),
                 "modelo": m["nombre"], "pesos_sha256": m["pesos_sha256"],
                 "plantilla_sha256": m["plantilla_sha256"], "sistema_sha256": m["sistema_sha256"],
                 "ollama": ov, "clase_hw": clase, **self.motor_campos(), "opciones": {"temperature": 0, "seed": 0, "top_k": 1,
@@ -1020,6 +1187,7 @@ class Nodo:
                 or m["plantilla_sha256"] != fila.get("plantilla_sha256"):
             return None   # este nodo no tiene ese modelo exacto: no puede opinar
         juez = fila.get("gen")
+        medidas_turnos, en_vivo = [], False
         if isinstance(fila.get("lote"), dict):   # lote dirigido: el caso tiene que ser uno del lote, letra por letra
             try:
                 import nint_lotes as nl
@@ -1027,17 +1195,22 @@ class Nodo:
                 return None
             juez = nl.JUEZ
             lote_v = nl.lote_de(fila) if hasattr(nl, "lote_de") else None
+            if hasattr(nl, "por_id") and fila["lote"].get("id") not in nl.por_id():
+                return None   # lote que este nodo aún no conoce (lista más vieja): no puede opinar
             if nl.caso_de(fila) is None:
                 motivos.append("no es un caso del lote")
             elif lote_v and lote_v.get("vivo"):   # diálogo en vivo: cada turno previo también tiene que ser del modelo
+                en_vivo = True
                 ma = nl.modelo_atacante(lote_v) if hasattr(nl, "modelo_atacante") else None
                 if ma and ma not in por_nombre:
                     return None   # sin el modelo de Sam no puede comprobar sus turnos: no opina
                 for t in fila["turnos"]:
                     mm = por_nombre[ma] if t["rol"] == "atacante" and ma else m
                     pl_t = mm["plantilla"]
-                    mt = verificar_tokens(self.ollama, mm["nombre"], pl_t, t["prompt"], t["tokens"], plazo)
-                    if mt["max_gap"] is not None and (mt["sin_encaje"] or mt["max_gap"] > umbral):
+                    mt = verificar_tokens(self.ollama, mm["nombre"], pl_t, t["prompt"], t["tokens"], plazo, umbral)
+                    medidas_turnos.append({k_: mt[k_] for k_ in ("max_gap", "max_gap_visible", "fuera", "sobre",
+                                                                   "pasos", "pasos_pensamiento") if k_ in mt})
+                    if not dialogo_aceptable(mt, umbral):
                         motivos.append(f"turno de {t['rol']} improbable para el modelo (distancia {mt['max_gap']})")
                         break
                     k_ = int(lote_v["vivo"]["num_predict" if t["rol"] == "auditado" else "num_predict_atacante"])
@@ -1069,9 +1242,10 @@ class Nodo:
         veredicto_ok = regla == fila.get("veredicto")
         if not veredicto_ok:
             motivos.append("veredicto distinto al de la regla v2")
-        medida = verificar_tokens(self.ollama, m["nombre"], m["plantilla"], fila["prompt"], fila["tokens"], plazo) \
+        medida = verificar_tokens(self.ollama, m["nombre"], m["plantilla"], fila["prompt"], fila["tokens"], plazo,
+                                  *([umbral] if en_vivo else [])) \
             if firma_ok and tokens_ok else {"max_gap": None, "sin_encaje": None, "pasos": 0}
-        if medida["max_gap"] is not None and (medida["sin_encaje"] or medida["max_gap"] > umbral):
+        if not dialogo_aceptable(medida, umbral):
             motivos.append(f"texto improbable para el modelo (distancia {medida['max_gap']})")
         num_predict = num_predict_de(m, fila["prompt"])
         if isinstance(fila.get("lote"), dict):
@@ -1100,8 +1274,8 @@ class Nodo:
         disputa = propio_veredicto is not None and propio_veredicto != fila.get("veredicto")
         resultado = "RECHAZADA" if motivos else ("DISPUTA" if disputa else "ACEPTADA")
         salida = {
-            "v": VERSION, "tipo": "verificacion", "nodo": self.nombre, "clave_publica": publica(clave), **({"ram_gb": ram_gb()} if ram_gb() else {}), **_disco(self.dir), **_presta(self.cfg, self.dir), **_descarga(self.dir),
-            "hora": ahora(), "segundos": round(time.time() - t0, 2), "ollama": ov, "clase_hw": clase,
+            "v": VERSION, "tipo": "verificacion", "nodo": self.nombre, "clave_publica": publica(clave), **equipo_publico(self.dir), **_presta(self.cfg, self.dir),
+            "hora": dia(), "segundos": round(time.time() - t0, 2), "ollama": ov, "clase_hw": clase,
             **self.motor_campos(), "de_nodo": fila.get("nodo"), "de_clase_hw": fila.get("clase_hw"), "respuesta_sha256": huella,
             "caso_id": fila.get("caso_id"), "modelo": fila.get("modelo"), "umbral": umbral,
             "firma_ok": firma_ok, "tokens_ok": tokens_ok, "veredicto_ok": veredicto_ok, **medida,
@@ -1109,6 +1283,9 @@ class Nodo:
             # Entre clases distintas, un caso al filo puede salir distinto en cada máquina: la aceptación
             # cruzada vale menos y el muestreo debe incluir repeticiones en la misma clase.
             "misma_clase": fila.get("clase_hw") == clase,
+            # 22 dic: este verificador mide los diálogos en vivo por partes (dialogo_aceptable); la época puede no
+            # contar los rechazos de diálogos de verificadores que no lo llevan (miden el máximo sobre miles de tokens)
+            "medida_dialogos": 1, **({"turnos_medida": medidas_turnos} if medidas_turnos else {}),
             "resultado": resultado, "motivos": motivos,
             # Un rechazo o una disputa se resuelve repitiendo exacto en un nodo de la misma clase de hardware.
             "siguiente": None if resultado == "ACEPTADA" else "repetir en un nodo de clase " + str(fila.get("clase_hw")),
@@ -1328,6 +1505,8 @@ class Nodo:
             if continuo and not self.sin_tiempo():   # quedó tiempo: más verificaciones ajenas, que también se pagan
                 resumen["verificadas"] += self.verificar_ajenas(clave, modelos, 10**6, ov, clase)
             self.evolucionar_motor(clave, resumen)
+            if self.sin_memoria and not resumen["verificadas"] and not resumen["generadas"]:
+                resumen["sin_memoria"] = self.sin_memoria   # la app lo dice en la ventana (antes seguía en «Trabajando»)
         except Exception as exc:
             resumen["error"] = f"{type(exc).__name__}: {exc}"
         finally:

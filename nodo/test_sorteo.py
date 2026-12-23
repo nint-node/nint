@@ -151,6 +151,29 @@ class Sorteo(Base):
         self.assertEqual(out["cuenta"], {"valida": 1, "pendiente": 3, "falta": 0})
 
 
+class OtrasClasesMayoria(Base):
+    """22 dic: con solo verificaciones de otra clase decide la mayoría por dueño, no un rechazo suelto."""
+    def test_mayoria(self):
+        rs = [self.resp("prestado", i) for i in range(4)]
+        vs = [self.verif("a", rs[0], "ACEPTADA", "arm"), self.verif("b", rs[0], "ACEPTADA", "arm"),
+              self.verif("c", rs[0], "RECHAZADA", "arm"),                                   # 2 a 1 -> válida
+              self.verif("a", rs[1], "ACEPTADA", "arm"), self.verif("b", rs[1], "RECHAZADA", "arm"),   # empate -> pendiente
+              self.verif("a", rs[2], "RECHAZADA", "arm"), self.verif("b", rs[2], "DISPUTA", "arm"),
+              self.verif("c", rs[2], "ACEPTADA", "arm"),                                    # ganan rechazos -> pendiente
+              self.verif("a", rs[3], "ACEPTADA", "arm"), self.verif("a", rs[3], "RECHAZADA", "arm")]   # mismo nodo: su rechazo
+        out = s.liquidar(rs, vs, "faro", self.nodos, MODELOS)
+        d = {self.rid(r): out["detalle"][self.rid(r)]["decision"] for r in rs}
+        self.assertEqual([d[self.rid(r)] for r in rs], ["valida", "pendiente", "pendiente", "pendiente"])
+        self.assertEqual(out["resumen"]["fines"], {})
+
+    def test_mismo_dueno_un_voto(self):
+        r = self.resp("prestado", 0)
+        vs = [self.verif("a", r, "ACEPTADA", "arm"), self.verif("b", r, "ACEPTADA", "arm"), self.verif("c", r, "RECHAZADA", "arm")]
+        duenos = {self.pub["a"]: "x", self.pub["b"]: "x"}           # a y b son del mismo dueño: 1 a 1
+        out = s.liquidar([r], vs, "faro", self.nodos, MODELOS, duenos=duenos)
+        self.assertEqual(out["detalle"][self.rid(r)]["decision"], "pendiente")
+
+
 class TresClases(unittest.TestCase):
     """10 dic: solo 3 clases; la versión del motor no separa nodos."""
     def test_nombres(self):
@@ -391,3 +414,26 @@ class SinMulta(Base):
         vs = [self.verif("b", rs[0], "RECHAZADA")]
         self.assertEqual(s.liquidar(rs, vs, "faro", self.nodos, MODELOS),
                          s.liquidar(rs, vs, "faro", self.nodos, MODELOS, sin_multa=frozenset()))
+
+
+class LoteMedidaDialogos(Base):
+    """Diálogo en vivo de un lote: solo cuentan las verificaciones con "medida_dialogos" (acepten o rechacen)."""
+    def resp_lote(self, autor, i):
+        return firmar(self.k[autor], {"tipo": "respuesta", "clave_publica": self.pub[autor], "modelo": "m", "clase_hw": "x86",
+                                      "prompt": f"lote {i}", "tokens": ["a"] * 10, "p_tokens": 20,
+                                      "lote": {"id": "L", "k": i}, "turnos": [{"rol": "auditado"}]})
+
+    def test_sin_marca_no_cuenta(self):
+        r = self.resp_lote("a", 0)
+        nodos = {k: dict(d, clase_hw="x86") for k, d in self.nodos.items()}
+        vieja = self.verif("b", r, "RECHAZADA")
+        out = s.liquidar([r], [vieja], "faro", nodos, MODELOS, epoca=1)
+        self.assertEqual(out["cuenta"].get("falta", 0), 0)            # el rechazo viejo no multa ni anula
+        nueva_si = firmar(self.k["c"], dict({k: v for k, v in self.verif("c", r, "ACEPTADA").items() if k != "firma"},
+                                            medida_dialogos=1))
+        out2 = s.liquidar([r], [vieja, nueva_si], "faro", nodos, MODELOS, epoca=1)
+        self.assertEqual(out2["cuenta"].get("valida", 0), 1)          # cuenta la aceptación con la medida nueva
+        vieja_si = self.verif("c", r, "ACEPTADA")
+        out3 = s.liquidar([r], [vieja_si], "faro", nodos, MODELOS, epoca=1)
+        base = s.liquidar([r], [], "faro", nodos, MODELOS, epoca=1)
+        self.assertEqual(out3["cuenta"], base["cuenta"])              # sin marca, como si nadie la hubiera verificado

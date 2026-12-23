@@ -451,14 +451,21 @@ def entrantes(rsi_dir: Path, reg: dict, epoca: int, conf: dict | None = None) ->
 
 # ---------- entrenamiento federado (nint_rsi_federado): solo con conf "federado_dir" ----------
 
-def federado_cerrar(rsi_dir: Path, conf: dict, epoca: int) -> list:
+def federado_cerrar(rsi_dir: Path, conf: dict, epoca: int, pronto: bool = False) -> list:
+    """Cierra la ronda abierta en una renovación anterior. pronto (22 dic, cada 5 min desde el coordinador): la cierra
+    antes de la renovación siguiente si ya tiene "federado_deltas_pronto" deltas (por defecto 3, para que el filtro de
+    normas tenga mayoría)."""
     d = conf.get("federado_dir")
     if not d or not (Path(d) / "ronda.json").exists():
         return []
     try:
         import nint_rsi_federado as F
         r = json.loads((Path(d) / "ronda.json").read_text())
-        if epoca <= int(r.get("ronda", 0)):
+        if pronto:
+            dd = Path(d) / "deltas" / str(r.get("ronda"))
+            if len(list(dd.glob("*.npz")) if dd.is_dir() else []) < int(conf.get("federado_deltas_pronto", 3)):
+                return []
+        elif epoca <= int(r.get("ronda", 0)):
             return []
         (rsi_dir / "entrantes").mkdir(exist_ok=True)
         return [F.combinar_ronda(Path(d), rsi_dir / "entrantes", Path(r["gguf"]["ruta"]))]
@@ -538,6 +545,7 @@ def adaptador_reciente(rsi_dir: Path, reg: dict) -> dict:
 # del modelo nuevo con TODAS las lecciones y entra como aspirante con la misma regla: si encuentra menos
 # fallos que el campeón (modelo viejo + su LoRA), se descarta y se sigue con el viejo.
 PERDIDAS_PARA_SUBIR, RAM_LOCAL_GB = 2, 2.5
+REINTENTO_CAMPEON = 3   # campeón que no llega a escribir: escribe el respaldo y se le vuelve a probar 1 de cada 3 renovaciones
 CONF_PRESTA = Path("/etc/nint-presta.json")
 
 
@@ -712,6 +720,27 @@ def subir_a(reg: dict, conf: dict) -> dict | None:
     return bs[i + 1] if cabe(bs[i + 1], conf)[0] else None
 
 
+def respaldo(rsi_dir: Path, reg: dict, conf: dict) -> dict | None:
+    """El mejor adaptador ENTRENADO de una base que cabe, para cuando el campeón no cabe (22 dic: el campeón era el 4B
+    solo, sin memoria prestada, y escribía el 1,7B sin entrenar aunque había adaptadores que le ganaban). Primero el que
+    fue campeón más recientemente (probado contra el base); si no hay, el último que llegó. Siempre con su fichero."""
+    vistos = [x for x in [reg.get("campeon")] + list(reversed(reg.get("historial") or []))
+              if x and x.get("sha256") and not str(x["sha256"]).startswith("base:")
+              and cabe(_entrada(conf, x.get("base")), conf)[0] and Path(_ruta(rsi_dir, x)).exists()]
+    probados = [x for x in vistos if x.get("estado") in ("campeon", "retirado") or x.get("campeon_desde") is not None]
+    return (probados or vistos or [None])[0]
+
+
+def base_que_entrena(rsi_dir: Path, reg: dict, conf: dict) -> dict:
+    """La base para la que se entrenan las lecciones: la del campeón si cabe; si no, la del respaldo (el atacante que
+    de verdad escribe sigue aprendiendo, en vez de apuntar las lecciones a un modelo que nadie puede entrenar ni correr)."""
+    b = _entrada(conf, base_actual(reg, conf))
+    if cabe(b, conf)[0] and not int(reg.get("fallos_campeon") or 0):
+        return b
+    r = respaldo(rsi_dir, reg, conf)
+    return _entrada(conf, r.get("base")) if r else bases(conf)[0]
+
+
 def plan(rsi_dir: Path, reg: dict, conf: dict) -> dict:
     """Lo que necesita nint_atacante --plan: quién escribe, con qué modelo base y qué adaptador."""
     def lado(a):
@@ -726,8 +755,22 @@ def plan(rsi_dir: Path, reg: dict, conf: dict) -> dict:
         return x if ok or not b.get("gguf") else None
     p = {"version": VERSION, "llama_server": conf.get("llama_server"), "gguf": conf.get("gguf"),
          "campeon": lado(reg["campeon"]), "aspirante": lado(reg["aspirante"])}
+    fc = int(reg.get("fallos_campeon") or 0)
+    if reg["campeon"] and p["campeon"] is not None and fc and fc % REINTENTO_CAMPEON:
+        # cabe sobre el papel, pero en sus últimas renovaciones no llegó a escribir (se pasa del tiempo con la memoria
+        # prestada): escribe el respaldo, y cada REINTENTO_CAMPEON renovaciones se vuelve a probar el campeón
+        p["campeon"] = None
     if reg["campeon"] and p["campeon"] is None:
-        p["aviso_campeon"] = "el campeón no cabe ahora (sin memoria prestada): esta renovación escribe el modelo pequeño"
+        r = respaldo(rsi_dir, reg, conf)
+        p["campeon"] = lado(r) if r else None
+        p["respaldo"] = bool(p["campeon"])
+        p["aviso_campeon"] = ("el campeón no cabe ahora (sin memoria prestada): escribe el mejor adaptador entrenado que cabe, "
+                              f"{r['sha256'][:8]}" if p["campeon"] else
+                              "el campeón no cabe ahora (sin memoria prestada) y no hay adaptador entrenado: escribe el modelo pequeño")
+    if p["campeon"] and p["aspirante"] and p["aspirante"]["base"] != p["campeon"]["base"]:
+        # un solo llama-server por renovación: un aspirante de otra base no puede turnarse con el que escribe
+        p["aspirante"] = None
+        p["aviso"] = "el aspirante es de otra base que el que escribe; esta renovación escribe solo el campeón"
     if reg["aspirante"] and p["aspirante"] is None:
         p["aviso"] = "el aspirante no cabe ahora; esta renovación escribe solo el campeón"
     return p
@@ -747,6 +790,15 @@ def ciclo(base: Path, epoca: int, conf: dict) -> dict:
     avisos = []
     stats = medir(base)
     origen = origenes(base)
+    lp = reg.pop("ultimo_plan", None)
+    if lp and lp.get("quien") == "campeon" and reg["campeon"]:
+        if any(o.get("adaptador") == lp.get("sha256") and o.get("epoca", -1) >= int(lp["epoca"]) for o in origen.values()):
+            reg["fallos_campeon"] = 0
+        else:                                   # le tocaba escribir y no salió ningún texto suyo (tiempo, memoria…)
+            reg["fallos_campeon"] = int(reg.get("fallos_campeon") or 0) + 1
+            avisos.append({"campeon_sin_escribir": lp.get("sha256"), "seguidas": reg["fallos_campeon"]})
+    elif lp and lp.get("quien") == "respaldo":
+        reg["fallos_campeon"] = int(reg.get("fallos_campeon") or 0) + 1   # avanza el turno del próximo reintento
     # 4. ¿terminó la prueba del aspirante? (empezó en desde_epoca; cada llamada aquí es una renovación)
     asp = reg["aspirante"]
     if asp and asp.get("desde_epoca") is not None:
@@ -774,6 +826,8 @@ def ciclo(base: Path, epoca: int, conf: dict) -> dict:
                        if o.get("adaptador") == asp["sha256"] and o.get("epoca", -1) >= asp["desde_epoca"])
         if asp["rondas"] >= int(conf.get("rondas_sin_textos", RONDAS_SIN_TEXTOS)) and not (escritos or ta["textos"]):
             v = "sin_textos"           # no escribe nada (sin memoria, llama-server caído…): deja la plaza, sin derrota
+        if v == "gana" and not escritos:
+            v = "espera"               # 22 dic: nadie gana la plaza con textos que no escribió él (el 4B «ganó» sin escribir)
         asp["ultima_comparacion"] = {"epoca": epoca, "campeon": tc, "aspirante": ta, "veredicto": v}
         if v == "sin_textos":
             reg["historial"].append(dict(asp, estado="sin_textos", hasta_epoca=epoca))
@@ -837,7 +891,7 @@ def ciclo(base: Path, epoca: int, conf: dict) -> dict:
     lista += de_fuera
     nueva = None if reg["aspirante"] else subir_a(reg, conf)
     reciente = adaptador_reciente(rsi_dir, reg)
-    destino = nueva or _entrada(conf, base_actual(reg, conf))
+    destino = nueva or base_que_entrena(rsi_dir, reg, conf)
     if nueva:
         avisos.append({"subir_base": nueva["modelo"]})
     reg["lecciones"] = {"n": len(lista), "externas": len(de_fuera), "sha256": escribir_lecciones(lista, rsi_dir / "lecciones.jsonl"),
@@ -868,14 +922,16 @@ def ciclo(base: Path, epoca: int, conf: dict) -> dict:
         if causa and alertar(conf, reg, causa, json.dumps(a, ensure_ascii=False)[:500], ahora, epoca,
                                 movil=causa in ALERTAS_MOVIL):
             a["alertado"] = True
+    p = plan(rsi_dir, reg, conf) if (reg["campeon"] or reg["aspirante"]) else {}
+    if p.get("campeon"):
+        reg["ultimo_plan"] = {"epoca": epoca, "quien": "respaldo" if p.get("respaldo") else "campeon",
+                              "sha256": p["campeon"]["sha256"]}
     tmp = f.with_suffix(".tmp")
     tmp.write_text(json.dumps(reg, indent=1, ensure_ascii=False))
     tmp.replace(f)
     for a in avisos:
         print(json.dumps({"rsi": a}, ensure_ascii=False))
-    if not (reg["campeon"] or reg["aspirante"]):
-        return {}
-    return plan(rsi_dir, reg, conf)
+    return p
 
 
 def main():

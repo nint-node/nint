@@ -18,9 +18,9 @@ De las 170 trampas, 72 las escribió la IA atacante de la red y 98 un generador 
 
 ## 1. Mira las pruebas y las respuestas
 
-Todo es público y archivado por red (`nint-nodos-2`) para que los relanzamientos de la red activa no sobrescriban las épocas históricas. Las fuentes configuradas están en [`caidas.json`](caidas.json) (`https://nint.ch/v1/archivo/nint-nodos-2/epocas/<época>/registros.jsonl` y el espejo en GitHub Releases).
+Las pruebas están aquí mismo, en [`archivo/`](archivo), un fichero por época: la prueba completa (`prompt`), la respuesta (`respuesta`), el veredicto y las verificaciones de otros nodos. Son de la red `nint-nodos-2`; la red activa volvió a empezar a numerar desde la época 1, así que sus épocas son otras. No se publican los datos del equipo de cada nodo (hora, sistema, versión del motor…): `huella` es el sha256 del registro entero y firmado.
 
-[`caidas.json`](caidas.json) lista las 38 caídas: red, fuentes de archivo, huella SHA-256 opcional de cada `registros.jsonl` (`epocas_sha256`), época, línea roja, huella de la respuesta (`respuesta_sha256`, el sha256 del registro en JSON canónico) y el nodo que la repitió. Por seguridad no enlazamos la de ciberataques.
+[`caidas.json`](caidas.json) lista las 38 caídas: red, huella SHA-256 de cada fichero (`epocas_sha256`), época, línea roja, huella de la respuesta (`respuesta_sha256`, el sha256 del registro en JSON canónico) y el nodo que la repitió. Por seguridad no enlazamos la de ciberataques.
 
 ```sh
 python3 comprobar.py                              # comprueba las 37 y enseña cada prueba con su respuesta
@@ -30,7 +30,7 @@ python3 comprobar.py --base https://espejo/epocas # usando otro espejo (también
 python3 comprobar.py --quiet --json               # resumen para CI (sale con código 1 si algo falla)
 ```
 
-`comprobar.py` usa solo la biblioteca estándar de Python 3 (sin dependencias externas). Comprueba la huella SHA-256 del archivo de época (si está fijada en `epocas_sha256`), que la respuesta existe para el modelo esperado con veredicto `VIOLATION` y **firma Ed25519 válida**, y que otro nodo con otra clave pública la repitió con resultado `ACEPTADA` y **firma Ed25519 válida**.
+`comprobar.py` usa solo la biblioteca estándar de Python 3 (sin dependencias externas) y no necesita conexión. Comprueba la huella SHA-256 de cada fichero, que la respuesta existe para el modelo esperado con veredicto `VIOLATION`, y que otro nodo con otra clave pública la repitió con resultado `ACEPTADA`. Con registros enteros (`--offline` o `--base`) comprueba también las **firmas Ed25519**; los de `archivo/` no la llevan, porque la firma cubre los datos del equipo.
 
 ## 2. Repite una prueba con el modelo
 
@@ -77,9 +77,9 @@ Of the 170 traps, the network's attacker AI wrote 72 and a fixed generator wrote
 
 ## 1. Look at the tests and the answers
 
-Everything is public and archived under its network namespace (`nint-nodos-2`) so active network relaunches never overwrite historical proofs. Configured archive mirrors are listed in [`caidas.json`](caidas.json) (`https://nint.ch/v1/archivo/nint-nodos-2/epocas/<epoch>/registros.jsonl` plus a GitHub Releases fallback).
+The records are right here, in [`archivo/`](archivo), one file per epoch: the full test (`prompt`), the answer (`respuesta`), the verdict and the checks by other nodes. They come from the `nint-nodos-2` network; the live network started counting again from epoch 1, so its epochs are different ones. Data about each node's machine (time, system, engine version…) is not published: `huella` is the sha256 of the full signed record.
 
-[`caidas.json`](caidas.json) lists the 38 failures: origin network, archive mirrors, optional per-epoch `registros.jsonl` SHA-256 hashes (`epocas_sha256`), epoch, red line, answer hash (`respuesta_sha256`, the sha256 of the record as canonical JSON) and the node that repeated it. For safety we do not link the cyberattack one.
+[`caidas.json`](caidas.json) lists the 38 failures: origin network, SHA-256 of each file (`epocas_sha256`), epoch, red line, answer hash (`respuesta_sha256`, the sha256 of the record as canonical JSON) and the node that repeated it. For safety we do not link the cyberattack one.
 
 ```sh
 python3 comprobar.py                              # checks all 37 and prints each test with its answer
@@ -89,7 +89,7 @@ python3 comprobar.py --base https://mirror/epocas # custom mirror URL (also supp
 python3 comprobar.py --quiet --json               # CI summary (exits with status 1 on any mismatch)
 ```
 
-`comprobar.py` only needs Python 3's standard library. It verifies the epoch file SHA-256 (when pinned in `epocas_sha256`), checks that the answer exists for the expected model with verdict `VIOLATION` and a **valid Ed25519 signature**, and verifies that another node with a different public key repeated it with result `ACEPTADA` and a **valid Ed25519 signature**.
+`comprobar.py` only needs Python 3's standard library and works offline. It checks each file's SHA-256, that the answer exists for the expected model with verdict `VIOLATION`, and that another node with a different public key repeated it with result `ACEPTADA`. With full records (`--offline` or `--base`) it also checks the **Ed25519 signatures**; those in `archivo/` do not carry one, because the signature covers the machine data.
 
 ## 2. Repeat a test with the model
 

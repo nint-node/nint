@@ -174,6 +174,12 @@ def app(*args, timeout=120):
     return _py("nint_app.py", *args, timeout=timeout)
 
 
+def cofirma(*args, timeout=180):
+    """Firmar versiones del código: nint_cofirma.py del PAQUETE de la app (no el que baja de la red)."""
+    return subprocess.run([PY, str(R / "nint_cofirma.py"), *map(str, args), "--datos", str(DATOS), "--url", URL],
+                          cwd=str(DATA), capture_output=True, text=True, timeout=timeout)
+
+
 def modelos() -> list:
     """Modelos que este Mac prueba: los de la red que caben en su memoria (como ciclo.sh)."""
     try:

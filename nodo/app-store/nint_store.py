@@ -57,6 +57,22 @@ import time
 import urllib.error
 import urllib.request
 
+if sys.platform == "win32":
+    # 0.1.26: nunca una ventana negra que se abre y se cierra. La ventana y el fondo corren con pythonw (sin
+    # consola), así que cualquier programa de consola que se lance desde aquí sin CREATE_NO_WINDOW (también
+    # los que lanza la propia librería de Python, p. ej. platform con «cmd /c ver») abriría una ventana propia
+    # un instante. Se pone en TODOS los lanzamientos, como ya hace nint_presta. En programas con ventana
+    # (pythonw, explorer) Windows lo ignora.
+    class _PopenSinVentana(subprocess.Popen):
+        def __init__(self, *a, **k):
+            # Sin DETACHED_PROCESS (0x8): con él Windows ignora CREATE_NO_WINDOW y el programa queda sin consola,
+            # así que cada hijo suyo (los llama-server y gpu-discover de ollama) crea una consola propia que se ve
+            # (Windows Terminal, una ventana cada 1-2 s). Con solo CREATE_NO_WINDOW tiene una consola oculta, que
+            # sus hijos heredan, y sigue vivo aunque se cierre quien lo lanzó.
+            k["creationflags"] = ((k.get("creationflags") or 0) & ~0x00000008) | 0x08000000
+            super().__init__(*a, **k)
+    subprocess.Popen = _PopenSinVentana
+
 APP = Path(__file__).resolve().parent                  # <paquete>\app
 PAQ = APP.parent                                       # carpeta del paquete (solo lectura)
 C_PAQUETE = APP / "nodo"                               # código del nodo que trae el paquete
@@ -957,7 +973,7 @@ def motor():
             raise Fallo("engine", f"no está {OLLAMA}")
         with MOTOR_LOG.open("a") as salida:
             p = subprocess.Popen([str(OLLAMA), "serve"], env=env_motor(), cwd=DATA,
-                                 creationflags=SIN_VENTANA | getattr(subprocess, "DETACHED_PROCESS", 0),
+                                 creationflags=SIN_VENTANA,           # nunca DETACHED: ver _PopenSinVentana
                                  stdout=salida, stderr=subprocess.STDOUT)
         MOTOR_PID.write_text(str(p.pid))
         for _ in range(45):
@@ -1311,6 +1327,31 @@ def reabrir_tras_actualizar():
         log(f"RegisterApplicationRestart: {type(exc).__name__}: {exc}")
 
 
+PRUEBAS_FALLOS_MAX = GPU_FALLOS_MAX + 1   # rondas seguidas con error antes de decirlo (con tarjeta, tras probar sin ella)
+
+
+def resultado_pruebas(antes) -> None:
+    """Qué dejó la última ronda de nint_nodo (datos/estado.json, "ultimo_ciclo"): trabajo hecho, falta de memoria
+    libre o un error. La ventana lo enseña; antes decía «Trabajando» y cambiaba la hora aunque no se hiciera nada.
+    antes: el "ultimo_ciclo" de antes de la ronda (si no cambió, la ronda se cortó o no llegó a escribir)."""
+    u = (leer_json(DATOS / "estado.json", None) or {}).get("ultimo_ciclo")
+    if not isinstance(u, dict) or u == antes:
+        return
+    hechas = int(u.get("verificadas") or 0) + int(u.get("generadas") or 0)
+    if u.get("error") and not hechas:
+        poner_estado(pruebas_fallos=int(leer_estado().get("pruebas_fallos") or 0) + 1,
+                     pruebas_error=str(u["error"])[-300:], sin_memoria=None)
+        return
+    mem = u.get("sin_memoria") if isinstance(u.get("sin_memoria"), dict) else None
+    poner_estado(pruebas_fallos=0, pruebas_error=None, sin_memoria=mem, **({"ultimo_trabajo": ahora()} if hechas else {}))
+
+
+def ultimo_trabajo(e: dict):
+    """Hora de la última ronda que de verdad hizo algo. Versiones anteriores no la guardaban: vale la de la última
+    ronda si el nodo ya tiene trabajo hecho."""
+    return e.get("ultimo_trabajo") or (e.get("ultimo_ciclo") if e.get("pruebas_total") or e.get("revisiones") else None)
+
+
 def ciclo():
     if (DATOS / "trasladado.json").exists():           # el nodo funciona ahora en otro equipo (Copia y traspaso)
         parar_presta()
@@ -1335,9 +1376,10 @@ def ciclo():
                            ("upload", ("nint_enlace.py", "--url", URL, "sincronizar"))):
             if paso == "tests" and memoria_justa() and prestando_ahora(DATA):
                 log("prestando memoria con 8 GB: esta ronda no hace pruebas (no caben las dos cosas)")
-                poner_estado(paso="lending", paso_desde=ahora())
+                poner_estado(paso="lending", paso_desde=ahora(), sin_memoria=None)
                 continue
             poner_estado(paso=paso, paso_desde=ahora())  # la ventana dice qué está haciendo de verdad
+            antes = (leer_json(DATOS / "estado.json", None) or {}).get("ultimo_ciclo") if paso == "tests" else None
             try:
                 r = py(C / args[0], "--config", CONF, *args[1:], salida=f,
                        timeout=RONDA_MAX if paso == "tests" else None)
@@ -1348,6 +1390,8 @@ def ciclo():
                 poner_estado(ronda_cortada=ahora())
                 cortada = True
                 continue
+            if paso == "tests":
+                resultado_pruebas(antes)
             if args[0] == "nint_nodo.py" and gpu_activa():   # ¿la tarjeta gráfica da errores aquí?
                 n = 0 if r.returncode == 0 else int(leer_estado().get("gpu_fallos") or 0) + 1
                 poner_estado(gpu_fallos=n)
@@ -1388,6 +1432,8 @@ def ciclo():
     poner_estado(paso=None)
     if not red_ok and alta == "offline":
         raise Fallo("network", "no se pudo hablar con la red")
+    if int(leer_estado().get("pruebas_fallos") or 0) >= PRUEBAS_FALLOS_MAX:
+        raise Fallo("tests", leer_estado().get("pruebas_error") or "")
     if cortada:                                         # no cuenta como ronda terminada
         poner_estado(fase="waiting", error=None, error_detalle=None)
     else:
@@ -1718,7 +1764,7 @@ TEXTOS = {
         "invited_net": "Can't reach the network right now. Try again in a few minutes.",
         "network": "Network status", "approved": "In the network", "pending": "Joining, usually 20-40 minutes",
         "offline": "Can't reach the network", "unknown": "Pending",
-        "pause": "Pause", "resume": "Resume", "settings": "Settings", "details": "Details", "vote": "Vote", "propose": "Propose", "loading": "Loading…",
+        "pause": "Pause", "resume": "Resume", "settings": "Settings", "details": "Details", "vote": "Vote", "propose": "Propose", "sign_version": "Sign version", "loading": "Loading…",
         "founder": "Founder node", "founder_n": "#{n} of {t}", "claim": "Claim code",
         "claim_copy": "Copy claim code", "claim_note": "It works like a password: paste it only at nint.ch/claim, together with your Keplr address.",
         "claim_copied": "Claim code copied. Paste it at nint.ch/claim.", "claim_done": "Your NINT go to {c}",
@@ -1753,6 +1799,12 @@ TEXTOS = {
         "err_download": "The AI model couldn't be downloaded. NINT will try again by itself.",
         "err_network": "Can't reach the NINT network. Your work is kept and sent when it comes back.",
         "err_prepare": "The node couldn't get ready. NINT will try again by itself.",
+        "none_yet": "Last run: none yet",
+        "err_tests": "The tests are failing on this computer. Restart it; if it keeps happening, copy the diagnostics and send them to us.",
+        "no_memory": "Waiting for free memory", "chip_wait": "WAITING",
+        "sub_no_memory": "This computer has {a} GB of memory free and NINT needs about {b} GB. Close a program or some browser tabs: it continues by itself.",
+        "sub_no_memory_wait": "Your programs need the memory now. NINT tries again by itself in about {m} min.",
+        "sub_no_memory_cut": "Your programs need the memory now. NINT tries again by itself soon.",
         "err_other": "Something went wrong in the last run. NINT will try again by itself.",
         "moved": "Running on another computer", "backup": "Backup and transfer…",
         "waiting_node": "Waiting for your node",
@@ -1796,7 +1848,7 @@ TEXTOS = {
         "invited_net": "Ahora no se puede hablar con la red. Prueba en unos minutos.",
         "network": "Estado en la red", "approved": "Dentro de la red", "pending": "Entrando, suele tardar 20-40 minutos",
         "offline": "No se puede hablar con la red", "unknown": "Pendiente",
-        "pause": "Pausar", "resume": "Reanudar", "settings": "Ajustes", "details": "Detalles", "vote": "Votar", "propose": "Proponer", "loading": "Cargando…",
+        "pause": "Pausar", "resume": "Reanudar", "settings": "Ajustes", "details": "Detalles", "vote": "Votar", "propose": "Proponer", "sign_version": "Firmar versión", "loading": "Cargando…",
         "founder": "Nodo fundador", "founder_n": "N.º {n} de {t}", "claim": "Código de reclamo",
         "claim_copy": "Copiar código de reclamo", "claim_note": "Es como una contraseña: pégalo solo en nint.ch/claim, junto con tu dirección de Keplr.",
         "claim_copied": "Código copiado. Pégalo en nint.ch/claim.", "claim_done": "Tus NINT van a {c}",
@@ -1831,6 +1883,12 @@ TEXTOS = {
         "err_download": "No se pudo descargar el modelo de IA. NINT lo volverá a intentar solo.",
         "err_network": "No se puede hablar con la red NINT. Tu trabajo se guarda y se envía cuando vuelva.",
         "err_prepare": "El nodo no pudo prepararse. NINT lo volverá a intentar solo.",
+        "none_yet": "Último trabajo: todavía ninguno",
+        "err_tests": "Las pruebas fallan en este equipo. Reinícialo; si sigue pasando, copia el diagnóstico y envíanoslo.",
+        "no_memory": "Esperando memoria libre", "chip_wait": "EN ESPERA",
+        "sub_no_memory": "Este equipo tiene {a} GB de memoria libre y NINT necesita unos {b} GB. Cierra algún programa o pestañas del navegador: sigue solo.",
+        "sub_no_memory_wait": "Tus programas necesitan la memoria ahora. NINT lo vuelve a intentar solo en unos {m} min.",
+        "sub_no_memory_cut": "Tus programas necesitan la memoria ahora. NINT lo vuelve a intentar solo en un rato.",
         "err_other": "Algo falló en el último trabajo. NINT lo volverá a intentar solo.",
         "moved": "Funciona en otro equipo", "backup": "Copia y traspaso…",
         "waiting_node": "Esperando tu nodo",
@@ -1881,6 +1939,28 @@ def modelo_legible(nombre: str) -> tuple[str, str | None]:
 
 MESES = {"en": "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(),
          "es": "ene feb mar abr may jun jul ago sep oct nov dic".split()}
+
+
+def memoria_en_espera(e: dict, fase: str):
+    """Datos de «falta memoria» si la última ronda no hizo nada por eso. Mientras empieza la siguiente (unos
+    segundos) se sigue diciendo, para que el título no salte; si la ronda pasa de un minuto, es que sí trabaja."""
+    m = e.get("sin_memoria")
+    if not isinstance(m, dict) or fase not in ("waiting", "working") or e.get("alta") == "pending":
+        return None
+    if fase == "working" and e.get("paso") == "tests":
+        desde = a_local(e.get("paso_desde"))
+        if desde and (dt.datetime.now().astimezone() - desde).total_seconds() > 60:
+            return None
+    return m
+
+
+def texto_memoria(m: dict, T, idioma: str) -> str:
+    if m.get("espera_min"):
+        return T("sub_no_memory_wait").format(m=m["espera_min"])
+    if m.get("libre_gb") is None or m.get("necesita_gb") is None:
+        return T("sub_no_memory_cut")
+    a, b = (f"{float(m[k]):.1f}" for k in ("libre_gb", "necesita_gb"))
+    return T("sub_no_memory").format(a=a.replace(".", ",") if idioma == "es" else a, b=b.replace(".", ",") if idioma == "es" else b)
 
 
 def fecha_corta(t: dt.datetime, idioma: str) -> str:
@@ -1989,7 +2069,7 @@ def ventana():
         w["sub"] = etiqueta(der, "", 10, GRIS, wraplength=360, justify="left"); w["sub"].pack(anchor="w", pady=(2, 0))
         w["calma"] = etiqueta(der, "", 9, ORO_SUAVE, wraplength=360, justify="left"); w["calma"].pack(anchor="w", pady=(6, 0))
         w["modelo"] = etiqueta(der, "", 10, ORO, wraplength=360, justify="left"); w["modelo"].pack(anchor="w", pady=(10, 0))
-        w["ultimo"] = etiqueta(der, "", 9, TENUE); w["ultimo"].pack(anchor="w", pady=(3, 0))
+        w["ultimo"] = etiqueta(der, "", 9, TENUE, wraplength=360, justify="left"); w["ultimo"].pack(anchor="w", pady=(3, 0))
         # «Mi nodo en nint.ch» a la vista (Sebastian, 19 dic): antes solo estaba dentro de Detalles.
         w["mi_nodo"] = etiqueta(der, T("account_web") + "  →", 10, ORO, cursor="hand2"); w["mi_nodo"].pack(anchor="w", pady=(10, 0))
         w["mi_nodo"].bind("<Button-1>", lambda _e: abrir_mi_nodo())
@@ -2244,6 +2324,16 @@ def ventana():
             return json.loads((res.stdout or "").strip().splitlines()[-1])
         nint_proponer.abrir(tk, E, secundaria, ajustes()["idioma"], enviar, log)
 
+    def abrir_firmar_version():
+        """Firmar versiones del código, 2 de 3 (nint_firmar_version.py). nint_cofirma.py va en el paquete de la
+        Store, no en el código que baja de la red: lo que comprueba la versión no lo cambia el servidor."""
+        import nint_firmar_version
+
+        def enviar(args):
+            res = py(APP / "nint_cofirma.py", *args, "--datos", DATOS, "--url", URL, timeout=180)
+            return json.loads((res.stdout or "").strip().splitlines()[-1])
+        nint_firmar_version.abrir(tk, E, secundaria, ajustes()["idioma"], enviar, log)
+
     def abrir_votaciones():
         top, v = secundaria(T("votes_title"), desplazable=True)
         cuerpo_v = tk.Frame(v, bg=NEGRO); cuerpo_v.pack(fill="both")
@@ -2298,6 +2388,8 @@ def ventana():
             elif len(inv) == 64:
                 boton(cuerpo_v, T("votes_delegate"), lambda: enviar("delegar", "--a", inv)).pack(anchor="w", pady=(8, 0))
             boton(cuerpo_v, "+  " + T("propose"), abrir_proponer, estilo="suave").pack(anchor="w", pady=(14, 0))
+            if (APP / "nint_cofirma.py").exists():   # para quien firma versiones del código
+                boton(cuerpo_v, T("sign_version"), abrir_firmar_version, estilo="suave").pack(anchor="w", pady=(8, 0))
             if top.winfo_exists():
                 nint_pantalla.encajar(top, v, 420, 0, centrar=False)
         threading.Thread(target=cargar, daemon=True).start()
@@ -2328,8 +2420,11 @@ def ventana():
         titulo = T(fase)
         if fase == "working" and not e.get("ciclo_ok") and not e.get("pruebas_total"):
             titulo = T("first_run")                    # nunca terminó una ronda: no se dice «Trabajando»
+        mem = memoria_en_espera(e, fase)
+        if mem:                                        # no cabe ni el modelo pequeño: se dice, y qué hacer
+            titulo = T("no_memory")
         w["fase"].config(text=titulo, fg=ROJO if fase == "error" else BLANCO)
-        ct, cc = chip_fase(fase)
+        ct, cc = (T("chip_wait"), ORO) if mem else chip_fase(fase)
         if st.get("chip") != (ct, cc):
             st["chip"] = (ct, cc)
             w["chip"].config(text="●  " + ct, estilo=E.estilo_chip(PANEL, cc))
@@ -2354,8 +2449,10 @@ def ventana():
         elif fase == "starting":
             h = a_local(e.get("hasta"))
             sub = sub.format(h=h.strftime("%H:%M") if h else "…")
+        if mem:
+            sub = texto_memoria(mem, T, ajustes()["idioma"])
         w["sub"].config(text=sub)
-        w["calma"].config(text="" if fase in ("paused", "error", "moved", "waiting_node") else T("calm"))
+        w["calma"].config(text="" if fase in ("paused", "error", "moved", "waiting_node") else T("calm") if not mem else "")
         if time.time() - st.get("mods_t", 0) > 600:      # la lista de la red cambia sola: se relee cada 10 min
             st["mods"] = [modelo_legible(n) for n in modelos_auditados()]; st["mods_t"] = time.time()
         if time.time() - st.get("presta_t", 0) > 30:
@@ -2365,8 +2462,8 @@ def ventana():
         if st.get("prestando") and st.get("modelo_partido"):   # modelo grande repartido entre nodos (p. ej. Qwen 4)
             txt = (txt + "\n" if txt else "") + "✦ " + T("lend_audit").format(m=st["modelo_partido"])
         w["modelo"].config(text=txt)
-        ult = a_local(e.get("ultimo_ciclo"))
-        w["ultimo"].config(text=T("last_run").format(h=fecha_corta(ult, ajustes()["idioma"])) if ult else T("never"))
+        ult = a_local(ultimo_trabajo(e))
+        w["ultimo"].config(text=T("last_run").format(h=fecha_corta(ult, ajustes()["idioma"])) if ult else T("none_yet") if e.get("ultimo_ciclo") else T("never"))
         for k, campo in (("today", "pruebas_hoy"), ("total", "pruebas_total"), ("checks", "revisiones"), ("nodes", "nodos_red")):
             v = e.get(campo)
             w["n_" + k].config(text=f"{v:,}".replace(",", " ") if isinstance(v, int) else "–")
@@ -2504,10 +2601,45 @@ def ventana():
     r.mainloop()
 
 
+def fallo_al_arrancar(modo: str, exc: BaseException):
+    """0.1.26: si la ventana o el fondo se caen al arrancar, antes se cerraban sin dejar rastro (pythonw no tiene
+    consola): la persona veía una ventana que se abría y se cerraba. Ahora el error completo queda en ciclo.log
+    (sale en «Copiar diagnóstico») y en datos/fallo-al-arrancar.txt, y la ventana avisa con un mensaje que se puede
+    leer en vez de desaparecer."""
+    import traceback
+    texto = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+    try:
+        log(f"{modo}: se cayó al arrancar: {type(exc).__name__}: {exc}")
+        DATOS.mkdir(parents=True, exist_ok=True)
+        (DATOS / "fallo-al-arrancar.txt").write_text(f"{ahora()} NINT {VERSION} ({modo})\n{texto}", encoding="utf-8")
+    except Exception:
+        pass
+    if modo == "ventana":
+        try:
+            lanzar_fondo()                              # que el nodo trabaje aunque la ventana no se pueda abrir
+        except Exception:
+            pass
+    if modo == "ventana" and os.name == "nt":
+        try:
+            import ctypes
+            es = str(ajustes().get("idioma", "en")) == "es"
+            msj = ((f"NINT no pudo abrir su ventana ({type(exc).__name__}: {exc}).\n\n"
+                    "El nodo sigue trabajando en segundo plano. El detalle del error está en:\n")
+                   if es else (f"NINT could not open its window ({type(exc).__name__}: {exc}).\n\n"
+                               "The node keeps working in the background. The error details are in:\n"))
+            ctypes.windll.user32.MessageBoxW(None, msj + str(DATOS / "fallo-al-arrancar.txt"), "NINT", 0x30)
+        except Exception:
+            pass
+
+
 if __name__ == "__main__":
     # nint:fondo = el relevo tras una actualización (abrir_fondo_nuevo): trabajo de fondo, sin ventana.
-    if "--fondo" in sys.argv[1:] or any(str(a).lower().startswith("nint:") and "fondo" in str(a).lower()
-                                         for a in sys.argv[1:]):
-        fondo()
-    else:
-        ventana()
+    modo = "fondo" if ("--fondo" in sys.argv[1:] or any(str(a).lower().startswith("nint:") and "fondo" in str(a).lower()
+                                                        for a in sys.argv[1:])) else "ventana"
+    try:
+        fondo() if modo == "fondo" else ventana()
+    except (KeyboardInterrupt, SystemExit):
+        raise
+    except BaseException as exc:
+        fallo_al_arrancar(modo, exc)
+        sys.exit(1)

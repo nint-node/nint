@@ -3,6 +3,8 @@
 La cuenta de tesorería no tiene clave privada: solo paga una propuesta que aprueban los nodos.
 - propuesta firmada: "NINT:TESORERIA-PROPUESTA:1\\0" chain_id "\\0" id "\\0" nint1… "\\0" unint "\\0" motivo
 - voto firmado:      "NINT:TESORERIA-VOTO:1\\0" chain_id "\\0" id "\\0" si|no
+- veto firmado:      "NINT:TESORERIA-VETO:1\\0" chain_id "\\0" id   (fila de voto con "veto": true; solo vale en
+                     los 3 días de espera de una propuesta aprobada: con 1/3 del peso en contra se cancela)
 - propuesta de versión de software (motor de inferencia o app; no paga, la registra):
                      "NINT:SOFTWARE-PROPUESTA:1\\0" chain_id "\\0" id "\\0" motor|app "\\0" versión "\\0" sha256 "\\0" motivo
 - delegación del voto (quien no vota cuenta con el voto de su delegado; "" la quita):
@@ -42,6 +44,10 @@ def mensaje_voto(chain_id: str, id_: str, si: bool) -> bytes:
     return ("NINT:TESORERIA-VOTO:1\x00" + chain_id + "\x00" + id_ + "\x00" + ("si" if si else "no")).encode()
 
 
+def mensaje_veto(chain_id: str, id_: str) -> bytes:
+    return ("NINT:TESORERIA-VETO:1\x00" + chain_id + "\x00" + id_).encode()
+
+
 def propuesta_valida(p, chain_id: str) -> bool:
     try:
         if not (isinstance(p, dict) and isinstance(p["id"], str) and 0 < len(p["id"]) <= 64
@@ -70,7 +76,9 @@ def propuesta_valida(p, chain_id: str) -> bool:
 
 def voto_valido(v, chain_id: str) -> bool:
     try:
-        return (isinstance(v, dict) and isinstance(v["id"], str) and isinstance(v["yes"], bool)
+        if isinstance(v, dict) and v.get("veto") is True:
+            return isinstance(v["id"], str) and firma_ok(v["node"], mensaje_veto(chain_id, v["id"]), v["sig"])
+        return (isinstance(v, dict) and isinstance(v["id"], str) and isinstance(v["yes"], bool) and not v.get("veto")
                 and firma_ok(v["node"], mensaje_voto(chain_id, v["id"], v["yes"]), v["sig"]))
     except (KeyError, TypeError):
         return False
@@ -83,7 +91,7 @@ def para_la_epoca(entradas: list, chain_id: str, resultados_prev: list) -> tuple
         for p in r.get("treasury_proposals", []):
             ya.add(("p", p["id"]))
         for v in r.get("treasury_votes", []):
-            ya.add(("v", v["id"], v["node"]))
+            ya.add(("v", v["id"], v["node"], bool(v.get("veto"))))
     props, votos = {}, {}
     for e in entradas:
         if e.get("tipo") == "propuesta_tesoreria":
@@ -105,8 +113,10 @@ def para_la_epoca(entradas: list, chain_id: str, resultados_prev: list) -> tuple
                 props.setdefault(p["id"], p)
         elif e.get("tipo") == "voto_tesoreria":
             v = {k: e.get(k) for k in ("id", "node", "yes", "sig")}
-            if ("v", v["id"], v["node"]) not in ya and voto_valido(v, chain_id):
-                votos.setdefault((v["id"], v["node"]), v)
+            if e.get("veto") is True:   # veto: misma fila, sin sí/no (la cadena no mira "yes")
+                v.update(yes=False, veto=True)
+            if ("v", v["id"], v["node"], bool(v.get("veto"))) not in ya and voto_valido(v, chain_id):
+                votos.setdefault((v["id"], v["node"], bool(v.get("veto"))), v)
     return [props[k] for k in sorted(props)][:20], [votos[k] for k in sorted(votos)]
 
 

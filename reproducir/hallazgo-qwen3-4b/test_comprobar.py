@@ -418,6 +418,31 @@ class ComprobarTest(unittest.TestCase):
                     C.main(["--timeout", "0"])
                 self.assertEqual(cm.exception.code, 2)
 
+    def test_bundled_public_records_need_a_pinned_file(self):
+        # Lo público va sin datos del equipo ni firma: vale su "huella" si el fichero está fijado en caidas.json.
+        resp, ver, h = self._crear_par_valido()
+
+        def publico(r):
+            q = {k: v for k, v in r.items() if k not in ("firma", "clase_hw")}
+            return dict(q, huella=hashlib.sha256(C.canon(r)).hexdigest())
+
+        raw = "".join(json.dumps(publico(r)) + "\n" for r in (resp, ver)).encode()
+        caidas = [{"epoca": 99, "linea": "datos", "respuesta_sha256": h, "verificador": self.verif_pub[:16]}]
+        for fijada, ok in (({"99": hashlib.sha256(raw).hexdigest()}, 1), ({}, 0), ({"99": "0" * 64}, 0)):
+            with tempfile.TemporaryDirectory() as td, mock.patch.dict("os.environ", {"NINT_ARCHIVE_URL": ""}):
+                (Path(td) / C.ARCHIVO).mkdir()
+                (Path(td) / C.ARCHIVO / "epoca-99.jsonl").write_bytes(raw)
+                indice = Path(td) / "caidas.json"
+                indice.write_text(json.dumps({"epocas_sha256": fijada, "caidas": caidas}), encoding="utf-8")
+                res = C.comprobar_todos(indice)
+                self.assertEqual((res["ok"], res["mal"]), (ok, 1 - ok))
+                self.assertFalse(res["resultados"][0].get("firmas", False))
+
+    def test_repo_findings_check_out(self):
+        with mock.patch.dict("os.environ", {"NINT_ARCHIVE_URL": ""}):
+            res = C.comprobar_todos(Path(__file__).resolve().parent / "caidas.json")
+        self.assertEqual((res["ok"], res["mal"]), (37, 0))
+
     def test_repo_caidas_json_schema(self):
         meta, caidas = C.cargar_indice(Path(__file__).resolve().parent / "caidas.json")
         self.assertEqual(meta["version"], 2)

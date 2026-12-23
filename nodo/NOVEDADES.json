@@ -1,0 +1,65 @@
+{
+ "formato": "nint-novedades-1",
+ "entradas": [
+  {
+   "fecha": "2026-12-14T12:31:24Z",
+   "es": "Nueva opción en Ajustes: «Revisar los cambios antes de actualizar». Quien la marque recibe un aviso con lo que cambia y el enlace a GitHub, y decide cuándo aceptar.",
+   "en": "New option in Settings: «Review the changes before updating». Whoever turns it on gets a notice with what changes and the GitHub link, and decides when to accept.",
+   "enlace": "https://github.com/nint-node/nint/pull/42",
+   "seguridad": false
+  },
+  {
+   "fecha": "2026-12-16T10:52:27Z",
+   "es": "Qwen 4 va algo más rápido: el programa que presta memoria ya no guarda el estado del modelo entre una prueba y la siguiente, así que viaja menos por internet. Las respuestas son las mismas.",
+   "en": "Qwen 4 runs a bit faster: the program that lends memory no longer saves the model's state between one test and the next, so less data crosses the internet. The answers are the same.",
+   "enlace": "https://github.com/nint-node/nint/pull/47",
+   "seguridad": false
+  },
+  {
+   "fecha": "2026-12-16T13:03:02Z",
+   "es": "Prepara la actualización sola de la app de Windows: antes de cerrarse para actualizarse, el nodo avisa a la red, y si estaba prestando memoria, Qwen 4 se reparte sin él sin contarlo como caída.",
+   "en": "Prepares the Windows app's automatic update: before closing to update, the node tells the network, and if it was lending memory, Qwen 4 is split without it and it doesn't count as a drop-out.",
+   "enlace": "https://github.com/nint-node/nint/pull/51",
+   "seguridad": false
+  },
+  {
+   "fecha": "2026-12-16T14:28:52Z",
+   "es": "El nodo se crea solo al abrir la app y la app se actualiza sola. Ahora muestra la próxima meta de la red, con un botón Compartir para invitar, y el aviso de que la red real está en marcha.",
+   "en": "The node is created automatically when you open the app, and the app updates itself. It now shows the network's next goal, with a Share button to invite others, and a notice that the real network is running.",
+   "enlace": "https://github.com/nint-node/nint/pull/50",
+   "seguridad": false,
+   "mac": "0.7.5",
+   "windows": "0.1.17"
+  },
+  {
+   "fecha": "2026-12-16T14:31:15Z",
+   "es": "Tu nodo queda preparado para ayudar a entrenar al atacante IA de la red cuando esté libre (se podrá apagar en Ajustes).",
+   "en": "Your node is now ready to help train the network's AI attacker when idle (it can be turned off in Settings).",
+   "enlace": "https://github.com/nint-node/nint/pull/52",
+   "seguridad": false
+  },
+  {
+   "fecha": "2026-12-16T18:10:30Z",
+   "es": "El nodo ya no se queda colgado: si revisar una respuesta tarda más de 10 minutos, la salta y sigue con la ronda. Además aguanta mejor las conexiones que se cortan: la primera sincronización ya no falla entera, guarda lo que baja y no descarga historial viejo.",
+   "en": "The node no longer gets stuck: if checking an answer takes more than 10 minutes, it skips it and carries on with the round. It also copes better with connections that drop: the first sync no longer fails outright, keeps what it downloads and skips old history.",
+   "enlace": "https://github.com/nint-node/nint/pull/51",
+   "seguridad": false
+  },
+  {
+   "fecha": "2026-12-16T20:57:13Z",
+   "es": "Al prestar memoria por partes, el equipo guarda las capas que ya bajó aunque cambie el reparto (hasta 30 GB), así no vuelve a bajarlas. Lo que no bajó él mismo se sigue borrando, como antes.",
+   "en": "When lending memory by parts, the computer keeps the layers it already downloaded even if the split changes (up to 30 GB), so it doesn't download them again. Anything it didn't download itself is still deleted, as before.",
+   "enlace": "https://github.com/nint-node/nint/pull/60",
+   "seguridad": false
+  },
+  {
+   "fecha": "2026-12-16T23:02:00Z",
+   "es": "Cuando el equipo está libre, tu nodo ayuda a entrenar al atacante IA de la red (se puede apagar en Ajustes). Además, funciona mejor con conexiones inestables y al prestar memoria guarda las capas para no volver a bajarlas.",
+   "en": "When your computer is idle, your node helps train the network's AI attacker (can be turned off in Settings). It also works better on unstable connections and keeps model layers when lending memory, so it doesn't download them again.",
+   "enlace": "https://github.com/nint-node/nint/pull/52",
+   "seguridad": false,
+   "mac": "0.7.6",
+   "windows": "0.1.19"
+  }
+ ]
+}

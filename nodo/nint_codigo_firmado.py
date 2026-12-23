@@ -9,6 +9,15 @@ las apps; un servidor tomado no puede fabricar una firma válida.
 Formato de SHA256SUMS.firma (JSON):
     {"formato": "nint-codigo-1", "serie": <entero>, "fecha": "<ISO>", "sumas_sha256": "<hex>", "firma": "<base64>"}
 La firma cubre el texto  b"NINT-CODIGO-1\\n<serie>\\n<sumas_sha256>\\n".
+
+Varias firmas (M de N, para que publicar código no dependa de una sola persona ni de un solo equipo):
+    ..., "firmas": [{"llave": "<hex>", "firma": "<base64>"}, ...]
+Cada persona con llave de código firma el MISMO texto (misma serie, misma lista). El nodo suma el peso de las
+llaves distintas de LLAVES_PUBLICAS con firma válida y exige al menos UMBRAL. La llave histórica pesa 2
+(PESO_HISTORICA) y las demás 1: con UMBRAL 2 publica Sebastian solo, o dos de las otras juntas (23 dic,
+decisión de Sebastian: no frenar las mejoras y que su Mac deje de ser imprescindible). El campo "firma" de siempre se sigue
+rellenando con la firma de la llave histórica (LLAVE_HISTORICA), para que las apps que aún llevan el
+verificador viejo (una sola llave) sigan aceptando el código mientras se actualizan.
 "serie" sube siempre (es la hora unix de la firma): el nodo guarda la última que aceptó y rechaza una
 más vieja, para que nadie pueda volver a servir una versión antigua ya firmada (vuelta atrás).
 
@@ -18,7 +27,9 @@ Uso desde otros módulos:
 
 Uso a mano (equipo de quien publica):
     python3 nint_codigo_firmado.py crear-llave  [--llave RUTA]          una sola vez
-    python3 nint_codigo_firmado.py firmar SHA256SUMS [--llave RUTA]     escribe SHA256SUMS.firma al lado
+    python3 nint_codigo_firmado.py firmar SHA256SUMS [--llave RUTA]     escribe (o completa) SHA256SUMS.firma
+    python3 nint_codigo_firmado.py estado SHA256SUMS                    quién firmó ya y cuántas faltan
+    python3 nint_codigo_firmado.py revisar SHA256SUMS --repo nint/nodo  qué ficheros no son iguales a los de GitHub
     python3 nint_codigo_firmado.py verificar SHA256SUMS [SHA256SUMS.firma]
 """
 import argparse
@@ -32,10 +43,15 @@ import sys
 import time
 
 FORMATO = "nint-codigo-1"
-# Llaves públicas aceptadas (hex, 32 bytes). Más de una solo para cambiar de llave sin cortar la red.
+# Llaves públicas de quienes pueden firmar código (hex, 32 bytes), cada una en manos de una persona distinta.
+LLAVE_HISTORICA = "d0f72fcacfe3c2ead5dd6936174b206074ae6e2cf7e5c38c9d4f995a3c5c1b91"
 LLAVES_PUBLICAS = (
-    "d0f72fcacfe3c2ead5dd6936174b206074ae6e2cf7e5c38c9d4f995a3c5c1b91",
+    LLAVE_HISTORICA,
 )
+# Peso que hace falta (suma de las llaves distintas que firmaron). La histórica pesa PESO_HISTORICA y cada una
+# de las demás 1: con 2 basta la histórica sola o dos de las otras juntas (Miguel y Liv con el Mac apagado).
+UMBRAL = 2
+PESO_HISTORICA = 2
 LLAVE_POR_DEFECTO = Path.home() / "Library" / "NINT-firma" / "codigo" / "llave-codigo.pem"
 
 
@@ -137,15 +153,48 @@ def _verificar_firma(pub_hex: str, firma: bytes, msg: bytes) -> bool:
         return False
 
 
-def comprobar(sumas: bytes, firma_json: bytes, llaves=None) -> int:
-    """Devuelve la serie si SHA256SUMS y su firma valen; si no, lanza FirmaInvalida. No mira la vuelta atrás."""
-    llaves = [k for k in (llaves or LLAVES_PUBLICAS) if len(k) == 64]
+def _firmas(f: dict) -> list:
+    """[(llave_hex, firma_bytes)] del fichero: las de "firmas" y, aparte, la de siempre ("firma", sin llave)."""
+    out = []
+    for x in f.get("firmas") or []:
+        try:
+            out.append((str(x["llave"]).lower(), base64.b64decode(x["firma"], validate=True)))
+        except Exception:
+            continue
+    if f.get("firma"):
+        out.append((None, base64.b64decode(f["firma"], validate=True)))
+    return out
+
+
+def llaves_validas(f: dict, llaves) -> set:
+    """Llaves de la lista `llaves` con una firma válida en el fichero de firmas `f` (ya leído)."""
+    msg = mensaje(int(f["serie"]), f["sumas_sha256"])
+    buenas = set()
+    for llave, firma in _firmas(f):
+        candidatas = [llave] if llave else llaves
+        for k in candidatas:
+            if k in llaves and k not in buenas and _verificar_firma(k, firma, msg):
+                buenas.add(k)
+                break
+    return buenas
+
+
+def peso(llaves) -> int:
+    """Peso de un conjunto de llaves que firmaron: la histórica cuenta PESO_HISTORICA, las demás 1."""
+    return sum(PESO_HISTORICA if k == LLAVE_HISTORICA else 1 for k in set(llaves))
+
+
+def comprobar(sumas: bytes, firma_json: bytes, llaves=None, umbral=None) -> int:
+    """Devuelve la serie si SHA256SUMS y sus firmas valen; si no, lanza FirmaInvalida. No mira la vuelta atrás.
+    Valen si las llaves distintas de `llaves` que la firmaron suman al menos `umbral` (ver peso)."""
+    llaves = [k.lower() for k in (llaves or LLAVES_PUBLICAS) if len(k) == 64]
+    umbral = int(umbral if umbral is not None else (UMBRAL if llaves == [k.lower() for k in LLAVES_PUBLICAS] else 1))
     if not llaves:
         raise FirmaInvalida("esta app no lleva llave pública de código")
     try:
         f = json.loads(firma_json)
         serie = int(f["serie"])
-        firma = base64.b64decode(f["firma"], validate=True)
+        _firmas(f)
     except Exception as ex:
         raise FirmaInvalida(f"SHA256SUMS.firma ilegible: {ex}")
     if f.get("formato") != FORMATO:
@@ -153,15 +202,19 @@ def comprobar(sumas: bytes, firma_json: bytes, llaves=None) -> int:
     h = hashlib.sha256(sumas).hexdigest()
     if f.get("sumas_sha256") != h:
         raise FirmaInvalida("la firma es de otra lista de huellas")
-    if not any(_verificar_firma(k, firma, mensaje(serie, h)) for k in llaves):
+    buenas = llaves_validas(f, llaves)
+    n = peso(buenas)
+    if not buenas:
         raise FirmaInvalida("firma no válida")
+    if n < umbral:
+        raise FirmaInvalida(f"faltan firmas: peso {n} de {umbral} necesario")
     return serie
 
 
-def sumas_firmadas(sumas: bytes, firma_json: bytes, estado: Path | None = None, llaves=None) -> dict:
+def sumas_firmadas(sumas: bytes, firma_json: bytes, estado: Path | None = None, llaves=None, umbral=None) -> dict:
     """{fichero: sha256} de un SHA256SUMS bien firmado y no más viejo que el último aceptado (estado).
     Guarda la serie nueva en `estado` (si se da). Lanza FirmaInvalida si algo no cuadra."""
-    serie = comprobar(sumas, firma_json, llaves)
+    serie = comprobar(sumas, firma_json, llaves, umbral)
     if estado is not None:
         try:
             antes = int(Path(estado).read_text().split()[0])
@@ -215,22 +268,65 @@ def llave_publica(ruta: Path) -> str:
 
 
 def firmar(sumas_path: Path, ruta_llave: Path, serie: int | None = None) -> Path:
+    """Firma SHA256SUMS con la llave de `ruta_llave` y escribe (o completa) SHA256SUMS.firma al lado.
+    Si ya hay un SHA256SUMS.firma de ESTA misma lista, se añade la firma a las que tiene (misma serie): así
+    firman una tras otra las personas con llave, cada una en su equipo. Si es de otra lista, se empieza de cero."""
     from cryptography.hazmat.primitives import serialization
     k = serialization.load_pem_private_key(Path(ruta_llave).read_bytes(), password=None)
     datos = Path(sumas_path).read_bytes()
-    leer = leer_sumas(datos)
-    if not leer:
+    if not leer_sumas(datos):
         raise SystemExit("SHA256SUMS vacío o ilegible")
     h = hashlib.sha256(datos).hexdigest()
-    serie = int(serie or time.time())
-    f = {"formato": FORMATO, "serie": serie,
-         "fecha": dt.datetime.fromtimestamp(serie, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-         "sumas_sha256": h, "firma": base64.b64encode(k.sign(mensaje(serie, h))).decode()}
     salida = Path(str(sumas_path) + ".firma")
-    salida.write_text(json.dumps(f, indent=1) + "\n")
+    f = None
+    if salida.exists():
+        try:
+            f = json.loads(salida.read_text())
+            if f.get("formato") != FORMATO or f.get("sumas_sha256") != h or (serie and int(f["serie"]) != int(serie)):
+                f = None
+        except Exception:
+            f = None
+    if f is None:
+        serie = int(serie or time.time())
+        f = {"formato": FORMATO, "serie": serie,
+             "fecha": dt.datetime.fromtimestamp(serie, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+             "sumas_sha256": h, "firmas": []}
+    serie = int(f["serie"])
     pub = llave_publica(ruta_llave)
-    comprobar(datos, salida.read_bytes(), [pub])
+    firma = base64.b64encode(k.sign(mensaje(serie, h))).decode()
+    f["firmas"] = [x for x in f.get("firmas") or [] if str(x.get("llave", "")).lower() != pub] + [{"llave": pub, "firma": firma}]
+    if pub == LLAVE_HISTORICA or "firma" not in f:
+        f["firma"] = firma       # el campo de siempre: lo leen las apps con el verificador viejo (una llave)
+    salida.write_text(json.dumps(f, indent=1) + "\n")
+    comprobar(datos, salida.read_bytes(), [pub], 1)
     return salida
+
+
+def estado_firmas(sumas: bytes, firma_json: bytes, llaves=None, umbral=None) -> dict:
+    """Quién ha firmado ya y cuántas faltan (para quien publica)."""
+    llaves = [k.lower() for k in (llaves or LLAVES_PUBLICAS)]
+    umbral = int(umbral or UMBRAL)
+    f = json.loads(firma_json)
+    if f.get("sumas_sha256") != hashlib.sha256(sumas).hexdigest():
+        return {"ok": False, "motivo": "la firma es de otra lista de huellas", "firmadas": [], "faltan": umbral}
+    buenas = llaves_validas(f, llaves)
+    return {"ok": peso(buenas) >= umbral, "serie": int(f["serie"]), "firmadas": sorted(buenas),
+            "faltan": max(0, umbral - peso(buenas)), "umbral": umbral}
+
+
+def revisar(sumas: bytes, carpetas) -> dict:
+    """Compara cada fichero de SHA256SUMS con el mismo fichero de una copia del código público (p. ej. la carpeta
+    nodo/ y nodo/app-mac/ de GitHub). Quien firma solo debe firmar si todo lo que es código sale "igual"."""
+    out = {"igual": [], "distinto": [], "no_esta": []}
+    for nombre, h in sorted(leer_sumas(sumas).items()):
+        ruta = next((Path(c) / nombre for c in carpetas if (Path(c) / nombre).is_file()), None)
+        if ruta is None:
+            out["no_esta"].append(nombre)
+        elif hashlib.sha256(ruta.read_bytes()).hexdigest() == h:
+            out["igual"].append(nombre)
+        else:
+            out["distinto"].append(nombre)
+    return out
 
 
 def main():
@@ -239,6 +335,10 @@ def main():
     c = sub.add_parser("crear-llave"); c.add_argument("--llave", type=Path, default=LLAVE_POR_DEFECTO)
     p = sub.add_parser("publica"); p.add_argument("--llave", type=Path, default=LLAVE_POR_DEFECTO)
     f = sub.add_parser("firmar"); f.add_argument("sumas", type=Path); f.add_argument("--llave", type=Path, default=LLAVE_POR_DEFECTO)
+    e = sub.add_parser("estado", help="quién ha firmado ya y cuántas firmas faltan")
+    e.add_argument("sumas", type=Path); e.add_argument("firma", type=Path, nargs="?")
+    r = sub.add_parser("revisar", help="compara SHA256SUMS con una copia del código de GitHub antes de firmar")
+    r.add_argument("sumas", type=Path); r.add_argument("--repo", type=Path, nargs="+", required=True)
     v = sub.add_parser("verificar"); v.add_argument("sumas", type=Path); v.add_argument("firma", type=Path, nargs="?")
     v.add_argument("--estado", type=Path, help="fichero con la última serie aceptada (no se acepta una más vieja)")
     a = ap.parse_args()
@@ -248,7 +348,13 @@ def main():
         print(llave_publica(a.llave))
     elif a.orden == "firmar":
         s = firmar(a.sumas, a.llave)
-        print(json.dumps({"firma": str(s), "serie": json.loads(s.read_text())["serie"]}))
+        st = estado_firmas(a.sumas.read_bytes(), s.read_bytes())
+        print(json.dumps({"firma": str(s), "serie": st.get("serie"), "firmadas": len(st["firmadas"]), "faltan": st["faltan"]}))
+    elif a.orden == "revisar":
+        print(json.dumps(revisar(a.sumas.read_bytes(), a.repo), ensure_ascii=False, indent=1))
+    elif a.orden == "estado":
+        firma = a.firma or Path(str(a.sumas) + ".firma")
+        print(json.dumps(estado_firmas(a.sumas.read_bytes(), firma.read_bytes()), ensure_ascii=False))
     else:
         firma = a.firma or Path(str(a.sumas) + ".firma")
         try:

@@ -30,6 +30,8 @@ firmado por la clave del nodo, y cada nodo y cada firmante vuelve a comprobar la
   POST /v1/trabajo                   {"id","refund":nint1…,"minimo"}: un laboratorio registra un trabajo
   GET  /v1/trabajo/<id>?refund=nint1…   la caja (dirección sin clave) donde pagar ese trabajo
   GET  /v1/generador                 estado del generador de pruebas de las últimas épocas (faro + historia)
+  GET  /v1/codigo/pendiente          versión del código lista para firmar (nint_publicar.py) y la publicada
+  POST /v1/codigo/firma              {"llave","firma","serie","sumas_sha256"}: firma de una llave de código (nint_cofirma.py)
   POST /v1/tesoreria                 propuesta o voto de tesorería firmado por un nodo admitido
   GET  /v1/tesoreria                 propuestas que ya entraron en alguna época liquidada
   POST /v1/delegacion                {"tipo":"delegacion","node","delegado","hora","sig"}: quién vota por mí si no voto
@@ -48,6 +50,9 @@ firmado por la clave del nodo, y cada nodo y cada firmante vuelve a comprobar la
   POST /v1/traspaso                  {"id","copia"}: copia cifrada de un nodo que espera a su equipo nuevo (1 hora)
   GET  /v1/traspaso/<id>             la entrega una sola vez y la borra
 
+Quién ve qué: con "privacidad": "encendido", los registros enteros solo van a los nodos y al comité, y el resto ve la versión
+limpia, sin datos del equipo (nint_privado.py).
+
 Uso: nint_buzon.py --conf /var/lib/nint-buzon/buzon.json
 buzon.json: {"puerto", "red": red.json, "nodos": nodos.json, "modelos": modelos.json,
              "datos": dir propio, "fuentes": {"servidor": dir, "mac": dir}}
@@ -60,10 +65,12 @@ from urllib.parse import urlparse, parse_qs
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from nint_nodo import canon, firma_valida   # noqa: E402
+import nint_privado   # noqa: E402
 
 MAX_CUERPO = 2 * 1024 * 1024
 MAX_PENDIENTES = 2000
 VOTACION_EPOCAS = 168      # = VotingEpochs de nint-cosmos/treasury_gov.go
+TOPE_VOTO_DESDE = 168   # época desde la que la cadena recorta cada cuenta al 21 % del peso (y acepta vetos)
 ACTIVO_EPOCAS = 24         # un invitado «sigue trabajando» si recibió algo en las últimas 24 épocas (un día)
 POR_MINUTO = 600           # peticiones por IP y minuto
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
@@ -174,6 +181,7 @@ class Buzon:
             if HEX64.match(f.stem) and t.get("equipo"):
                 self.traslados[f.stem] = t
         self.cerrojo = threading.Lock()
+        self.privado = nint_privado.Privado(conf, self.datos)
         self._cerrojo_hallazgos = threading.Lock()
         self.vistos = set()
         for f in (self.datos / "publico").rglob("*.jsonl"):
@@ -376,6 +384,8 @@ class Buzon:
             ok = te.propuesta_valida(fila, cid)
         elif d.get("tipo") == "voto_tesoreria":
             fila = {k: d.get(k) for k in ("tipo", "id", "node", "yes", "sig")}
+            if d.get("veto") is True:   # veto durante la espera de una propuesta aprobada
+                fila.update(yes=False, veto=True)
             ok = te.voto_valido(fila, cid)
         else:
             return 400, {"error": "tipo desconocido"}
@@ -406,6 +416,19 @@ class Buzon:
         return 200, {"estado": "registrado", "caja": cl.caja(fila["id"], fila["refund"]),
                      "nota": "paga a la caja desde cualquier cartera; si no se hace en 30 días, se devuelve"}
 
+    def publicados(self) -> set:
+        """Nombres de la lista firmada que se sirve hoy (los publica nint_publicar desde GitHub): se pueden bajar
+        aunque no estén en DISTRIBUIDOS, porque cada nodo comprueba su huella firmada."""
+        import nint_codigo_firmado as F
+        f = Path(self.conf.get("archivos", "/nonexistent")) / "SHA256SUMS"
+        try:
+            clave = f.stat().st_mtime
+        except OSError:
+            return set()
+        if getattr(self, "_publicados", (None,))[0] != clave:
+            self._publicados = (clave, set(F.leer_sumas(f.read_bytes())))
+        return self._publicados[1]
+
     def propuestas(self) -> dict:
         ep = self.epocas()
         hechas = sorted((int(x.name) for x in ep.iterdir() if x.name.isdigit() and (x / "LIQUIDADA").exists())) if ep else []
@@ -417,7 +440,8 @@ class Buzon:
                                                                  "generator_hash", "software", "software_version",
                                                                  "software_hash") if k in p}, epoca=r["epoch"]))
             for v in r.get("treasury_votes", []):
-                votos.setdefault(v["id"], {"si": 0, "no": 0})["si" if v["yes"] else "no"] += 1
+                if not v.get("veto"):
+                    votos.setdefault(v["id"], {"si": 0, "no": 0})["si" if v["yes"] else "no"] += 1
         return {"chain_id": self.red()["chain_id"], "propuestas": props, "votos_por_nodo": votos,
                 "nota": "lo que cuenta es el peso de voto; la cadena decide al acabar la semana"}
 
@@ -682,15 +706,20 @@ class Buzon:
         votos = {}
         for r in res:
             for v in r.get("treasury_votes", []):
-                votos.setdefault(v["id"], {}).setdefault(v["node"], v["yes"])
+                if not v.get("veto"):
+                    votos.setdefault(v["id"], {}).setdefault(v["node"], v["yes"])
         # votos aún sin época (los que acaban de llegar al buzón)
         import nint_tesoreria as te
         cid = self.red()["chain_id"]
         for f in (self.datos / "tesoreria").glob("*.json"):
             e = leer_json(f, {}) or {}
-            if e.get("tipo") == "voto_tesoreria" and te.voto_valido({k: e.get(k) for k in ("id", "node", "yes", "sig")}, cid):
+            if e.get("tipo") == "voto_tesoreria" and not e.get("veto") and \
+                    te.voto_valido({k: e.get(k) for k in ("id", "node", "yes", "sig")}, cid):
                 votos.setdefault(e["id"], {}).setdefault(e["node"], e["yes"])
         pesos, cuenta_de, exacto = self.pesos_voto()
+        if ultima >= TOPE_VOTO_DESDE:   # tope del 21 % por cuenta (cadena: VoteCapFromEpoch)
+            lim = sum(pesos.values()) * 21 // 100
+            pesos = {c: min(w, lim) for c, w in pesos.items()}
         delegs = {k: v["delegado"] for k, v in self.delegaciones_en_cadena(res).items() if v["delegado"]}
         cuenta = lambda n: cuenta_de.get(n, n)
         total = sum(pesos.values()) or 1
@@ -897,7 +926,7 @@ class Buzon:
             return 410, {"error": "caducado"}
         return 200, {"copia": copia}
 
-    def registros(self, cuerpo: bytes, equipo: str = "") -> tuple[int, dict]:
+    def registros(self, cuerpo: bytes, equipo: str = "", ip: str = "") -> tuple[int, dict]:
         red = self.red()
         nodos = red["nodos"]
         ok, malos, repetidos, otro_equipo = 0, 0, 0, 0
@@ -930,9 +959,10 @@ class Buzon:
             h = hashlib.sha256(linea.encode()).hexdigest()
             if h in self.vistos:
                 repetidos += 1; continue
-            lineas.append((k, h, linea))
+            lineas.append((k, h, linea, k in nodos and nint_privado.reciente(r.get("hora"))))
         with self.cerrojo:
-            for k, h, linea in lineas:
+            permiso = False
+            for k, h, linea, fresca in lineas:
                 if h in self.vistos:
                     repetidos += 1; continue
                 d = self.datos / "publico" / k[:16]
@@ -940,6 +970,9 @@ class Buzon:
                 with (d / f"{hoy}.jsonl").open("a", encoding="utf-8") as fh:
                     fh.write(linea + "\n")
                 self.vistos.add(h); ok += 1
+                permiso = permiso or fresca
+        if permiso:   # trabajo nuevo firmado por un nodo: desde esa dirección se pueden leer los registros enteros
+            self.privado.apuntar(ip)
         if otro_equipo and not (ok or malos or repetidos):
             return 409, {"error": "este nodo funciona ahora en otro equipo", "trasladado": True}
         return 200, {"guardados": ok, "rechazados": malos, "repetidos": repetidos, "otro_equipo": otro_equipo}
@@ -965,6 +998,13 @@ def manejador(b: Buzon):
             self.end_headers()
             self.wfile.write(datos)
 
+        def acceso(self, que: str) -> str:
+            ip = ip_cliente(self)
+            directo = ip == "127.0.0.1" and not self.headers.get("X-Forwarded-For")
+            return b.privado.acceso(que, lambda: b.privado.quien(
+                ip, directo, self.headers.get("X-NINT-Permiso", ""), urlparse(self.path).path, b.red()["nodos"],
+                leer_json(Path(b.conf["red"]), {}).get("committee", [])))
+
         def log_message(self, fmt, *args):
             sys.stderr.write("%s %s\n" % (self.address_string(), fmt % args))
 
@@ -978,18 +1018,26 @@ def manejador(b: Buzon):
             if (len(partes) == 1 and partes[0] in atajos) or (len(partes) == 2 and partes[0] == "archivos"):
                 nombre = atajos.get(partes[0], partes[-1])
                 carpeta = Path(b.conf.get("archivos", "/nonexistent"))
-                if nombre in DISTRIBUIDOS and (carpeta / nombre).is_file():
+                if (nombre in DISTRIBUIDOS or nombre in b.publicados()) and (carpeta / nombre).is_file():
                     return self.responder(200, crudo=(carpeta / nombre).read_bytes())
                 return self.responder(404, {"error": "no existe"})
             if partes == ["v1", "red"]:
                 return self.responder(200, b.red())
+            if partes == ["v1", "codigo", "pendiente"] and b.conf.get("codigo"):
+                import nint_publicar
+                return self.responder(200, nint_publicar.pendiente(b.conf))
             if partes[:2] == ["v1", "epocas"] and b.epocas() is not None:
                 ep = b.epocas()
                 if len(partes) == 2:
                     nums = sorted((int(x.name) for x in ep.iterdir() if x.name.isdigit()))[-50:]
                     return self.responder(200, {str(n): sorted(f.name for f in (ep / str(n)).iterdir() if f.name in EPOCA_FICHEROS) for n in nums})
                 if len(partes) == 4 and partes[2].isdigit() and partes[3] in EPOCA_FICHEROS and (ep / partes[2] / partes[3]).is_file():
-                    return self.responder(200, crudo=(ep / partes[2] / partes[3]).read_bytes())
+                    f = ep / partes[2] / partes[3]
+                    if partes[3] in nint_privado.SOLO_COMITE and self.acceso("comite") == "no":
+                        return self.responder(403, {"error": "solo para el comité que firma las épocas"})
+                    if partes[3] == "registros.jsonl" and self.acceso("epoca") == "limpio":
+                        return self.responder(200, crudo=b.privado.epoca_limpia(f))
+                    return self.responder(200, crudo=f.read_bytes())
                 return self.responder(404, {"error": "no existe"})
             if len(partes) == 3 and partes[:2] == ["v1", "alta"]:
                 return self.responder(200, b.estado_alta(partes[2]))
@@ -1027,6 +1075,8 @@ def manejador(b: Buzon):
             if partes == ["v1", "tesoreria"]:
                 return self.responder(200, b.propuestas())
             if len(partes) in (3, 4) and partes[:2] == ["v1", "registros"]:
+                if self.acceso("registros") == "no":
+                    return self.responder(403, {"error": "solo para nodos de la red; lo público está en /v1/epocas"})
                 d = b.carpeta(partes[2])
                 if d is None or not d.is_dir():
                     return self.responder(404, {"error": "no existe"})
@@ -1077,6 +1127,14 @@ def manejador(b: Buzon):
                 except ValueError:
                     return self.responder(400, {"error": "JSON no válido"})
                 return self.responder(*b.trabajo(d if isinstance(d, dict) else {}))
+            if self.path == "/v1/codigo/firma" and b.conf.get("codigo"):
+                try:
+                    d = json.loads(cuerpo)
+                except ValueError:
+                    return self.responder(400, {"error": "JSON no válido"})
+                import nint_publicar
+                with b.cerrojo:
+                    return self.responder(*nint_publicar.recibir_firma(b.conf, d if isinstance(d, dict) else {}))
             if self.path == "/v1/tesoreria":
                 try:
                     d = json.loads(cuerpo)
@@ -1105,7 +1163,7 @@ def manejador(b: Buzon):
                 d = d if isinstance(d, dict) else {}
                 return self.responder(*(b.traslado(d) if self.path == "/v1/traslado" else b.traspaso(d)))
             if self.path == "/v1/registros":
-                return self.responder(*b.registros(cuerpo, self.headers.get("X-NINT-Equipo", "")))
+                return self.responder(*b.registros(cuerpo, self.headers.get("X-NINT-Equipo", ""), ip_cliente(self)))
             self.responder(404, {"error": "ruta desconocida"})
     return H
 

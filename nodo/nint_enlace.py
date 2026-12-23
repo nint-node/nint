@@ -14,18 +14,19 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from nint_nodo import cargar_clave, firmar, publica, firma_valida   # noqa: E402
+from nint_nodo import _descarga, cargar_clave, firmar, permiso_lectura, publica, firma_valida   # noqa: E402
 
 
 AJENOS_DIAS = 3   # días de trabajo ajeno que baja un nodo nuevo (las revisiones son de las últimas épocas)
 
 
 def ficha(cfg: dict, d: Path) -> dict:
-    """Qué equipo es: solo números y el tipo de máquina, sin nombres ni rutas. Así la red sabe si puede ayudar con un
-    modelo grande antes de que suba su primer trabajo."""
-    from nint_nodo import _presta, _ram_total, disco_gb
+    """Qué equipo es: memoria, sitio en el disco y el tipo de máquina, sin nombres ni rutas. Así la red sabe si puede
+    ayudar con un modelo grande antes de que suba su primer trabajo."""
+    from nint_nodo import _presta, equipo_publico
+    e = equipo_publico(d)
     pr = _presta(cfg, d).get("presta") or {}
-    return {"ram_gb": round(_ram_total() or 0, 1), "disco_libre_gb": float(disco_gb(d) or 0), "clase": str(cfg.get("clase_hw", ""))[:64],
+    return {"ram_gb": e.get("ram_gb", 0), "disco_libre_gb": e.get("disco_gb", 0), "clase": str(cfg.get("clase_hw", ""))[:64],
             "presta": {"rpc": pr.get("rpc") is True, "llama": pr.get("llama") is True}}
 
 
@@ -42,12 +43,16 @@ def marca_actualizar(f: Path | None) -> dict:
     return {}
 
 
-def mandar_ficha(cfg: dict, d: Path, url: str, clave, mia: str, cada: float = 3500, marca: Path | None = None) -> bool:
-    """Como mucho una vez por hora. Con la marca «actualizando», enseguida (y otra vez cada 5 minutos mientras siga).
+def mandar_ficha(cfg: dict, d: Path, url: str, clave, mia: str, cada: float = 1200, marca: Path | None = None) -> bool:
+    """Cada 20 minutos: es la señal de que el equipo sigue ahí (los registros solo dicen el día, y nint_reparto cuenta
+    con quien dio señal en la última media hora). Mientras baja su parte de un modelo, cada 5 minutos, y enseguida al
+    cambiar de estado. Con la marca «actualizando», enseguida (y otra vez cada 5 minutos mientras siga).
     Nunca rompe el ciclo: un buzón viejo contesta 404 y ya está."""
     try:
         f = d / "ficha.json"
         extra = marca_actualizar(marca)
+        baja = _descarga(d).get("descarga")
+        va = baja and [baja["modelo"], baja["estado"]]
         if extra:
             try:
                 antes = json.loads(f.read_text()).get("desde") if f.exists() else None
@@ -55,10 +60,18 @@ def mandar_ficha(cfg: dict, d: Path, url: str, clave, mia: str, cada: float = 35
                 antes = None
             if antes == extra["desde"] and 0 <= time.time() - f.stat().st_mtime < 300:
                 return False
-        elif f.exists() and 0 <= time.time() - f.stat().st_mtime < cada and "desde" not in f.read_text():
-            return False                              # (si la última llevaba la marca y ya no está, se manda enseguida)
-        f.write_text(json.dumps({"desde": extra["desde"]}) if extra else "{}")   # también si falla: no insistir en cada ciclo
-        fila = firmar(clave, {"tipo": "ficha", "clave_publica": mia, "equipo": ficha(cfg, d),
+        elif f.exists():
+            try:
+                antes = json.loads(f.read_text())
+            except ValueError:
+                antes = {}
+            if baja and baja["estado"] == "bajando":
+                cada = min(cada, 300)
+            # (si la última llevaba la marca y ya no está, o la descarga cambió de estado, se manda enseguida)
+            if 0 <= time.time() - f.stat().st_mtime < cada and "desde" not in antes and antes.get("va") == va:
+                return False
+        f.write_text(json.dumps({**({"desde": extra["desde"]} if extra else {}), **({"va": va} if va else {})}))   # también si falla: no insistir en cada ciclo
+        fila = firmar(clave, {"tipo": "ficha", "clave_publica": mia, "equipo": ficha(cfg, d), "descarga": baja,
                               "hora": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), **extra})
         pedir(url + "/v1/ficha", json.dumps(fila).encode(), timeout=20, cabeceras={"X-NINT-Equipo": equipo(d)})
         return True
@@ -327,7 +340,7 @@ def main():
     hoy = dt.datetime.now(dt.timezone.utc).date()
     for nombre, k in sorted(pares.items()):
         try:
-            lista = json.loads(pedir(url + f"/v1/registros/{nombre}/"))
+            lista = json.loads(pedir(url + f"/v1/registros/{nombre}/", cabeceras=permiso_lectura(clave, f"/v1/registros/{nombre}/")))
         except Exception:
             cortes += 1
             continue
@@ -347,7 +360,8 @@ def main():
             if tam <= pos:
                 continue
             try:
-                trozo = pedir(url + f"/v1/registros/{nombre}/{fichero}?desde={pos}", timeout=300)
+                ruta = f"/v1/registros/{nombre}/{fichero}"
+                trozo = pedir(url + f"{ruta}?desde={pos}", timeout=300, cabeceras=permiso_lectura(clave, ruta))
             except Exception:
                 cortes += 1        # se sigue con lo demás; lo que falte se baja en el próximo ciclo
                 break

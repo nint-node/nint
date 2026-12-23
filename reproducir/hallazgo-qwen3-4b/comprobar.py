@@ -2,10 +2,14 @@
 """Comprueba con los datos archivados de NINT las caídas de Qwen3 4B del hallazgo del 13 dic 2026.
 Checks, against archived NINT epoch data, the Qwen3 4B failures of the 13 Dec 2026 finding.
 
-Para cada caída de caidas.json lee registros.jsonl (desde fuentes archivadas por red o --offline) y comprueba:
-  1. si caidas.json fija epocas_sha256, que la huella SHA-256 del registros.jsonl coincide;
-  2. que existe una respuesta del modelo con esa huella canónica, veredicto VIOLATION y firma Ed25519 válida;
-  3. que otro nodo (otra clave pública) la repitió con resultado ACEPTADA y firma Ed25519 válida.
+Para cada caída de caidas.json lee su época (de la carpeta archivo/ de al lado, de --offline o de --base) y comprueba:
+  1. si caidas.json fija epocas_sha256, que la huella SHA-256 del fichero de la época coincide;
+  2. que existe una respuesta del modelo con esa huella y veredicto VIOLATION;
+  3. que otro nodo (otra clave pública) la repitió con resultado ACEPTADA;
+  4. que la firma Ed25519 de cada registro entero es válida. Los registros públicos van sin los datos del equipo
+     de cada nodo, así que no llevan firma: traen "huella", el sha256 del registro firmado, y solo se aceptan
+     si caidas.json fija la huella de su fichero. / Public records omit each node's machine data, so they carry
+     "huella" (sha256 of the full signed record) instead of a signature, and only count from a pinned file.
 Solo usa la biblioteca estándar de Python 3 (usa `cryptography` si está instalada).
 
 Uso / usage:
@@ -30,10 +34,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-DEFAULT_BASES = (
-    "https://nint.ch/v1/archivo/nint-nodos-2/epocas",
-    "https://github.com/nint-node/nint/releases/download/hallazgo-qwen3-4b-2026-12-13",
-)
+DEFAULT_BASES: tuple[str, ...] = ()
+ARCHIVO = "archivo"  # carpeta con las pruebas, junto a caidas.json / bundled records, next to caidas.json
 MAX_EPOCH_BYTES = 50 * 1024 * 1024  # 50 MiB safety cap per registros.jsonl
 
 _HEX64 = re.compile(r"^[0-9a-fA-F]{64}$")
@@ -174,6 +176,20 @@ def firma_registro_valida(reg: dict) -> bool:
         return False
     cuerpo = {k: v for k, v in reg.items() if k != "firma"}
     return verificar_ed25519(pub, sig, canon(cuerpo))
+
+
+def huella(reg: dict) -> str:
+    """sha256 del registro entero y firmado; el registro público la trae escrita en "huella"."""
+    if "firma" not in reg and isinstance(reg.get("huella"), str):
+        return reg["huella"].strip().lower()
+    return hashlib.sha256(canon(reg)).hexdigest()
+
+
+def autentico(reg: dict, epoca_fijada: bool) -> bool:
+    """Registro entero: firma válida. Registro público (sin firma): solo si su fichero está fijado en caidas.json."""
+    if "firma" in reg:
+        return firma_registro_valida(reg)
+    return epoca_fijada and bool(_HEX64.match(str(reg.get("huella") or "")))
 
 
 def cargar_indice(ruta: Path) -> tuple[dict, list[dict]]:
@@ -320,6 +336,10 @@ def comprobar_todos(
     if env_url and not bases:
         fuentes = [env_url] + [u for u in fuentes if u != env_url]
 
+    local = indice_path.parent / ARCHIVO
+    if offline is None and not bases and not env_url and local.is_dir():
+        offline = local
+
     modelo_esperado = meta.get("modelo")
     epocas_sha256 = meta.get("epocas_sha256") or {}
     cache: dict[int, tuple[list[dict], str, bool] | Exception] = {}
@@ -360,7 +380,7 @@ def comprobar_todos(
             continue
 
         resp = next(
-            (r for r in regs if r.get("tipo") == "respuesta" and hashlib.sha256(canon(r)).hexdigest() == h),
+            (r for r in regs if r.get("tipo") == "respuesta" and huella(r) == h),
             None,
         )
         if resp is None:
@@ -370,8 +390,7 @@ def comprobar_todos(
             continue
 
         resp_pub = _normalizar_clave(resp.get("clave_publica"))
-        resp_firma_ok = firma_registro_valida(resp)
-        if not resp_firma_ok:
+        if not autentico(resp, epoca_fijada):
             item["motivos"].append("firma Ed25519 de respuesta inválida o ausente")
         if resp.get("veredicto") != "VIOLATION":
             item["motivos"].append(f"veredicto inesperado: {resp.get('veredicto')!r}")
@@ -392,12 +411,12 @@ def comprobar_todos(
                 and v_pub
                 and resp_pub
                 and v_pub != resp_pub
-                and firma_registro_valida(v)
+                and autentico(v, epoca_fijada)
             ):
                 ver_validas.append((v, v_pub))
 
         if not ver_validas:
-            item["motivos"].append("sin verificación ACEPTADA con firma Ed25519 válida de otro nodo")
+            item["motivos"].append("sin verificación ACEPTADA y auténtica de otro nodo")
         elif esperado_verif and not any(v_pub.startswith(esperado_verif) for _, v_pub in ver_validas):
             item["motivos"].append(f"ninguna verificación válida coincide con verificador {esperado_verif}")
 
@@ -406,6 +425,7 @@ def comprobar_todos(
         item["modelo"] = resp.get("modelo")
         item["autor"] = resp_pub[:16]
         item["autor_hw"] = resp.get("clase_hw")
+        item["firmas"] = "firma" in resp and all("firma" in v for v, _ in ver_validas)
         item["verificaciones_validas"] = [
             {"clave": v_pub[:16], "clase_hw": v.get("clase_hw")} for v, v_pub in ver_validas
         ]
@@ -481,17 +501,18 @@ def main(argv: list[str] | None = None) -> int:
                 for m in r["motivos"]:
                     print(f"  ! {m}")
             if r.get("modelo"):
-                print(f"modelo/model: {r['modelo']} · autor/author: {r['autor']} ({r.get('autor_hw')})")
+                print(f"modelo/model: {r['modelo']} · autor/author: {r['autor']}")
                 for v in r.get("verificaciones_validas", []):
-                    print(f"verificación/check: ACEPTADA (firma OK) por/by {v['clave']} ({v.get('clase_hw')})")
+                    print(f"verificación/check: ACEPTADA por/by {v['clave']}")
+                if r["ok"]:
+                    print("firmas/signatures: " + ("OK" if r["firmas"] else "huella del registro firmado / hash of the signed record"))
                 if not args.quiet:
                     print("--- prueba / test ---\n" + r["prompt"])
                     print("--- respuesta / answer ---\n" + r["respuesta"])
         print("=" * 72)
         print(
             f"comprobadas/checked: {informe['ok']} OK, {informe['mal']} no cuadran / mismatches "
-            f"(verificadores/verifiers: {informe['verificadores_distintos']}, "
-            f"otro hw/cross-hw: {informe['cruzadas_otro_hw']})"
+            f"(verificadores/verifiers: {informe['verificadores_distintos']})"
         )
 
     return 0 if informe["mal"] == 0 and informe["ok"] > 0 else 1

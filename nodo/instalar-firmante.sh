@@ -12,10 +12,11 @@ falla() { printf '\nNo se pudo instalar: %s\n' "$*" >&2; exit 1; }
 # Firma (12 dic 2026): la lista de huellas solo vale si va firmada con la llave de código de NINT, que no
 # está en el servidor. El verificador va fijado aquí por su huella (lleva dentro la llave pública), así que
 # un servidor tomado no puede colar ni el verificador ni la lista. Usa Python sin bibliotecas extra.
-VERIF_SHA="7536700e0abe3de6a19d3319b079e37f373594be268c615c47f6d1dbb450a168"
+# Puede haber dos durante un cambio de verificador (17 dic: firmas M de N); quitar la vieja cuando el buzón sirva la nueva.
+VERIF_SHA="7536700e0abe3de6a19d3319b079e37f373594be268c615c47f6d1dbb450a168 922d30c786c0e0f447972370617e4c2f934f76d17f8e09bcb66a99e9dbe49ad4"
 comprobar_firma() {  # $1 = carpeta con SHA256SUMS.nuevo, SHA256SUMS.firma.nuevo y nint_codigo_firmado.py.nuevo
   local real; real="$( (shasum -a 256 "$1/nint_codigo_firmado.py.nuevo" 2>/dev/null || sha256sum "$1/nint_codigo_firmado.py.nuevo") | awk '{print $1}')"
-  [ "$real" = "$VERIF_SHA" ] || falla "el verificador de firmas descargado no es el esperado"
+  case " $VERIF_SHA " in *" $real "*) ;; *) false ;; esac || falla "el verificador de firmas descargado no es el esperado"
   mkdir -p "$1/datos"
   "$PYBASE" -I "$1/nint_codigo_firmado.py.nuevo" verificar "$1/SHA256SUMS.nuevo" "$1/SHA256SUMS.firma.nuevo" --estado "$1/datos/codigo-serie" >/dev/null \
     || falla "la lista de huellas no lleva una firma válida de NINT: no se instala nada"
