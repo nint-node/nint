@@ -81,7 +81,7 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
               mantener: str | None = None, min_clase: int = 1, retencion: dict | None = None,
               pago_partido: bool = False, presta_firmante: str | None = None, peticiones=(),
               pago_entrena: dict | None = None, sin_repetir: bool = False, pago_lotes: bool = False,
-              ultima_revision: bool = False, lote_no_conocido: bool = False):
+              ultima_revision: bool = False, lote_no_conocido: bool = False, multa_dos_duenos: bool = False):
     """Determinista: mismos registros, época anterior y sorteo -> mismo export y checkpoint.
     sorteo = {"secreto": hex revelado, "compromiso_siguiente": H(secreto siguiente), "vdf": {T, salida, prueba}}
     (None solo para las épocas de prueba antiguas, con faro predecible).
@@ -106,6 +106,8 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
     que una revisión repetida con el código arreglado sustituya a un rechazo viejo (nint_sorteo.ultimas).
     lote_no_conocido (red.json "lote_no_conocido_no_opina", 23 dic): en las respuestas de lote que la época ya comprobó
     contra la lista publicada, una revisión cuyo único motivo es «no es un caso del lote» no cuenta (nodo con lista vieja).
+    multa_dos_duenos (red.json "multa_dos_duenos", 23 dic): una respuesta de la muestra solo se multa si la rechazan dos
+    dueños distintos de su clase y nadie la acepta (nint_sorteo.liquidar); si no, mayoría de su clase o sigue pendiente.
     pago_lotes (red.json "pago_lotes"): las respuestas a lotes dirigidos (nint_lotes.py) se pagan como una prueba, pero
     solo cuando otro nodo las verifica (siempre van a la muestra), y nunca se multan ni van a escalada."""
     retencion = retencion or {}
@@ -168,8 +170,10 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
                      **({"sin_multa": de_lotes} if de_lotes else {}),
                      **({"min_clase": min_clase, "epoca": n, "origen": retencion.get("origen"), "retenidas": retenidas}
                         if min_clase >= 2 else {}), **({"prestamos": prestamos} if prestamos is not None else {}),
-                     **({"ultima_revision": True, "hasta": cierre_de(emision, hora), "duenos": s.duenos_de(nodos)} if ultima_revision else {}),
-                     **({"lote_comprobado": de_lotes} if lote_no_conocido and de_lotes else {}))
+                     **({"ultima_revision": True, "hasta": cierre_de(emision, hora)} if ultima_revision else {}),
+                     **({"duenos": s.duenos_de(nodos)} if ultima_revision or multa_dos_duenos else {}),
+                     **({"lote_comprobado": de_lotes} if lote_no_conocido and de_lotes else {}),
+                     **({"multa_dos_duenos": True} if multa_dos_duenos else {}))
     resumen = liq["resumen"]
     if sin_acabar:   # trabajó: no se le castiga como si hubiera estado parado
         resumen["idle"] = [k for k in resumen["idle"] if k not in sin_acabar]
@@ -753,7 +757,8 @@ def _reglas(red_conf: dict) -> dict:
             "presta_firmante": red_conf.get("presta_firmante"), "pago_entrena": _pago_entrena(red_conf),
             "sin_repetir": red_conf.get("sin_repetidas") is True, "pago_lotes": red_conf.get("pago_lotes") is True,
             "ultima_revision": red_conf.get("ultima_revision") is True,
-            "lote_no_conocido": red_conf.get("lote_no_conocido_no_opina") is True}
+            "lote_no_conocido": red_conf.get("lote_no_conocido_no_opina") is True,
+            "multa_dos_duenos": red_conf.get("multa_dos_duenos") is True}
 
 
 def cierre_de(params: dict | None, hora) -> str | None:
