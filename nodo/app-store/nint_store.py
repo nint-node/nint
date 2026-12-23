@@ -72,6 +72,14 @@ if sys.platform == "win32":
             k["creationflags"] = ((k.get("creationflags") or 0) & ~0x00000008) | 0x08000000
             super().__init__(*a, **k)
     subprocess.Popen = _PopenSinVentana
+    # 0.1.30: ni ventanas de error del sistema («falta tal .dll») de los programas que lanza esta app: lo heredan los
+    # hijos y el fallo queda en el registro. Ollama vuelve a encenderlas para sus llama-server; ahí lo evitan el paquete
+    # (lleva todas sus DLL: comprobar_dll.py) y hay_vulkan().
+    try:
+        import ctypes
+        ctypes.windll.kernel32.SetErrorMode(0x0001 | 0x0002)    # SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX
+    except Exception:
+        pass
 
 APP = Path(__file__).resolve().parent                  # <paquete>\app
 PAQ = APP.parent                                       # carpeta del paquete (solo lectura)
@@ -786,11 +794,17 @@ def gpu_activa() -> bool:
     return not GPU_OFF.exists()
 
 
+def hay_vulkan() -> bool:
+    """vulkan-1.dll la instala el controlador de la tarjeta gráfica. Sin ella Ollama no puede usar la tarjeta y su
+    intento de cargarla puede abrir una ventana de error."""
+    return sys.platform != "win32" or (Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "vulkan-1.dll").exists()
+
+
 def env_motor() -> dict:
     """Ollama con Vulkan salvo que ya haya fallado en este equipo. Sin tarjeta compatible, Ollama usa el
     procesador por su cuenta."""
     e = dict(ENV)
-    e["OLLAMA_VULKAN"] = "1" if gpu_activa() else "0"
+    e["OLLAMA_VULKAN"] = "1" if gpu_activa() and hay_vulkan() else "0"
     return e
 
 
