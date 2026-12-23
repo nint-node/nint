@@ -1,0 +1,101 @@
+name: Verify Published Findings
+
+on:
+  pull_request:
+    paths:
+      - "reproducir/hallazgo-*/**"
+      - ".github/workflows/verify-findings.yml"
+  push:
+    branches: ["main"]
+    paths:
+      - "reproducir/hallazgo-*/**"
+      - ".github/workflows/verify-findings.yml"
+  schedule:
+    # Daily canary at 06:15 UTC to catch 404s, archive drift, or broken signatures early.
+    - cron: "15 6 * * *"
+  workflow_dispatch:
+    inputs:
+      archive_url:
+        description: "Optional override base URL for finding archives"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    name: Offline verifier unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run offline tests (stdlib only, pure-Python Ed25519)
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          tested=0
+          for dir in reproducir/hallazgo-*; do
+            if [ -d "$dir" ] && compgen -G "$dir/test_*.py" > /dev/null; then
+              echo "::group::Testing $dir (stdlib)"
+              python3 -W error -m unittest discover -s "$dir" -p "test_*.py" -v
+              echo "::endgroup::"
+              tested=$((tested + 1))
+            fi
+          done
+          if [ "$tested" -eq 0 ]; then
+            echo "::error::No finding test suites found under reproducir/hallazgo-*"
+            exit 1
+          fi
+      - name: Run offline tests (with cryptography Ed25519 fast path)
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          python3 -m pip install --quiet cryptography
+          for dir in reproducir/hallazgo-*; do
+            if [ -d "$dir" ] && compgen -G "$dir/test_*.py" > /dev/null; then
+              echo "::group::Testing $dir (cryptography)"
+              python3 -W error -m unittest discover -s "$dir" -p "test_*.py" -v
+              echo "::endgroup::"
+            fi
+          done
+
+  live-canary:
+    name: Live archive canary (all published findings)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      NINT_ARCHIVE_URL: ${{ inputs.archive_url || vars.NINT_ARCHIVE_URL || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify every published finding against live archive mirrors
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          found=0
+          failed=0
+          for script in reproducir/hallazgo-*/comprobar.py; do
+            found=$((found + 1))
+            echo "::group::Canary $script"
+            if ! python3 "$script" --quiet --json; then
+              echo "::error file=$script::Published finding verification failed"
+              failed=1
+            fi
+            echo "::endgroup::"
+          done
+          if [ "$found" -eq 0 ]; then
+            echo "::error::No comprobar.py scripts found under reproducir/hallazgo-*"
+            exit 1
+          fi
+          exit "$failed"
