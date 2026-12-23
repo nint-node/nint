@@ -162,9 +162,6 @@ TEXTOS = {
         "train": "Help train the network's AI attacker",
         "train_note": "When the computer is idle, the node helps improve the AI that writes the tests (downloads 1.1 GB once\n"
                       "and uses about 4 GB of memory for a few minutes). It follows the same battery and pause rules.",
-        "share_lang": "Share this computer's language",
-        "share_lang_note": "Only the language code (for example \"en\") goes with the node's signed answers, so tests\n"
-                           "come in the languages people use. Nothing else about you.",
         "lend_note": "When the network asks, part of this {pc}'s free memory helps run AI models too big for one computer.\n"
                      "It stops by itself if you need the memory, on low battery or when NINT is paused.",
         "lend_q": "Lending memory to the network is on",
@@ -255,9 +252,6 @@ TEXTOS = {
         "train": "Ayudar a entrenar al atacante IA de la red",
         "train_note": "Cuando el equipo está libre, el nodo ayuda a mejorar la IA que escribe las pruebas (baja 1,1 GB una vez\n"
                       "y usa unos 4 GB de memoria unos minutos). Sigue las mismas reglas de batería y pausa.",
-        "share_lang": "Compartir el idioma de este equipo",
-        "share_lang_note": "Solo el código del idioma (por ejemplo \"es\") va con las respuestas firmadas del nodo, para que\n"
-                           "las pruebas salgan en los idiomas que usa la gente. Nada más sobre ti.",
         "lend_note": "Cuando la red lo pide, parte de la memoria libre de este {pc} ayuda a usar modelos de IA que no caben en una sola computadora.\n"
                      "Se para sola si necesitas la memoria, con batería baja o cuando NINT está en pausa.",
         "lend_q": "Prestar memoria a la red está encendido",
@@ -616,24 +610,7 @@ def ventana(P):
             var_p = tk.BooleanVar(value=P.ajustes().get("prestar") is True)
             E.ajuste(v, T("lend"), T("lend_note"), var_p, lambda: (P.poner_ajuste(prestar=var_p.get()), refrescar()))
         conf = getattr(P, "CONF", None)
-        if conf is not None:                            # idioma del equipo en las respuestas firmadas (ia-atacante-2)
-            def idioma_compartido() -> bool:
-                c = P.leer_json(conf, None)
-                return not (isinstance(c, dict) and str(c.get("idioma", "")).lower() == "no")
-
-            def poner_idioma(si: bool):
-                c = P.leer_json(conf, None)
-                if not isinstance(c, dict):
-                    return
-                if si:
-                    if str(c.get("idioma", "")).lower() == "no":
-                        c.pop("idioma", None)
-                else:
-                    c["idioma"] = "no"
-                P.escribir_json(conf, c)
-            var_i = tk.BooleanVar(value=idioma_compartido())
-            E.ajuste(v, T("share_lang"), T("share_lang_note"), var_i, lambda: poner_idioma(var_i.get()))
-
+        if conf is not None:
             def poner_entrenar(si: bool):               # entrenar el atacante IA entre todos (nint_entrena.py)
                 c = P.leer_json(conf, None)
                 if not isinstance(c, dict):

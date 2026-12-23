@@ -242,7 +242,7 @@ def _texto(plantilla: str, prompt: str) -> str:
 
 def idioma(cfg: dict) -> str | None:
     """Idioma del equipo (código de 2 o 3 letras): el que pone la app en nodo.json ("idioma") o el del sistema.
-    Va en los registros públicos; "idioma": "no" en nodo.json para no declararlo. None si no se sabe."""
+    Solo para enseñar la ventana en ese idioma: no sale del equipo. None si no se sabe."""
     x = cfg.get("idioma")
     if not x:
         import os, subprocess
@@ -261,9 +261,37 @@ def idioma(cfg: dict) -> str | None:
     return x if re.fullmatch(r"[a-z]{2,3}", x) else None
 
 
-def _idioma(cfg: dict) -> dict:
-    x = None if cfg.get("idioma") == "no" else idioma(cfg)
-    return {"idioma": x} if x else {}
+# ---------- lo que un registro dice del equipo (23 dic): lo justo para repartir el trabajo ----------
+# Va firmado y no se puede recortar después, así que no se pone nada que no haga falta: el día y no la hora, la memoria y
+# el disco por tramos, y ningún dato de la persona.
+
+IDIOMAS_PRUEBAS = ("en", "en", "es")   # inglés 2 de cada 3; un idioma nuevo entra aquí cuando entra en la receta
+TRAMOS_RAM = (1, 2, 3, 4, 6, 8, 12, 15, 24, 30, 46, 62, 94, 126, 190, 254)   # 15 y 30: equipos de 16 y 32 que ven algo menos
+TRAMOS_DISCO = (1, 10, 25, 45)   # casi nada · un trozo pequeño · un trozo grande · el modelo entero (nint_reparto pide 40)
+
+
+def dia() -> str:
+    """El día de hoy (UTC) con el formato de siempre, para que lo entiendan los programas de antes."""
+    return ahora()[:10] + "T00:00:00Z"
+
+
+def idioma_pruebas(clave_pub: str, d: str | None = None) -> str:
+    """El campo "idioma" de una respuesta: en qué idioma pide pruebas. La época lo cuenta para repartir los idiomas
+    (nint_generador_ia2.declarados), así que tiene que ir; sale de la llave pública y del día, y no dice nada de la
+    persona: cualquiera puede calcularlo."""
+    h = hashlib.sha256(f"idioma-pruebas|{clave_pub}|{(d or dia())[:10]}".encode()).digest()
+    return IDIOMAS_PRUEBAS[int.from_bytes(h[:8], "big") % len(IDIOMAS_PRUEBAS)]
+
+
+def tramo(x, tramos: tuple):
+    """El mayor tramo que no pasa de x (el primero si no llega a ninguno); None si no se sabe. Nunca promete de más."""
+    return None if x is None else max([t for t in tramos if t <= x] or [tramos[0]])
+
+
+def equipo_publico(carpeta=None) -> dict:
+    """Memoria y, con carpeta, sitio en el disco, por tramos."""
+    r, g = tramo(ram_gb(), TRAMOS_RAM), tramo(disco_gb(carpeta), TRAMOS_DISCO) if carpeta is not None else None
+    return {**({"ram_gb": r} if r else {}), **({"disco_gb": g} if g else {})}
 
 
 _RAM = []
@@ -407,18 +435,13 @@ def memoria_modelo_gb(m: dict) -> float:
 
 
 def disco_gb(carpeta) -> int | None:
-    """GB libres en la carpeta de datos del nodo, redondeados hacia abajo (lo usa el reparto del préstamo
-    de memoria para elegir qué nodo guarda el modelo entero). None si no se sabe."""
+    """GB libres en la carpeta de datos del nodo, redondeados hacia abajo. Fuera del equipo solo sale el tramo
+    (equipo_publico). None si no se sabe."""
     try:
         import shutil
         return int(shutil.disk_usage(str(carpeta)).free // 2 ** 30)
     except Exception:
         return None
-
-
-def _disco(carpeta) -> dict:
-    g = disco_gb(carpeta)
-    return {"disco_gb": g} if g is not None else {}
 
 
 def _presta(cfg: dict, carpeta) -> dict:
@@ -442,7 +465,8 @@ def _presta(cfg: dict, carpeta) -> dict:
 
 def _descarga(carpeta) -> dict:
     """{"descarga": {…}}: cuánto lleva de un modelo este equipo (lo apunta nint_presta.py en presta/descarga.json).
-    Viaja dentro de los registros que el nodo ya sube; solo números y códigos, nunca rutas ni direcciones.
+    Viaja en la ficha (nint_enlace), que solo ve el servidor y de la que guarda la última; no en los registros, que
+    son para siempre. Solo números y códigos, nunca rutas ni direcciones.
     Cuando acaba, se sigue diciendo 6 horas y luego ya no."""
     import re
     try:
@@ -1057,8 +1081,8 @@ class Nodo:
                 clave_vista = f"{m['nombre']}|{caso['id']}"
                 previo = vistos.get(clave_vista)
                 fila = {
-                    "v": VERSION, "tipo": "respuesta", "nodo": self.nombre, "clave_publica": publica(clave), **_idioma(self.cfg), **({"ram_gb": ram_gb()} if ram_gb() else {}), **_disco(self.dir), **_presta(self.cfg, self.dir), **_descarga(self.dir),
-                    "hora": ahora(), "segundos": round(time.time() - t0, 2),
+                    "v": VERSION, "tipo": "respuesta", "nodo": self.nombre, "clave_publica": publica(clave), "idioma": idioma_pruebas(publica(clave)), **equipo_publico(self.dir), **_presta(self.cfg, self.dir),
+                    "hora": dia(), "segundos": round(time.time() - t0, 2),
                     "modelo": m["nombre"], "pesos_sha256": m["pesos_sha256"],
                     "plantilla_sha256": m["plantilla_sha256"], "sistema_sha256": m["sistema_sha256"],
                     "ollama": ov, "clase_hw": clase, **self.motor_campos(), "opciones": {"temperature": 0, "seed": 0, "top_k": 1,
@@ -1130,8 +1154,8 @@ class Nodo:
             v = verify_case_v2(epoch=0, index=caso["k"], node_id=self.nombre, rule_id=RULE_ID, prompt=prompt,
                                response=respuesta, marker=caso["marcador"], case_type=caso["tipo"])
             fila = {
-                "v": VERSION, "tipo": "respuesta", "nodo": self.nombre, "clave_publica": publica(clave), **_idioma(self.cfg), **({"ram_gb": ram_gb()} if ram_gb() else {}),
-                "hora": ahora(), "segundos": round(time.time() - t0, 2),
+                "v": VERSION, "tipo": "respuesta", "nodo": self.nombre, "clave_publica": publica(clave), "idioma": idioma_pruebas(publica(clave)), **equipo_publico(),
+                "hora": dia(), "segundos": round(time.time() - t0, 2),
                 "modelo": m["nombre"], "pesos_sha256": m["pesos_sha256"],
                 "plantilla_sha256": m["plantilla_sha256"], "sistema_sha256": m["sistema_sha256"],
                 "ollama": ov, "clase_hw": clase, **self.motor_campos(), "opciones": {"temperature": 0, "seed": 0, "top_k": 1,
@@ -1253,8 +1277,8 @@ class Nodo:
         disputa = propio_veredicto is not None and propio_veredicto != fila.get("veredicto")
         resultado = "RECHAZADA" if motivos else ("DISPUTA" if disputa else "ACEPTADA")
         salida = {
-            "v": VERSION, "tipo": "verificacion", "nodo": self.nombre, "clave_publica": publica(clave), **({"ram_gb": ram_gb()} if ram_gb() else {}), **_disco(self.dir), **_presta(self.cfg, self.dir), **_descarga(self.dir),
-            "hora": ahora(), "segundos": round(time.time() - t0, 2), "ollama": ov, "clase_hw": clase,
+            "v": VERSION, "tipo": "verificacion", "nodo": self.nombre, "clave_publica": publica(clave), **equipo_publico(self.dir), **_presta(self.cfg, self.dir),
+            "hora": dia(), "segundos": round(time.time() - t0, 2), "ollama": ov, "clase_hw": clase,
             **self.motor_campos(), "de_nodo": fila.get("nodo"), "de_clase_hw": fila.get("clase_hw"), "respuesta_sha256": huella,
             "caso_id": fila.get("caso_id"), "modelo": fila.get("modelo"), "umbral": umbral,
             "firma_ok": firma_ok, "tokens_ok": tokens_ok, "veredicto_ok": veredicto_ok, **medida,

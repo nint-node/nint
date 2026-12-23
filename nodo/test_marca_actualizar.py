@@ -8,6 +8,8 @@ import nint_enlace as E
 class T(unittest.TestCase):
     def setUp(s):
         s.d = Path(tempfile.mkdtemp()); s.m = s.d / "actualizando"; s.mandadas = []
+        for n in ("pedir", "ficha", "equipo", "firmar"):
+            s.addCleanup(setattr, E, n, getattr(E, n))
         E.pedir = lambda url, datos=None, **k: s.mandadas.append(json.loads(datos)) or b"{}"
         E.ficha = lambda cfg, d: {"ram_gb": 16.0, "disco_libre_gb": 100.0, "clase": "windows-amd64-cpu", "presta": {"rpc": True, "llama": False}}
         E.equipo = lambda d: ""
@@ -18,7 +20,7 @@ class T(unittest.TestCase):
 
     def test_sin_marca_como_siempre(s):
         s.assertTrue(s.manda()); s.assertFalse(s.manda())
-        s.assertEqual(set(s.mandadas[0]), {"tipo", "clave_publica", "equipo", "hora", "firma"})
+        s.assertEqual(set(s.mandadas[0]), {"tipo", "clave_publica", "equipo", "descarga", "hora", "firma"})
 
     def test_con_marca_enseguida_y_con_los_dos_campos(s):
         s.assertTrue(s.manda())
