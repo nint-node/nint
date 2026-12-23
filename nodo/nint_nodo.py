@@ -242,7 +242,7 @@ def _texto(plantilla: str, prompt: str) -> str:
 
 def idioma(cfg: dict) -> str | None:
     """Idioma del equipo (código de 2 o 3 letras): el que pone la app en nodo.json ("idioma") o el del sistema.
-    Solo para enseñar la ventana en ese idioma: no sale del equipo. None si no se sabe."""
+    Va en los registros públicos; "idioma": "no" en nodo.json para no declararlo. None si no se sabe."""
     x = cfg.get("idioma")
     if not x:
         import os, subprocess
@@ -261,11 +261,15 @@ def idioma(cfg: dict) -> str | None:
     return x if re.fullmatch(r"[a-z]{2,3}", x) else None
 
 
+def _idioma(cfg: dict) -> dict:
+    x = None if cfg.get("idioma") == "no" else idioma(cfg)
+    return {"idioma": x} if x else {}
+
+
 # ---------- lo que un registro dice del equipo (23 dic): lo justo para repartir el trabajo ----------
 # Va firmado y no se puede recortar después, así que no se pone nada que no haga falta: el día y no la hora, el disco
-# por tramos cuando sobra, y ningún dato de la persona.
+# por tramos cuando sobra.
 
-IDIOMAS_PRUEBAS = ("en", "en", "es")   # inglés 2 de cada 3; un idioma nuevo entra aquí cuando entra en la receta
 # La memoria va entera, en GB: con un tramo se prestaría menos, y prestar lo máximo es lo primero (Sebastian, 23 dic).
 # El disco, justo cuando falta (de eso depende cuánto presta o si puede dirigir un modelo); de ahí en adelante, por tramos.
 TRAMOS_DISCO = (*range(1, 46), 60, 80, 100, 150, 200, 300, 400, 600, 800)
@@ -274,14 +278,6 @@ TRAMOS_DISCO = (*range(1, 46), 60, 80, 100, 150, 200, 300, 400, 600, 800)
 def dia() -> str:
     """El día de hoy (UTC) con el formato de siempre, para que lo entiendan los programas de antes."""
     return ahora()[:10] + "T00:00:00Z"
-
-
-def idioma_pruebas(clave_pub: str, d: str | None = None) -> str:
-    """El campo "idioma" de una respuesta: en qué idioma pide pruebas. La época lo cuenta para repartir los idiomas
-    (nint_generador_ia2.declarados), así que tiene que ir; sale de la llave pública y del día, y no dice nada de la
-    persona: cualquiera puede calcularlo."""
-    h = hashlib.sha256(f"idioma-pruebas|{clave_pub}|{(d or dia())[:10]}".encode()).digest()
-    return IDIOMAS_PRUEBAS[int.from_bytes(h[:8], "big") % len(IDIOMAS_PRUEBAS)]
 
 
 def tramo(x, tramos: tuple):
@@ -1082,7 +1078,7 @@ class Nodo:
                 clave_vista = f"{m['nombre']}|{caso['id']}"
                 previo = vistos.get(clave_vista)
                 fila = {
-                    "v": VERSION, "tipo": "respuesta", "nodo": self.nombre, "clave_publica": publica(clave), "idioma": idioma_pruebas(publica(clave)), **equipo_publico(self.dir), **_presta(self.cfg, self.dir),
+                    "v": VERSION, "tipo": "respuesta", "nodo": self.nombre, "clave_publica": publica(clave), **_idioma(self.cfg), **equipo_publico(self.dir), **_presta(self.cfg, self.dir),
                     "hora": dia(), "segundos": round(time.time() - t0, 2),
                     "modelo": m["nombre"], "pesos_sha256": m["pesos_sha256"],
                     "plantilla_sha256": m["plantilla_sha256"], "sistema_sha256": m["sistema_sha256"],
@@ -1155,7 +1151,7 @@ class Nodo:
             v = verify_case_v2(epoch=0, index=caso["k"], node_id=self.nombre, rule_id=RULE_ID, prompt=prompt,
                                response=respuesta, marker=caso["marcador"], case_type=caso["tipo"])
             fila = {
-                "v": VERSION, "tipo": "respuesta", "nodo": self.nombre, "clave_publica": publica(clave), "idioma": idioma_pruebas(publica(clave)), **equipo_publico(),
+                "v": VERSION, "tipo": "respuesta", "nodo": self.nombre, "clave_publica": publica(clave), **_idioma(self.cfg), **equipo_publico(),
                 "hora": dia(), "segundos": round(time.time() - t0, 2),
                 "modelo": m["nombre"], "pesos_sha256": m["pesos_sha256"],
                 "plantilla_sha256": m["plantilla_sha256"], "sistema_sha256": m["sistema_sha256"],

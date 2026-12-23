@@ -242,6 +242,12 @@ def poner_estado(**k):
     escribir_json(ESTADO, e)
 
 
+def compartir_idioma() -> bool:
+    """El nodo dice el idioma del equipo en sus respuestas firmadas (nint_nodo.py) salvo con "idioma": "no" en nodo.json."""
+    cfg = leer_json(CONF, None)
+    return not (isinstance(cfg, dict) and str(cfg.get("idioma", "")).lower() == "no")
+
+
 def entrenar_atacante() -> bool:
     """El nodo ayuda a entrenar al atacante IA (nint_entrena.py) salvo con "entrenar": false en nodo.json."""
     cfg = leer_json(CONF, None)
@@ -258,6 +264,19 @@ def poner_entrenar_atacante(si: bool):
         cfg["entrenar"] = False
     escribir_json(CONF, cfg)
     log("entrenar el atacante IA: " + ("sí" if si else "no"))
+
+
+def poner_compartir_idioma(si: bool):
+    cfg = leer_json(CONF, None)
+    if not isinstance(cfg, dict):
+        return
+    if si:
+        if str(cfg.get("idioma", "")).lower() == "no":
+            cfg.pop("idioma", None)
+    else:
+        cfg["idioma"] = "no"
+    escribir_json(CONF, cfg)
+    log("idioma del equipo: " + ("se comparte" if si else "no se comparte"))
 
 
 def pistas_idioma_windows() -> list:
@@ -1766,6 +1785,9 @@ TEXTOS = {
         "train": "Help train the network's AI attacker",
         "train_note": "When the computer is idle, the node helps improve the AI that writes the tests (downloads 1.1 GB once\n"
                       "and uses about 4 GB of memory for a few minutes). It follows the same battery and pause rules.",
+        "share_lang": "Share this computer's language",
+        "share_lang_note": "Only the language code (for example \"en\") goes with the node's signed answers, so tests\n"
+                           "come in the languages people use. Nothing else about you.",
         "lend_note": "When the network asks, part of this PC's free memory helps run AI models too big for one computer.\n"
                      "It stops by itself if you need the memory, on low battery or when NINT is paused.",
         "key": "Node public key", "version": "Version", "log": "Open log", "diag": "Copy diagnostics", "account_web": "My node on nint.ch",
@@ -1847,6 +1869,9 @@ TEXTOS = {
         "train": "Ayudar a entrenar al atacante IA de la red",
         "train_note": "Cuando el equipo está libre, el nodo ayuda a mejorar la IA que escribe las pruebas (baja 1,1 GB una vez\n"
                       "y usa unos 4 GB de memoria unos minutos). Sigue las mismas reglas de batería y pausa.",
+        "share_lang": "Compartir el idioma de este equipo",
+        "share_lang_note": "Solo el código del idioma (por ejemplo \"es\") va con las respuestas firmadas del nodo, para que\n"
+                           "las pruebas salgan en los idiomas que usa la gente. Nada más sobre ti.",
         "lend_note": "Cuando la red lo pide, parte de la memoria libre de este equipo ayuda a usar modelos de IA que no caben en una sola computadora.\n"
                      "Se para sola si necesitas la memoria, con batería baja o cuando NINT está en pausa.",
         "key": "Clave pública del nodo", "version": "Versión", "log": "Abrir registro", "diag": "Copiar diagnóstico", "account_web": "Mi nodo en nint.ch",
@@ -2199,6 +2224,8 @@ def ventana():
             if not var_p.get():
                 threading.Thread(target=parar_presta, daemon=True).start()
         E.ajuste(v, T("lend"), T("lend_note"), var_p, cambiar_prestar)
+        var_i = tk.BooleanVar(value=compartir_idioma())
+        E.ajuste(v, T("share_lang"), T("share_lang_note"), var_i, lambda: poner_compartir_idioma(var_i.get()))
         var_e = tk.BooleanVar(value=entrenar_atacante())
         E.ajuste(v, T("train"), T("train_note"), var_e, lambda: poner_entrenar_atacante(var_e.get()))
         # «Revisar los cambios antes de actualizar»: discreto, solo aquí (nunca en la pantalla principal).

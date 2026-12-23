@@ -1,4 +1,4 @@
-"""Lo que un nodo dice de su equipo (23 dic): el día y no la hora, el disco por tramos cuando sobra, y nada de la persona."""
+"""Lo que un nodo dice de su equipo (23 dic): el día y no la hora, y el disco por tramos cuando sobra."""
 import datetime as dt
 import json
 import sys
@@ -9,7 +9,6 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import nint_enlace as E
-import nint_generador_ia2 as G2
 import nint_nodo as N
 import nint_reparto as R
 import test_lotes as TL
@@ -23,10 +22,9 @@ def equipo(monkeypatch):
     monkeypatch.setattr(N, "disco_gb", lambda d: 273)
 
 
-def test_registros_sin_hora_ni_cifras_ni_idioma_del_equipo(tmp_path, equipo, monkeypatch):
+def test_registros_sin_hora_ni_descarga(tmp_path, equipo, monkeypatch):
     (tmp_path / "presta").mkdir()
     (tmp_path / "presta" / "descarga.json").write_text(json.dumps(DESCARGA(time.time())))
-    monkeypatch.setattr(N, "idioma", lambda cfg: pytest.fail("un registro no debe mirar el idioma del equipo"))
     monkeypatch.setattr(N, "verificar_tokens", lambda *a, **k: {"max_gap": 0.0, "sin_encaje": 0, "pasos": 1})
     monkeypatch.setattr(N, "termina_bien", lambda *a, **k: True)
     monkeypatch.setattr(TL.nl, "LOTES", [TL.LOTE])
@@ -39,7 +37,7 @@ def test_registros_sin_hora_ni_cifras_ni_idioma_del_equipo(tmp_path, equipo, mon
     for r in (fila, ver):
         assert r["hora"].endswith("T00:00:00Z") and r["ram_gb"] == 31 and "descarga" not in r and N.canon(r)
     assert ver["resultado"] == "ACEPTADA" and ver["disco_gb"] == 200 and "idioma" not in ver
-    assert fila["idioma"] == N.idioma_pruebas(pub, fila["hora"])
+    assert fila.get("idioma") == N.idioma({})                        # como siempre: de ahí salen los idiomas de las pruebas
 
 
 def test_nadie_presta_menos_por_decir_el_disco_por_tramos():
@@ -51,16 +49,6 @@ def test_nadie_presta_menos_por_decir_el_disco_por_tramos():
             d = {"ram_gb": ram}
             assert R.disco_gb({"disco": True}, {**d, "disco_gb": disco(x)}) == R.disco_gb({"disco": True}, {**d, "disco_gb": x})
             assert (disco(x) >= R.MIN_DISCO_COORD_GB) == (x >= R.MIN_DISCO_COORD_GB)
-
-
-def test_idioma_de_las_pruebas_sale_de_la_llave_y_mantiene_ingles_y_espanol():
-    ks = [f"{i:064x}" for i in range(3000)]
-    v = [N.idioma_pruebas(k, "2026-12-24T00:00:00Z") for k in ks]
-    assert v == [N.idioma_pruebas(k, "2026-12-24T13:07:09Z") for k in ks]       # la hora no se nota
-    assert 0.30 < v.count("es") / len(v) < 0.37
-    filas = [{"clave_publica": k, "idioma": x} for k, x in zip(ks[:20], v)]
-    votos = G2.declarados(filas, {k: {} for k in ks[:20]})                     # el código de la época, sin cambiar
-    assert set(votos.values()) == {"en", "es"}
 
 
 def DESCARGA(t, estado="bajando"):
@@ -100,12 +88,6 @@ def test_reparto_entiende_apps_nuevas_y_viejas(tmp_path):
     assert t - n[nueva]["ultima"] < 60 and t - n[nueva]["reg"] < 60 and n[nueva]["descarga"]["estado"] == "bajando"
     assert (n[nueva]["ram_gb"], n[nueva]["disco_gb"]) == (30, 45)
     assert n[vieja]["descarga"]["estado"] == "bajando" and n[vieja]["ram_gb"] == 31
-
-
-def test_la_ventana_ya_no_pregunta_por_el_idioma():
-    aqui = Path(N.__file__).parent
-    for f in ("nint_ventana.py", "app-store/nint_store.py"):
-        assert "share_lang" not in (aqui / f).read_text(encoding="utf-8")
 
 
 if __name__ == "__main__":
