@@ -13,7 +13,7 @@ Ahora, en tres pasos y sin que nadie entre al servidor:
   3. publicar (el servidor, en cuanto hay firmas suficientes): pasa los ficheros pendientes a la carpeta de
      descargas (los ficheros primero, SHA256SUMS y su firma al final).
 
-Los nodos no se fían del servidor: solo instalan una lista con UMBRAL firmas de llaves distintas
+Los nodos no se fían del servidor: solo instalan una lista firmada con peso UMBRAL (la llave histórica sola, o dos de las otras)
 (nint_codigo_firmado.py). Mientras queden apps con el verificador viejo (una sola llave), el servidor espera
 además la firma de la llave histórica ("exigir_historica" en la configuración del buzón), que es la única que
 esas apps leen; así ningún nodo deja de recibir código durante el cambio.
@@ -183,7 +183,7 @@ def pendiente(conf: dict) -> dict:
 
 
 def listo(conf: dict, sumas: bytes, firma: dict) -> bool:
-    """¿Bastan las firmas? UMBRAL llaves distintas y, mientras haga falta, la histórica en el campo de siempre."""
+    """¿Bastan las firmas? Peso UMBRAL (ver F.peso) y, mientras haga falta, la histórica en el campo de siempre."""
     try:
         F.comprobar(sumas, json.dumps(firma).encode())
         if conf.get("exigir_historica", True):

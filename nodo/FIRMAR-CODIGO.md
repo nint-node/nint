@@ -1,9 +1,10 @@
-# Firmar el código de NINT (2 de 3)
+# Firmar el código de NINT (Sebastian solo, o Miguel y Liv juntos)
 
 Los nodos de Mac y Linux solo instalan código nuevo si la lista de huellas (`SHA256SUMS`) va firmada.
 Para que publicar no dependa de una sola persona ni de una sola computadora, la firma se reparte:
-**tres personas tienen cada una su llave y hacen falta dos firmas** (`UMBRAL` en `nint_codigo_firmado.py`).
-Si una persona falta, las otras dos pueden publicar; nadie puede colar código sin otra persona.
+**tres personas tienen cada una su llave**. La de Sebastian (la histórica) basta sola; si él no está, hacen
+falta las otras dos juntas (`UMBRAL = 2`, `PESO_HISTORICA = 2` en `nint_codigo_firmado.py`; decisión de
+Sebastian del 23 dic para no frenar las mejoras). Así su Mac deja de ser imprescindible.
 
 ## Lo normal: desde la app (botón «Firmar versión»)
 
@@ -67,24 +68,24 @@ O, con el servidor que prepara versiones: `python3 nint_cofirma.py revisar|firma
   tienen el verificador viejo siguen actualizándose.
 - Los instaladores (`instalar-nodo.sh`, `instalar-firmante.sh`) aceptan durante el cambio el verificador viejo
   y el nuevo (`VERIF_SHA`); la huella vieja se quita cuando el buzón sirva el nuevo.
-- Cuando las tres llaves estén en `LLAVES_PUBLICAS`, se sube `UMBRAL` a 2 y se publican apps nuevas.
+- Con la histórica pesando 2, `UMBRAL = 2` ya está puesto: con una sola llave en la lista no cambia nada.
 
 ### Pasos, en orden (cada paso en el servidor o en la web necesita el sí de Sebastian)
 
-1. **Unir este cambio en `main`.** No cambia nada para nadie: `UMBRAL` sigue en 1 y solo vale la llave histórica.
+1. **Unir este cambio en `main`.** No cambia nada para nadie: solo está la llave histórica, y basta sola.
 2. **Servidor:** poner `"codigo": "/var/lib/nint-codigo"` y `"exigir_historica": true` en la configuración del
    buzón, poner el buzón nuevo y un temporizador que ejecute `nint_publicar.py preparar --conf …` cada 10 min.
-   Desde aquí lo publicado sale siempre de GitHub. La primera versión la firma Sebastian sola (UMBRAL 1).
+   Desde aquí lo publicado sale siempre de GitHub. Sebastian sigue firmando solo.
 3. **Apps nuevas** (Mac y Windows) con el botón «Firmar versión». Miguel y Liv la instalan, abren la pantalla
    y pasan su llave pública a Sebastian.
-4. **Tres llaves y UMBRAL 2:** cambio en GitHub con las llaves de Miguel y Liv en `LLAVES_PUBLICAS` y
-   `UMBRAL = 2`. Se publica como siempre: la firma Sebastian (todavía con UMBRAL 1).
-5. **Periodo de cambio:** el servidor publica con 2 firmas, pero una tiene que ser la histórica
-   (`exigir_historica`). Así siguen actualizándose las apps con el verificador viejo: las de Mac lo llevan en el
+4. **Tres llaves:** cambio en GitHub con las llaves de Miguel y Liv en `LLAVES_PUBLICAS` (el peso y el
+   umbral ya están puestos). Se publica como siempre: la firma Sebastian.
+5. **Periodo de cambio:** el servidor exige que entre las firmas esté la histórica (`exigir_historica`), o
+   sea, sigue publicando Sebastian. Así siguen actualizándose las apps con el verificador viejo: las de Mac lo llevan en el
    paquete y las de la Store también. Una app de Windows vieja que no actualiza no se rompe: sigue con la última
    lista de modelos buena, trabajando y cobrando.
 6. **Sin el Mac:** cuando casi todas las apps lleven el verificador nuevo (se ve en el registro de versiones
-   del buzón), `"exigir_historica": false`. Desde ahí bastan dos cualesquiera de las tres personas.
+   del buzón), `"exigir_historica": false`. Desde ahí publica Sebastian solo, o Miguel y Liv juntos.
 
 Lo que sigue dependiendo de una persona: cambiar el propio servidor (el buzón y sus servicios) por ssh. Para
 eso hace falta una segunda persona con acceso al servidor; es otro paso.

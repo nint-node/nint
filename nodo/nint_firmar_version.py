@@ -1,7 +1,7 @@
 """Ventana «Firmar versión» de la app NINT (Mac y Windows): publicar código nuevo entre varias personas.
 
 Cada versión del código que bajan los nodos sale de GitHub (rama main). El servidor la prepara, pero no puede
-publicarla solo: hacen falta las firmas de varias personas con llave (2 de 3). Esta pantalla:
+publicarla solo: hace falta la firma de Sebastian o la de las otras dos personas con llave juntas. Esta pantalla:
   - enseña tu llave de firma (sale de la llave de tu nodo; pásasela a quien mantiene la lista de llaves);
   - si eres una de las personas que firman y hay una versión esperando, tu app la ha comparado ella misma con
     GitHub; si coincide, la firmas con un botón. Si no coincide, no se puede firmar.
