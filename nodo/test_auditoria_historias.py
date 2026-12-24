@@ -36,7 +36,7 @@ class Historias(unittest.TestCase):
 
 
 class Hueco(unittest.TestCase):
-    def correr(self, dura):
+    def correr(self, dura, revisa=None):
         """Simula red_siempre: 1 época, la tanda dura `dura` s; luego el modelo deja de contestar."""
         t = [0.0]
         epocas = iter([5, 5, 5])
@@ -55,13 +55,19 @@ class Hueco(unittest.TestCase):
         A.casos_red = lambda *_: (next(epocas, 5), [])
         try:
             A.red_siempre(srv, Path("."), "pub", una, dormir=lambda s: None, hueco=lambda ep: hechos.append(ep) or {"estado": "ok"},
-                          reloj=lambda: t[0])
+                          reloj=lambda: t[0], revisa=revisa)
         finally:
             A.casos_red = orig
         return hechos
 
     def test_con_hueco_escribe_una_historia(self):
         self.assertEqual(self.correr(600), [5])
+
+    def test_queda_por_revisar_no_escribe(self):
+        self.assertEqual(self.correr(600, revisa=lambda hasta: 3), [])     # revisar al otro grupo va antes
+
+    def test_nada_por_revisar_escribe(self):
+        self.assertEqual(self.correr(600, revisa=lambda hasta: 0), [5])
 
     def test_tanda_larga_no_escribe(self):
         self.assertEqual(self.correr(A.HUECO_HISTORIA + 1), [])

@@ -228,33 +228,10 @@ def subir_asignacion(pago: dict, pendiente: Path = ASIGNACION_PENDIENTE, abrir=N
     return False
 
 
-def publicar(conf: dict, llaves: Path = LLAVES, publico: Path = PUBLICO, llaves_coord: Path = LLAVES_COORD):
-    """conf["_atacante"]: papeles del atacante IA (prestamistas aparte, que quien dirige el modelo partido no ve).
-    conf["_solo_atacante"]: no escribe nada si los papeles del modelo partido no quedan como están."""
-    filas = []
+def _papeles_coordinador(conf: dict, orden: dict, filas_c: list, grupo: int | None = None):
+    """Las órdenes de quien dirige (y de su reserva) en `orden`, y su llave en filas_c. grupo=2: el grupo que revisa."""
+    marca = {"grupo": grupo} if grupo else {}
     coord = conf.get("coordinador") or {}
-    for pub, p in sorted(conf.get("prestamistas", {}).items()):
-        assert pub != coord.get("clave"), "el coordinador no puede ser también prestamista"
-        puerto = int(p["puerto"])
-        assert 50100 <= puerto <= 50999, puerto
-        filas.append(f'restrict,port-forwarding,permitlisten="127.0.0.1:{puerto}",command="/bin/false" '
-                     f'{ssh_de_hex(pub)} nint-{pub[:8]}')
-    grandes = set(conf.get("prestamistas", {})) | {x.get("clave") for x in (coord, conf.get("reserva") or {})}
-    atac = {k: p for k, p in sorted((conf.get("_atacante") or {}).items()) if k not in grandes}   # el grande manda
-    for pub, p in atac.items():
-        assert 50100 <= int(p["puerto"]) <= 50999, p["puerto"]   # 508xx, o el puerto fijo que el nodo ya tenía
-        filas.append(f'restrict,port-forwarding,permitlisten="127.0.0.1:{int(p["puerto"])}",command="/bin/false" '
-                     f'{ssh_de_hex(pub)} nint-{pub[:8]}')
-    orden = {"v": 1, "activo": bool(conf.get("activo", True)), "min_ram_gb": conf.get("min_ram_gb", 8),
-             "cache_max_gb": conf.get("cache_max_gb", 30), "ssh": conf["ssh"], "motor": conf["motor"],
-             "prestamistas": {k: {x: v[x] for x in ("puerto", "hasta", "min_ram_gb", "disco") if x in v}
-                              for k, v in conf.get("prestamistas", {}).items()},
-             "publicado": int(time.time())}
-    if conf.get("disco") and conf.get("rpc_disco"):
-        orden["rpc_disco"] = conf["rpc_disco"]
-    # Coordinador: su llave solo puede abrir -L hacia los puertos de los trozos (permitopen por trozo), en
-    # otro usuario del servidor (nint-coord), así las llaves de los prestamistas siguen sin poder usar -L.
-    filas_c = []
     if coord.get("clave"):
         tz = trozos(conf)
         assert tz, "coordinador sin trozos vigentes"
@@ -276,43 +253,104 @@ def publicar(conf: dict, llaves: Path = LLAVES, publico: Path = PUBLICO, llaves_
             "papel": "coordinador", "hasta": coord["hasta"], "modelo": m, "trozos": tz,
             **({"memoria_local_gb": local} if "memoria_local_gb" in coord else {}),
             **({"manifiesto": tro[2], "capas": tro[1]} if tro else {}),
-            **{k: coord[k] for k in ("contexto", "max_mbps", "carga_max_s") if k in coord}}
+            **{k: coord[k] for k in ("contexto", "max_mbps", "carga_max_s") if k in coord}, **marca}
     # Reserva: otro equipo que baja el modelo a la vez. Para el nodo es un coordinador más, pero con un solo trozo
     # en un puerto donde nunca hay nadie y 0 GB propios: baja y comprueba el modelo, y no llega a arrancarlo.
     res = conf.get("reserva") or {}
     if res.get("clave") and coord.get("clave"):
         assert res["clave"] != coord["clave"] and res["clave"] not in conf.get("prestamistas", {}), "la reserva ya tiene papel"
+        assert res["clave"] not in orden["prestamistas"], "la reserva ya tiene papel en el otro grupo"
         filas_c.append(f'restrict,port-forwarding,permitopen="127.0.0.1:{PUERTO_RESERVA}",command="/bin/false" '
                        f'{ssh_de_hex(res["clave"])} nint-coord-{res["clave"][:8]}')
         orden["prestamistas"][res["clave"]] = {"papel": "coordinador", "hasta": res["hasta"], "modelo": conf["modelo"],
-                                               "trozos": [{"puerto": PUERTO_RESERVA, "memoria_gb": 1}], "memoria_local_gb": 0}
+                                               "trozos": [{"puerto": PUERTO_RESERVA, "memoria_gb": 1}], "memoria_local_gb": 0, **marca}
+
+
+def _fila_prestamista(pub: str, puerto: int) -> str:
+    assert 50100 <= puerto <= 50999, puerto
+    return (f'restrict,port-forwarding,permitlisten="127.0.0.1:{puerto}",command="/bin/false" '
+            f'{ssh_de_hex(pub)} nint-{pub[:8]}')
+
+
+def _pagar(conf: dict, orden: dict, coord: str | None, pendiente: Path):
+    pago = conf.get("pago_partido")   # {"red", "firmante": llave .pem, "buzon": url[, "pendiente"]}; solo en la red definitiva
+    if pago and coord and coord in orden["prestamistas"]:
+        try:
+            from nint_nodo import cargar_clave
+            a = asignacion_de_orden(orden, coord, cargar_clave(Path(pago["firmante"])), pago["red"])
+            if a:
+                _escribir(pendiente, json.dumps(a))
+                subir_asignacion(pago, pendiente, pago.get("_abrir"))
+        except Exception as e:       # la orden ya está publicada: un fallo aquí no la deshace
+            sys.stderr.write(f"asignación: {type(e).__name__}: {e}\n")
+
+
+def publicar(conf: dict, llaves: Path = LLAVES, publico: Path = PUBLICO, llaves_coord: Path = LLAVES_COORD):
+    """conf["_atacante"]: papeles del atacante IA (prestamistas aparte, que quien dirige el modelo partido no ve).
+    conf["_revisa"]: {"coordinador", "prestamistas"[, "reserva"]} del segundo grupo del modelo partido, el que revisa las
+    respuestas del primero (24 dic). Sus papeles llevan "grupo": 2; con nadie en común con el primero ni con el atacante.
+    conf["_solo_atacante"] / conf["_solo_revisa"]: no escribe nada si los papeles del primer grupo no quedan como están."""
+    filas = []
+    coord = conf.get("coordinador") or {}
+    for pub, p in sorted(conf.get("prestamistas", {}).items()):
+        assert pub != coord.get("clave"), "el coordinador no puede ser también prestamista"
+        filas.append(_fila_prestamista(pub, int(p["puerto"])))
+    grandes = set(conf.get("prestamistas", {})) | {x.get("clave") for x in (coord, conf.get("reserva") or {})}
+    rev = conf.get("_revisa") or {}
+    rev = rev if (rev.get("coordinador") or {}).get("clave") else {}
+    if rev:
+        del2 = set(rev.get("prestamistas") or {}) | {x.get("clave") for x in (rev["coordinador"], rev.get("reserva") or {})}
+        assert not (del2 - {None}) & (grandes - {None}), "un equipo no puede estar en los dos grupos"
+        puertos1 = {int(p["puerto"]) for p in conf.get("prestamistas", {}).values()}
+        for pub, p in sorted((rev.get("prestamistas") or {}).items()):
+            assert pub != rev["coordinador"]["clave"] and int(p["puerto"]) not in puertos1, "puerto o papel repetido"
+            filas.append(_fila_prestamista(pub, int(p["puerto"])))
+        grandes |= del2
+    atac = {k: p for k, p in sorted((conf.get("_atacante") or {}).items()) if k not in grandes}   # el grande manda
+    for pub, p in atac.items():
+        filas.append(_fila_prestamista(pub, int(p["puerto"])))   # 508xx, o el puerto fijo que el nodo ya tenía
+    orden = {"v": 1, "activo": bool(conf.get("activo", True)), "min_ram_gb": conf.get("min_ram_gb", 8),
+             "cache_max_gb": conf.get("cache_max_gb", 30), "ssh": conf["ssh"], "motor": conf["motor"],
+             "prestamistas": {k: {x: v[x] for x in ("puerto", "hasta", "min_ram_gb", "disco") if x in v}
+                              for k, v in conf.get("prestamistas", {}).items()},
+             "publicado": int(time.time())}
+    if conf.get("disco") and conf.get("rpc_disco"):
+        orden["rpc_disco"] = conf["rpc_disco"]
+    # Coordinador: su llave solo puede abrir -L hacia los puertos de los trozos (permitopen por trozo), en
+    # otro usuario del servidor (nint-coord), así las llaves de los prestamistas siguen sin poder usar -L.
+    filas_c = []
+    _papeles_coordinador(conf, orden, filas_c)
+    if rev:
+        c2 = {**{k: v for k, v in conf.items() if k not in ("prestamistas", "coordinador", "reserva", "_revisa", "_atacante")},
+              "prestamistas": rev.get("prestamistas") or {}, "coordinador": rev["coordinador"],
+              **({"reserva": rev["reserva"]} if (rev.get("reserva") or {}).get("hasta") else {})}
+        orden["prestamistas"].update({k: {**{x: v[x] for x in ("puerto", "hasta", "min_ram_gb", "disco") if x in v}, "grupo": 2}
+                                      for k, v in c2["prestamistas"].items()})
+        _papeles_coordinador(c2, orden, filas_c, grupo=2)
+        orden["activo"] = True
     if atac:
         orden["activo"] = True
         orden["prestamistas"].update({k: {**{x: p[x] for x in ("puerto", "hasta", "min_ram_gb") if x in p}, "atacante": True}
                                       for k, p in atac.items()})
-    if conf.get("_solo_atacante"):
+    if conf.get("_solo_atacante") or conf.get("_solo_revisa"):
         _sin_cambiar_grande(json.loads(publico.read_text()), orden)
     _escribir(llaves, "\n".join(filas) + "\n")
     _escribir(llaves_coord, "\n".join(filas_c) + "\n")
     _escribir(publico, json.dumps(orden, indent=1, ensure_ascii=False))
-    pago = conf.get("pago_partido")   # {"red", "firmante": llave .pem, "buzon": url[, "pendiente"]}; solo en la red definitiva
-    if pago and coord.get("clave") and coord["clave"] in orden["prestamistas"]:
-        try:
-            from nint_nodo import cargar_clave
-            a = asignacion_de_orden(orden, coord["clave"], cargar_clave(Path(pago["firmante"])), pago["red"])
-            if a:
-                f = Path(pago.get("pendiente", ASIGNACION_PENDIENTE))
-                _escribir(f, json.dumps(a))
-                subir_asignacion(pago, f, pago.get("_abrir"))
-        except Exception as e:       # la orden ya está publicada: un fallo aquí no la deshace
-            sys.stderr.write(f"asignación: {type(e).__name__}: {e}\n")
+    pago = conf.get("pago_partido") or {}
+    pend = Path(pago.get("pendiente", ASIGNACION_PENDIENTE))
+    if not conf.get("_solo_revisa"):
+        _pagar(conf, orden, coord.get("clave"), pend)
+    if rev and not conf.get("_solo_atacante") and conf.get("_solo_revisa"):
+        _pagar(conf, orden, rev["coordinador"]["clave"], pend.with_name(pend.stem + "-revisa.json"))
     return orden
 
 
 def _sin_cambiar_grande(antes: dict, orden: dict):
     """Los papeles del modelo partido tienen que ser los mismos, y ningún plazo más corto: si no, se apagaría. Puede cambiar
     de qué lista baja sus capas quien presta, si las capas son las mismas: eso no reinicia a nadie (nint_presta, adelantar)."""
-    g = lambda o: {k: v for k, v in (o.get("prestamistas") or {}).items() if not v.get("atacante")} if o.get("activo") else {}
+    g = lambda o: {k: v for k, v in (o.get("prestamistas") or {}).items() if not v.get("atacante") and not v.get("grupo")} \
+        if o.get("activo") else {}
     a, b = g(antes), g(orden)
     lista = lambda v: {"capas": v["precarga"].get("capas")} if v.get("papel") != "coordinador" and isinstance(v.get("precarga"), dict) else v.get("precarga")
     sin = lambda x: {k: {**{y: z for y, z in v.items() if y != "hasta"}, **({"precarga": lista(v)} if "precarga" in v else {})} for k, v in x.items()}
@@ -416,6 +454,9 @@ def elegir(conf: dict, nodos: dict, horas_prestamo: float = 24, ahora: float | N
                        key=lambda x: (x[0] not in enteros, -x[1].get("ram_gb", 0), -x[1].get("disco_gb", 0), x[0]))
 
     topes = conf.get("tope_presta_gb") or {}    # {clave: GB}: equipos a los que se les pide menos (van justos de memoria)
+    trabajo = conf.get("_trabajo") or "qwen4"   # nombre del trabajo en nint_carga ("qwen4-revisa": el grupo que revisa)
+    no_dirigen = set(conf.get("_no_dirigen") or ())   # el grupo que revisa: ni el dueño del otro grupo ni la app de Windows
+    cands = [(k, d) for k, d in cands if k not in no_dirigen]
 
     carga = conf.get("carga")
     if carga:
@@ -426,10 +467,10 @@ def elegir(conf: dict, nodos: dict, horas_prestamo: float = 24, ahora: float | N
         if usa_disco(conf, d):
             return min(disco_gb(conf, d), float(topes.get(k, 1e9)))   # sus capas van al disco, no a la memoria
         gb = min(max(1, int(d["ram_gb"]) - RESERVA_GB), float(topes.get(k, 1e9)))
-        return min(gb, nc.libre_gb(k, d, trab, "qwen4", topes.get(k))) if carga else gb
+        return min(gb, nc.libre_gb(k, d, trab, trabajo, topes.get(k))) if carga else gb
 
     def con_tope(c, loc):
-        return min(loc, nc.libre_gb(c, nodos[c], trab, "qwen4")) if carga else loc
+        return min(loc, nc.libre_gb(c, nodos[c], trab, trabajo)) if carga else loc
 
     def cabe(c):
         """Con c dirigiendo: (¿cabe?, su memoria). El nodo pide trozos + memoria_local_gb ≥ modelo entero × 1.1 y reparte
@@ -445,7 +486,7 @@ def elegir(conf: dict, nodos: dict, horas_prestamo: float = 24, ahora: float | N
         return bool(otros) and loc + otros >= necesita and necesita * dice / (dice + otros) <= loc + 1e-6, loc
     # El de más disco con el que el modelo cabe; si no cabe con ninguno, el de más disco (solo para informar).
     coord = next((k for k, _ in cands if cabe(k)[0]), cands[0][0] if cands else None)
-    if coord_fijo and coord_fijo in nodos and coord_fijo not in fuera and puede(nodos[coord_fijo], "llama"):
+    if coord_fijo and coord_fijo in nodos and coord_fijo not in fuera and coord_fijo not in no_dirigen and puede(nodos[coord_fijo], "llama"):
         coord = coord_fijo
     viejos = conf.get("prestamistas", {})
     usados = {int(p["puerto"]) for k, p in viejos.items() if k in nodos} | {int(x) for x in conf.get("_puertos_atacante") or ()}
@@ -946,6 +987,20 @@ def auto(conf: dict, simulacro: bool = True, nodos: dict | None = None, ahora: f
     return linea
 
 
+def _uso_grupo(pub: dict, ahora: float) -> tuple:
+    """({clave: GB}, {clave: {"gb", "hasta"}}) de lo que usa ahora un grupo publicado."""
+    co, uso = pub.get("coordinador") or {}, {}
+    con = co.get("con") or [k for k, v in (pub.get("prestamistas") or {}).items() if not v.get("repuesto")]
+    if co.get("clave"):
+        uso[co["clave"]] = float(co.get("memoria_local_gb", 0))
+    for k in con:
+        v = (pub.get("prestamistas") or {}).get(k) or {}
+        uso[k] = DISCO_RAM_GB if v.get("disco") else float(v.get("memoria_gb", 0))
+    return uso, {k: {"gb": gb, "hasta": int(float(co.get("hasta", ahora)) if k == co.get("clave") else
+                                           float(((pub.get("prestamistas") or {}).get(k) or {}).get("hasta", ahora)))}
+                 for k, gb in uso.items()}
+
+
 def carga_al_dia(conf: dict, estado_f: Path, ahora: float):
     """Suma a los turnos lo que cada equipo trabaja ahora y lo deja en el registro común (nint_carga.REGISTRO)."""
     import nint_carga as nc
@@ -967,6 +1022,10 @@ def carga_al_dia(conf: dict, estado_f: Path, ahora: float):
     tmp = estado_f.with_suffix(".tmp"); tmp.write_text(json.dumps(est, indent=1)); tmp.replace(estado_f)
     f = Path(conf["carga_registro"]) if conf.get("carga_registro") else nc.REGISTRO
     nc.apuntar("qwen4", por, f, ahora); nc.apuntar("atacante", at, f, ahora)
+    rev_f = estado_f.with_name(estado_f.stem + "-revisa" + estado_f.suffix)
+    if rev_f.exists():   # el grupo que revisa (24 dic): su propio trabajo en el registro común
+        pub2 = _leer(rev_f).get("publicado") or {}
+        nc.apuntar("qwen4-revisa", _uso_grupo(pub2, ahora)[1] if pub2.get("activo") else {}, f, ahora)
 
 
 def _auto_todo(conf: dict, simulacro: bool = True, nodos: dict | None = None, ahora: float | None = None,
@@ -982,11 +1041,23 @@ def _auto_todo(conf: dict, simulacro: bool = True, nodos: dict | None = None, ah
             return {}
     est = estado()
     resto = dict(completos_fn=completos_fn, en_uso_fn=en_uso_fn, escucha_fn=escucha_fn, respuesta_fn=respuesta_fn, avisar_fn=avisar_fn, estado_f=estado_f, registro_f=registro_f)
-    if simulacro or not (conf.get("atacante") or est.get("atacante") or est.get("atacante_sale")):
-        return _auto(conf, simulacro, nodos, ahora, publicar_fn=publicar_fn, vivo_fn=vivo_fn, **resto)
     ahora = ahora or time.time()
+    base_pub = publicar_fn or publicar
+    rev_f = estado_f.with_name(estado_f.stem + "-revisa" + estado_f.suffix)
+    if conf.get("revisa") or (_leer(rev_f).get("publicado") or {}).get("activo"):
+        # Con el segundo grupo (el que revisa), cada publicación del primero o del atacante lleva también sus papeles.
+        publicar_fn = lambda prop: base_pub({**prop, **({"_revisa": r} if (r := revisa_publicado(rev_f)) else {})})
+        nodos = declarados(ahora=ahora, sueltas=NODOS_SSH) if nodos is None else nodos
+        # El primer grupo no cuenta con los equipos del segundo; si se para, el segundo se retira y los suelta.
+        nodos1 = {k: d for k, d in nodos.items() if k not in _claves(_leer(rev_f).get("publicado") or {})}
+    else:
+        nodos1 = nodos
+    if simulacro or not (conf.get("atacante") or est.get("atacante") or est.get("atacante_sale")):
+        linea = _auto(conf, simulacro, nodos1, ahora, publicar_fn=publicar_fn, vivo_fn=vivo_fn, **resto)
+        return _con_revisa(linea, conf, simulacro, nodos, ahora, estado_f, rev_f, registro_f, base_pub, vivo_fn, resto)
     publicar_fn, vivo_fn, escucha_fn = publicar_fn or publicar, vivo_fn or vivo, escucha_fn or escucha
     nodos = declarados(ahora=ahora, sueltas=NODOS_SSH) if nodos is None else nodos
+    nodos1 = nodos if nodos1 is None else nodos1
     tiene = est.get("atacante") or {}
     sale = {k: x for k, x in (est.get("atacante_sale") or {}).items() if escucha_fn(int(x["puerto"]))}
     atascados = {k for k, x in sale.items() if ahora - x["desde"] > ESPERA_SUELTA_S}
@@ -1008,7 +1079,7 @@ def _auto_todo(conf: dict, simulacro: bool = True, nodos: dict | None = None, ah
         linea = _auto({**conf, "_del_atacante": sorted(set(tiene) | set(sale)),
                        "_puertos_atacante": sorted({int(x["puerto"]) for x in list(tiene.values()) + list(sale.values())}),
                        "_puertos_de": {k: int(x) for k, x in (est.get("puerto_de") or {}).items() if k not in tiene and k not in sale}}, False,
-                      {k: d for k, d in nodos.items() if k not in atascados and k not in suyos}, ahora, publicar_fn=pub_grande,
+                      {k: d for k, d in nodos1.items() if k not in atascados and k not in suyos}, ahora, publicar_fn=pub_grande,
                       vivo_fn=vivo_fn, **resto)
     except _Espera as e:
         quiere = e.quiere
@@ -1017,6 +1088,8 @@ def _auto_todo(conf: dict, simulacro: bool = True, nodos: dict | None = None, ah
         registro_f.parent.mkdir(parents=True, exist_ok=True)
         with open(registro_f, "a", encoding="utf-8") as f:
             f.write(json.dumps(linea, ensure_ascii=False) + "\n")
+    linea = _con_revisa(linea, conf, False, nodos, ahora, estado_f, rev_f, registro_f, base_pub, vivo_fn, resto)
+    quiere = quiere | _claves(_leer(rev_f).get("publicado") or {})   # el atacante tampoco toma los del grupo que revisa
     try:
         linea = {**linea, **_atacante(conf, estado(), nodos, tiene, sale, quiere, ahora, estado_f, publicar_fn, vivo_fn, pide),
                  **({"atacante_pide": pide.get("modelo")} if pide else {})}
@@ -1024,6 +1097,102 @@ def _auto_todo(conf: dict, simulacro: bool = True, nodos: dict | None = None, ah
         linea = {**linea, "atacante_error": f"{type(exc).__name__}: {exc}"[:200]}
         print(linea["atacante_error"], file=sys.stderr)
     return linea
+
+
+def _leer(f: Path) -> dict:
+    try:
+        return json.loads(f.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def revisa_publicado(rev_f: Path) -> dict | None:
+    """Los papeles vigentes del grupo que revisa (para volver a publicarlos con cada cambio del primero), o None."""
+    pub = _leer(rev_f).get("publicado") or {}
+    if not pub.get("activo") or not (pub.get("coordinador") or {}).get("clave"):
+        return None
+    return {"coordinador": pub["coordinador"], "prestamistas": pub.get("prestamistas") or {},
+            **({"reserva": pub["reserva"]} if (pub.get("reserva") or {}).get("hasta") else {})}
+
+
+def duenos_red(conf: dict, abrir=None) -> dict:
+    """clave -> cuenta de cobro, de nodos.json de la última época liquidada (conf["revisa"]["duenos_url"] o el buzón del pago).
+    {} si no se puede leer: entonces solo se aparta a quien dirige el primer grupo."""
+    rv = conf.get("revisa") if isinstance(conf.get("revisa"), dict) else {}
+    url = rv.get("duenos_url") or (conf.get("pago_partido") or {}).get("buzon")
+    if not url:
+        return {}
+    try:
+        ab = abrir or (lambda u: urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "nint-reparto"}), timeout=30))
+        with ab(url.rstrip("/") + "/v1/epocas") as r:
+            lista = json.loads(r.read())
+        ep = max(int(n) for n, fs in lista.items() if "LIQUIDADA" in fs and "nodos.json" in fs)
+        with ab(f"{url.rstrip('/')}/v1/epocas/{ep}/nodos.json") as r:
+            nodos = json.loads(r.read())
+        return {k: d["cuenta"] for k, d in nodos.items() if isinstance(d, dict) and isinstance(d.get("cuenta"), str) and d["cuenta"]}
+    except Exception as exc:
+        print(f"revisa: dueños sin leer ({type(exc).__name__})", file=sys.stderr)
+        return {}
+
+
+def _con_revisa(linea, conf, simulacro, nodos, ahora, estado_f, rev_f, registro_f, base_pub, vivo_fn, resto) -> dict:
+    try:
+        r = _revisa(conf, simulacro, nodos, ahora, estado_f, rev_f, registro_f, base_pub, vivo_fn, resto)
+        return {**linea, **({"revisa": r} if r else {})}
+    except Exception as exc:                    # el grupo que revisa nunca estorba al primero
+        print(f"revisa: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return {**linea, "revisa_error": f"{type(exc).__name__}: {exc}"[:200]}
+
+
+def _revisa(conf, simulacro, nodos, ahora, estado_f, rev_f, registro_f, base_pub, vivo_fn, resto) -> dict | None:
+    """Segundo grupo del modelo partido (24 dic), con conf["revisa"] = {"activo": true[, "no_dirigen": [claves]]}: con lo que
+    sobra después del primero y del atacante, otro grupo de Qwen 4 dirigido por un dueño distinto del que dirige el primero
+    (y no por la app de Windows, cuyo auditor aún no revisa). Quien lo dirige revisa en el hueco de cada hora las respuestas
+    del primero (nint_auditoria_partida.revisar), y así se pagan. Solo existe mientras el primero publica: si el primero se
+    para, este se retira y le deja sus equipos. Las mismas reglas de _auto, con su propio estado (auto-revisa.json)."""
+    rv = conf.get("revisa") if isinstance(conf.get("revisa"), dict) else {}
+    est1, est2 = _leer(estado_f), _leer(rev_f)
+    pub1, pub2 = est1.get("publicado") or {}, est2.get("publicado") or {}
+    activo = bool(rv.get("activo")) and bool(pub1.get("activo")) and bool((pub1.get("coordinador") or {}).get("clave"))
+    if not activo and not pub2.get("activo"):
+        return None
+    nodos = declarados(ahora=ahora, sueltas=NODOS_SSH) if nodos is None else nodos
+    del1 = _claves(pub1) if pub1.get("activo") else set()
+    atac = set(est1.get("atacante") or {}) | set(est1.get("atacante_sale") or {})
+    puertos = {int(v["puerto"]) for v in (pub1.get("prestamistas") or {}).values() if "puerto" in v} \
+        | {int(x["puerto"]) for x in list((est1.get("atacante") or {}).values()) + list((est1.get("atacante_sale") or {}).values())}
+    c1 = (pub1.get("coordinador") or {}).get("clave")
+    dn = duenos_red(conf) if activo else {}
+    dueno = lambda k: dn.get(k) or k
+    no_dirigen = {k for k, d in nodos.items() if d.get("win") or (c1 and dueno(k) == dueno(c1))} | set(rv.get("no_dirigen") or ())
+    pago = conf.get("pago_partido")
+    # (con "atacante" o "carga", también este toma solo lo que necesita más el margen, y deja el resto)
+    conf2 = {k: v for k, v in conf.items() if k not in ("revisa", "prestamistas", "coordinador", "reserva")}
+    conf2.update(_trabajo="qwen4-revisa", _no_dirigen=sorted(no_dirigen), _puertos_atacante=sorted(puertos),
+                 fuera=sorted(set(conf.get("fuera") or []) | del1 | atac),
+                 **({"pago_partido": {**pago, "pendiente": str(Path(pago.get("pendiente", ASIGNACION_PENDIENTE)).with_name(
+                     Path(pago.get("pendiente", ASIGNACION_PENDIENTE)).stem + "-revisa.json"))}} if pago else {}))
+    g1 = {**{k: v for k, v in conf.items() if k not in ("prestamistas", "coordinador", "reserva", "revisa")},
+          **({"activo": True, "prestamistas": pub1["prestamistas"], "coordinador": pub1["coordinador"],
+              **({"reserva": pub1["reserva"]} if (pub1.get("reserva") or {}).get("hasta") else {})}
+             if pub1.get("activo") else {"activo": False, "prestamistas": {}}),
+          "_atacante": est1.get("atacante") or {}}
+
+    def pub_revisa(prop):
+        r = {"coordinador": prop["coordinador"], "prestamistas": prop["prestamistas"],
+             **({"reserva": prop["reserva"]} if (prop.get("reserva") or {}).get("hasta") else {})} \
+            if prop.get("activo", True) and (prop.get("coordinador") or {}).get("clave") else None
+        base_pub({**g1, **({"_revisa": r} if r else {}), "_solo_revisa": True})
+    if not activo:   # el primero ya no publica, o se apagó el interruptor: se retira ya, aunque esté en uso
+        if not simulacro:
+            base_pub({**g1, "_solo_revisa": True})
+            est2["publicado"] = {"activo": False}
+            tmp = rev_f.with_suffix(".tmp"); tmp.write_text(json.dumps(est2, indent=1)); tmp.replace(rev_f)
+        return {"accion": "retirar", "nota": "el primer grupo no publica" if rv.get("activo") else "apagado en la configuración"}
+    nodos2 = {k: d for k, d in nodos.items() if k not in del1 and k not in atac}
+    r2 = dict(resto, estado_f=rev_f, registro_f=registro_f.with_name(registro_f.stem + "-revisa" + registro_f.suffix))
+    linea = _auto(conf2, simulacro, nodos2, ahora, publicar_fn=pub_revisa, vivo_fn=vivo_fn, **r2)
+    return {k: linea[k] for k in ("accion", "coordinador", "prestamistas", "memoria_gb", "necesita_gb", "nota") if k in linea}
 
 
 PIDE_ATACANTE = Path("/var/lib/nint-epocas-def/atacante/pide-memoria.json")   # conf["atacante"]["pide"]

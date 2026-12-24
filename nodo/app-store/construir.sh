@@ -3,7 +3,8 @@
 #   bash construir.sh CARPETA_DE_TRABAJO [VERSION] [URL_DEL_BUZON]
 # Todo lo que se baja va fijado por sha256. Dentro del paquete:
 #   python\      Python 3.12 para Windows + cryptography/certifi (ruedas fijadas por huella)
-#   motor\       Ollama para Windows: procesador + Vulkan (tarjetas NVIDIA, AMD e Intel, ~41 MB); sin CUDA (~2 GB) ni ROCm
+#   motor\       Ollama para Windows: procesador + Vulkan (tarjetas NVIDIA, AMD e Intel, ~41 MB) y el runtime de Visual C++;
+#                sin CUDA (~2 GB) ni ROCm
 #   trozo\       llama.cpp oficial b12977 (CPU): ggml-rpc-server.exe para prestar memoria y llama-server.exe
 #                para coordinar un modelo partido (0.1.7), con sus DLL y el runtime de Visual C++
 #   app\         nint_store.py (ventana + trabajo de fondo) y app\nodo\ (código del nodo, fijo)
@@ -48,9 +49,11 @@ for n in z.namelist():
 P
 
 # Trozo de llama.cpp (prestar memoria, 0.1.7): solo los ficheros que hacen falta, todos en trozo\.
-python3 - llama-win.zip ollama-win.zip "$W/trozo" <<'P'
+python3 - llama-win.zip ollama-win.zip "$W/trozo" "$W/motor/lib/ollama" <<'P'
 import sys, zipfile, pathlib
 z = zipfile.ZipFile(sys.argv[1]); ol = zipfile.ZipFile(sys.argv[2]); dest = pathlib.Path(sys.argv[3])
+motor = pathlib.Path(sys.argv[4])
+assert (motor / "llama-server.exe").exists(), "el llama-server.exe de Ollama no está donde se espera"
 por_nombre = {pathlib.PurePosixPath(n).name.lower(): n for n in z.namelist() if not n.endswith("/")}
 quiero = ["ggml-rpc-server.exe", "ggml.dll", "ggml-base.dll", "ggml-rpc.dll", "libomp.dll",       # prestar
           "llama-server.exe", "llama-server-impl.dll", "llama.dll", "llama-common.dll", "mtmd.dll"]  # coordinar
@@ -69,8 +72,14 @@ for n in ("msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"):
         (dest / n).write_bytes(ol.read(ol_nombres[n]))
     else:
         raise SystemExit(f"no encuentro {n} (runtime de Visual C++) en ningún zip")
+    # 0.1.30: también junto al llama-server.exe de Ollama. Ollama lo trae solo en vulkan\ y cuenta con el PATH, que una
+    # app de la Store no usa para buscar DLL: en un Windows sin el runtime instalado salían ventanas de error.
+    (motor / n).write_bytes(ol.read(ol_nombres[n]))
 print("trozo:", len(quiero) + 3, "ficheros,", sum(f.stat().st_size for f in dest.iterdir()) // 2 ** 20, "MB")
 P
+
+# Ningún programa del paquete puede pedir una DLL que un Windows recién instalado no tenga.
+python3 "$AQUI/comprobar_dll.py" "$W" || exit 1
 
 # Código del nodo (0.1.7): EXACTAMENTE el que distribuye hoy la red (no las copias locales, que pueden llevar
 # cambios sin desplegar), bajado del buzón y comprobado contra su SHA256SUMS. Incluye el firmante del comité
