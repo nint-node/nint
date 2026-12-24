@@ -71,6 +71,7 @@ MAX_CUERPO = 2 * 1024 * 1024
 MAX_PENDIENTES = 2000
 VOTACION_EPOCAS = 168      # = VotingEpochs de nint-cosmos/treasury_gov.go
 TOPE_VOTO_DESDE = 168   # época desde la que la cadena recorta cada cuenta al 21 % del peso (y acepta vetos)
+ACTIVO_SUBIDA_S = 3 * 3600   # un invitado «sigue trabajando» si subió trabajo en las últimas 3 horas
 ACTIVO_EPOCAS = 24         # un invitado «sigue trabajando» si recibió algo en las últimas 24 épocas (un día)
 POR_MINUTO = 600           # peticiones por IP y minuto
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
@@ -584,8 +585,8 @@ class Buzon:
     def invitados(self, k: str) -> tuple[int, dict]:
         """Quién entró con el código de este nodo, sin claves: total, segundo nivel y, de cada invitado directo
         (del más reciente al más antiguo, 50 como mucho), la hora (redondeada a la hora) a la que entró, si
-        sigue trabajando (recibió algo en las últimas ACTIVO_EPOCAS épocas liquidadas) y la última vez que
-        recibió algo. La red no sabe si alguien desinstaló la app: solo ve que su nodo deja de trabajar."""
+        sigue trabajando (subió trabajo en las últimas ACTIVO_SUBIDA_S), la última vez que recibió algo y la de su
+        última subida (redondeadas a la hora). La red no sabe si alguien desinstaló la app: solo ve que su nodo deja de trabajar."""
         if not HEX64.match(k) or k not in self.red()["nodos"]:
             return 404, {"error": "ese nodo no está en la red"}
         self.orden_alta()
@@ -600,10 +601,22 @@ class Buzon:
         for x in sorted(directos, key=lambda x: self._entrada.get(x, 0), reverse=True)[:50]:
             n = ultima.get(x)
             # "id": señal fija de ese invitado para que la web le ponga un apodo; no deja sacar su clave
+            sub = self.ultima_subida(x)
+            # 24 dic: «trabajando» sale de su última subida de trabajo (ACTIVO_SUBIDA_S), no de cobrar: un nodo apagado
+            # seguía «trabajando» un día entero mientras se le pagaba trabajo viejo revisado tarde. "ultima_vez" sigue
+            # siendo el último cobro.
             entradas.append({"id": hashlib.sha256(f"invitado:{k}:{x}".encode()).hexdigest()[:12],
-                             "hora": fmt(self._entrada.get(x, 0)), "trabajando": n is not None and n >= desde,
-                             "ultima_vez": fmt(self.hora_de_epoca(n)) if n is not None else None})
+                             "hora": fmt(self._entrada.get(x, 0)), "trabajando": sub is not None and time.time() - sub < ACTIVO_SUBIDA_S,
+                             "ultima_vez": fmt(self.hora_de_epoca(n)) if n is not None else None,
+                             "ultima_subida": fmt(sub) if sub is not None else None})
         return 200, {"total": len(directos), "segundo_nivel": segundo, "entradas": entradas}
+
+    def ultima_subida(self, k: str):
+        """Hora (unix) de la última línea de trabajo que subió ese nodo (el fichero del día más reciente); None si nunca."""
+        try:
+            return max(f.stat().st_mtime for f in (self.datos / "publico" / k[:16]).glob("*.jsonl"))
+        except (OSError, ValueError):
+            return None
 
     def ultima_epoca_con_trabajo(self, claves: set) -> dict:
         """clave -> última época liquidada en la que recibió algo por su trabajo (solo las claves pedidas)."""
