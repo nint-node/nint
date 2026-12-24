@@ -95,3 +95,28 @@ class TestSinCandidatas(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MotorVacio(unittest.TestCase):
+    """24 dic: GPU sin memoria -> Ollama dice "done" con 0 tokens escritos pero con candidatas: el nodo no opina."""
+    def ollama(self, r):
+        import nint_nodo as nn
+        o = nn.Ollama.__new__(nn.Ollama)
+        o.llamar = lambda *a, **k: r
+        return o
+
+    def test_vacio_con_candidatas_es_motor_roto(self):
+        import nint_nodo as nn
+        o = self.ollama({"done": True, "model": "m", "response": "", "eval_count": 0,
+                         "logprobs": [{"top_logprobs": [{"bytes": [97], "logprob": -0.1}]}]})
+        with self.assertRaises(nn.MotorRoto):
+            o.top("m", "x")
+        with self.assertRaises(nn.MotorRoto):
+            nn.termina_bien(o, "m", "{p}", "p", ["a"], 10)
+
+    def test_normal_sigue_igual(self):
+        cs = [{"bytes": [97], "logprob": -0.1}]
+        o = self.ollama({"done": True, "model": "m", "response": "a", "eval_count": 1, "logprobs": [{"top_logprobs": cs}]})
+        self.assertEqual(o.top("m", "x"), cs)
+        o = self.ollama({"done": True, "model": "m", "response": "", "eval_count": 1, "logprobs": [{"top_logprobs": []}]})
+        self.assertEqual(o.top("m", "x"), [])   # fin de turno o pieza retenida: como siempre

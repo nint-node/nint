@@ -546,7 +546,12 @@ class Ollama:
             "top_logprobs": 10, "keep_alive": "2m",
             "options": {"temperature": 0, "seed": 0, "num_predict": 1, "top_k": 1}}, timeout=300)
         motor_sano(r)
-        return (r.get("logprobs") or [{}])[0].get("top_logprobs", [])
+        cs = (r.get("logprobs") or [{}])[0].get("top_logprobs", [])
+        if cs and r.get("response") == "" and r.get("eval_count", 1) == 0:
+            # 24 dic: con la memoria de la GPU llena, Ollama puede contestar "done" sin escribir nada (0 tokens) y aun así
+            # traer candidatas. Eso es el motor roto, no la respuesta: el nodo no opina (antes: «cortada antes de tiempo»).
+            raise MotorRoto("el motor no escribió nada")
+        return cs
 
     def seguir(self, modelo: str, texto_crudo: str, n: int | None = None) -> tuple:
         """Lo que el modelo escribe solo (greedy) tras texto_crudo, hasta n tokens -> (texto, ¿se paró por fin de turno?).
