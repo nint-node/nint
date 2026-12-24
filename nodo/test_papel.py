@@ -101,6 +101,8 @@ class Papel(Base):
         sin = lambda n, *a, **k: (_ for _ in ()).throw(ModuleNotFoundError(name=n)) if n == "nint_presta" else real(n, *a, **k)
         with um.patch("builtins.__import__", sin):
             self.assertEqual(self.b.motivo_papel(r, self.b.red()), "falta nint_presta.py junto al buzón")
+        with um.patch.object(P, "datos_papel", side_effect=ValueError):
+            self.assertEqual(self.b.motivo_papel(r, self.b.red()), "no se pudo comprobar (ValueError)")
         self.assertEqual(self.manda(), 1)
         self.assertNotIn("motivos_papel", self.b.registros(b"")[1])
 

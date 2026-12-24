@@ -840,12 +840,17 @@ class Buzon:
         nint_presta.py, y nadie lo vio en cinco días)."""
         if red.get("pago_partido") is not True:
             return "la red no paga el modelo partido"
-        import time
         try:
-            import nint_prestamo as pr
-            import nint_presta as P
+            return self._motivo_papel(r, red, ahora)
         except ImportError as e:
             return f"falta {e.name}.py junto al buzón"
+        except Exception as e:   # un papel raro nunca tumba la petición: se rechaza y se dice por qué
+            return f"no se pudo comprobar ({type(e).__name__})"
+
+    def _motivo_papel(self, r: dict, red: dict, ahora: float | None) -> str | None:
+        import time
+        import nint_prestamo as pr
+        import nint_presta as P
         if not pr.papel_valido(r, red["network"], red["nodos"]):
             return "papel mal formado o firma no válida"
         o = leer_json(Path(self.conf.get("presta_publico", "/var/www/nint-descargas/presta.json")), {})
