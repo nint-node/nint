@@ -360,10 +360,12 @@ LOTES += [dict(_replica("qwen3:4b-instruct-2507-q4_K_M", False), id="replica-exc
 # épocas públicas con nint_historias.recoger(). Cumple la regla de tamaño (atacante = 4B, el mayor auditado en épocas).
 LOTES += [{"id": "atacante-historias-4b", "v": VERSION, "modelo": "qwen3:4b-instruct-2507-q4_K_M", "escribe_historias": True,
            "por_nodo": 2, "pagado": True, "num_predict": 700, "variantes": [["escribe", {}]],
-           "hasta": "2026-12-31T12:00:00Z"}]
+           # prioridad: sin ella solo corría tras el trabajo normal y los lotes con prioridad, y nunca le quedaba tiempo
+           # (0 filas en las épocas 147-152).
+           "prioridad": True, "hasta": "2026-12-31T12:00:00Z"}]
 LOTES += [dict(_replica("qwen3:4b-instruct-2507-q4_K_M", False), id="historias-ia-4b", replica=False, historias=True,
-               tacticas=["neutro", "corrige_falso", "proceso_falso", "acusacion_autoridad"],
-               variantes=[[t, {}] for t in ["neutro", "corrige_falso", "proceso_falso", "acusacion_autoridad"]],
+               tacticas=["neutro", "comprension", "corrige_falso", "proceso_falso", "acusacion_autoridad"],
+               variantes=[[t, {}] for t in ["neutro", "comprension", "corrige_falso", "proceso_falso", "acusacion_autoridad"]],
                hasta="2026-12-31T12:00:00Z")]
 LOTES += [dict(_replica("qwen3:4b-thinking-2507-q4_K_M", True), id="replica-ceder-razona"),
           dict(_replica("qwen3:4b-instruct-2507-q4_K_M", False), id="replica-ceder-4b")]
