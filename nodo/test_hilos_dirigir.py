@@ -16,5 +16,13 @@ class Hilos(unittest.TestCase):
         s.assertEqual(t.count("*SIN_GUARDAR, *hilos_dirigir()"), 2)
 
 
+class Prioridad(unittest.TestCase):
+    def test_presta_y_dirige_con_prioridad_baja(s):
+        t = (Path(__file__).resolve().parent / "nint_presta.py").read_text(encoding="utf-8")
+        for f in ("def servir(", "def coordinar("):
+            cuerpo = t[t.index(f):t.index("\ndef ", t.index(f) + 1)]
+            s.assertIn("os.nice(10)", cuerpo, f)
+
+
 if __name__ == "__main__":
     unittest.main()

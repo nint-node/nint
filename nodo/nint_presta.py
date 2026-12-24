@@ -986,6 +986,11 @@ def vigia(config: Path, url_ordenes: str = URL_ORDENES, abrir=None) -> str:
 def servir(config: Path, url_ordenes: str = URL_ORDENES):
     d = _d(config)
     (d / "fondo.pid").write_text(str(os.getpid()))
+    if hasattr(os, "nice"):   # como quien dirige: prioridad baja, el dueño del equipo va primero (24 dic; antes solo coordinar)
+        try:
+            os.nice(10)
+        except OSError:
+            pass
     procs = {"rpc": None, "ssh": None}
     fin = {"ya": False}
 
