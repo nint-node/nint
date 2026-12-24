@@ -611,6 +611,27 @@ def puede_coordinar(config: Path, o: dict, orden: dict) -> str | None:
 
 # ---------- piezas: binario, clave SSH ----------
 
+def encerrar(cmd: list, cache: Path, puerto: int) -> list:
+    """La orden del trozo, encerrada si este equipo sabe (nint_encierro); si no, la misma."""
+    try:
+        import nint_encierro as en
+        return en.orden(cmd, cache, puerto)
+    except Exception:
+        return cmd
+
+
+def arranco(proc, puerto: int, plazo: float = 30) -> bool:
+    """¿El trozo ya escucha en su puerto? False si se cerró antes o no llega a escuchar en el plazo."""
+    fin = time.monotonic() + plazo
+    while proc.poll() is None and time.monotonic() < fin:
+        try:
+            socket.create_connection(("127.0.0.1", puerto), 1).close()
+            return proc.poll() is None
+        except OSError:
+            time.sleep(0.2)
+    return False
+
+
 def buscar_rpc(config: Path, o: dict) -> Path:
     """El trozo de llama.cpp: el que ya tenga el nodo (motores/), el de la app, o el de la versión que
     fija presta.json (solo binarios oficiales de llama.cpp con su sha256; ver nint_motor.manifiesto_valido)."""
@@ -658,6 +679,17 @@ def sabe_disco(o: dict) -> bool:
         return disco_valido(o.get("rpc_disco")) and mo.plataforma() in o["rpc_disco"]["binarios"]
     except Exception:
         return False
+
+
+def dispositivo_disco(disco: bool, plataforma: str | None = None) -> list:
+    """El trozo del disco solo lee del disco en la CPU: en un Mac, sin «-d CPU» usa Metal y carga las capas en memoria
+    (lo vio la prueba en un Mac M1, 24 dic). En Linux no hace falta, pero tampoco estorba."""
+    if not disco:
+        return []
+    if plataforma is None:
+        import nint_motor as mo
+        plataforma = mo.plataforma()
+    return ["-d", "CPU"] if plataforma.startswith("darwin") else []
 
 
 def buscar_rpc_disco(config: Path, o: dict, bajar_fn=None) -> Path:
@@ -1065,6 +1097,7 @@ def servir(config: Path, url_ordenes: str = URL_ORDENES):
         env = dict(os.environ, LLAMA_CACHE=str(cache), **({"GGML_RPC_MMAP_CACHE": "1"} if disco else {}))
         if disco:
             registrar(d, "presta desde el disco: sus capas se leen del disco cuando hacen falta")
+        cerrado = None
         fallos, ultima_lectura = 0, ahora()
         hilo = {"pre": None, "h": None}
 
@@ -1083,9 +1116,23 @@ def servir(config: Path, url_ordenes: str = URL_ORDENES):
                     registrar(d, f"el trozo se cerró (código {procs['rpc'].returncode}); se relanza")
                     fallos += 1
                 log = open(d / "trozo.log", "ab")
-                procs["rpc"] = subprocess.Popen([str(rpc), "-H", "127.0.0.1", "-p", str(local), "-c"], env=env,
-                                                stdin=subprocess.DEVNULL, stdout=log, stderr=log, cwd=str(d))
-                time.sleep(2)
+                lanzar = lambda c: subprocess.Popen(c, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, cwd=str(d))
+                orden_rpc = [str(rpc), "-H", "127.0.0.1", "-p", str(local), "-c", *dispositivo_disco(disco)]
+                if cerrado is None:   # primera vez, con el túnel aún sin abrir: ¿arranca encerrado en este equipo?
+                    cerrado = encerrar(orden_rpc, cache, local) != orden_rpc
+                    procs["rpc"] = lanzar(encerrar(orden_rpc, cache, local))
+                    if not cerrado:
+                        time.sleep(2)
+                    elif not arranco(procs["rpc"], local):
+                        if procs["rpc"].poll() is None:
+                            procs["rpc"].kill()
+                        procs["rpc"].wait()
+                        registrar(d, "el trozo no arranca encerrado en este equipo: se lanza como antes")
+                        cerrado = False
+                        procs["rpc"] = lanzar(orden_rpc); time.sleep(2)
+                else:   # ya decidido: si alguien lo tumba por el túnel, no vuelve sin encierro
+                    procs["rpc"] = lanzar(encerrar(orden_rpc, cache, local) if cerrado else orden_rpc)
+                    time.sleep(2)
             if procs["ssh"] is None or procs["ssh"].poll() is not None:
                 if procs["ssh"] is not None:
                     fallos += 1

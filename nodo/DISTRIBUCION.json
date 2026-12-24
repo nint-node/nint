@@ -49,6 +49,7 @@
   "nint_sorteo.py": "nodo/nint_sorteo.py",
   "nint_tesoreria.py": "nodo/nint_tesoreria.py",
   "nint_trozos.py": "nodo/nint_trozos.py",
+  "nint_encierro.py": "nodo/nint_encierro.py",
   "nint_ventana.py": "nodo/nint_ventana.py",
   "nint_ventana_linux.py": "nodo/nint_ventana_linux.py"
  },

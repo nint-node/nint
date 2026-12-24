@@ -268,6 +268,25 @@ class Nodo(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             self.assertFalse(self.nodo(Path(t), False).con_sorteo())
 
+    def test_en_un_nodo_lento_las_que_no_cupieron_van_al_final(self):
+        from unittest import mock
+        import time
+        import test_primero_lo_pagado as tp
+        with tempfile.TemporaryDirectory() as t:
+            n, pasos = tp.nodo(), []
+            n.dir, n.nombre, n.cfg = Path(t), "n", {"segundos_ciclo": 1000}
+            (n.dir / "pendientes-red.json").write_text(json.dumps({"epoca": 1, "ids": [], "sorteadas": True}))
+            n.ollama = mock.Mock()
+            n.motor_nombre, n.motor_local, n.sin_memoria = None, False, None
+            for f in ("usar_ollama_propio", "preparar_motor", "evolucionar_motor", "guardar_estado"):
+                setattr(n, f, lambda *a: None)
+            n.modelos_listos, n.votar_escaladas, n.es_lento = (lambda: []), (lambda *a: 0), (lambda clave: True)
+            n.verificar_ajenas = lambda c, m, cuantas, ov, cl, solo=False: pasos.append((cuantas, solo, round(n.hasta - time.time()))) or 0
+            n.generar_propias = lambda *a: pasos.append(("gen", round(n.hasta - time.time()))) or 0
+            with mock.patch.object(nn, "cargar_clave", return_value=None), mock.patch.object(nn, "clase_hardware", return_value="c"):
+                self.assertNotIn("error", n.ciclo())
+        self.assertEqual(pasos, [(10**6, True, 250), (1, False, 250), ("gen", 1000), (10**6, True, 1000)])
+
 
 if __name__ == "__main__":
     unittest.main()
