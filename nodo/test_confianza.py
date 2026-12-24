@@ -119,11 +119,11 @@ class Epocas(unittest.TestCase):
         dec, _, _, _ = self.pasar(e, aut, {}, 2 + nc.ESPERA_MAX)
         self.assertEqual({r for r, d in dec.items() if d == "valida"}, {r for r, x in rev.items() if not x})
 
-    def un_solo_revisor(self, responde):
+    def un_solo_revisor(self, responde, hasta=90):
         """h0 es el autor y solo h1 puede revisar su modelo. responde(respuesta) -> resultado o None."""
         e, votos, abiertas, pagadas, total = red(5), {}, {}, set(), 0
         nodos = {k: {"prestado": False} for k in e["nodos"]}
-        for ep in range(2, 90):
+        for ep in range(2, hasta):
             if ep < 30:
                 abiertas.update({f"{ep}-{i}": "h0" for i in range(12)})
                 total += 12
@@ -136,20 +136,53 @@ class Epocas(unittest.TestCase):
             for r, d in dec.items():
                 if d != "pendiente":
                     del abiertas[r]
+        self.abiertas, self.estado = abiertas, e
         return pagadas, total, votos
 
     def test_un_solo_revisor_y_todo_falso_no_cobra(self):
         for no in ("RECHAZADA", "DISPUTA"):
             self.assertEqual(self.un_solo_revisor(lambda r: no)[0], set())
 
-    def test_un_solo_revisor_que_nunca_contesta_se_paga(self):
-        pagadas, total, votos = self.un_solo_revisor(lambda r: None)
-        self.assertEqual(len(pagadas), total - len(votos))   # todo lo que esperaba; las elegidas siguen pendientes
+    def test_un_solo_revisor_y_unas_pocas_falsas(self):
+        falsa = lambda r: r.endswith("-3")
+        pagadas, total, _ = self.un_solo_revisor(lambda r: "RECHAZADA" if falsa(r) else "ACEPTADA")
+        self.assertFalse([r for r in pagadas if falsa(r)])
+        self.assertEqual(len(pagadas), total * 11 // 12)
+        self.assertTrue(nc.de_confianza(self.estado["nodos"]["h0"]))
 
-    def test_un_solo_revisor_con_un_error_no_retiene_las_buenas(self):
-        pagadas, total, votos = self.un_solo_revisor(lambda r: "RECHAZADA" if r.endswith("-3") else "ACEPTADA")
-        self.assertEqual({r for r in votos if r not in pagadas}, {r for r in votos if r.endswith("-3")})
-        self.assertEqual(len(pagadas) + sum(r.endswith("-3") for r in votos), total)
+    def test_un_solo_revisor_y_todo_bueno_cobra_todo(self):
+        pagadas, total, _ = self.un_solo_revisor(lambda r: "ACEPTADA")
+        self.assertEqual(len(pagadas), total)
+
+    def test_la_rechazada_caduca_y_la_que_nadie_contesto_no(self):
+        pagadas, total, _ = self.un_solo_revisor(lambda r: "RECHAZADA", 28 + nc.CADUCA)
+        self.assertEqual((len(pagadas), len(self.abiertas) > 0), (0, True))
+        self.un_solo_revisor(lambda r: "RECHAZADA", 30 + nc.CADUCA)
+        self.assertEqual((self.abiertas, self.estado["abiertas"], self.estado["faros"], self.estado["tandas"]), ({}, {}, {}, {}))
+        self.assertTrue(nc.de_confianza(self.estado["nodos"]["h0"]))   # ni cuenta para la confianza
+        pagadas, total, _ = self.un_solo_revisor(lambda r: None, 30 + nc.CADUCA)
+        self.assertEqual((len(pagadas), len(self.abiertas)), (0, total))
+
+    def test_vence_la_espera_con_un_error_y_se_pagan_las_demas(self):
+        """Dos revisores posibles, pero uno no contesta nunca: la tanda pasa a revisarse entera."""
+        e, votos = red(5), {}
+        nodos = {k: {"prestado": False} for k in e["nodos"]}
+        aut = {f"r{i}": "h0" for i in range(48)}
+        mal, pagadas = None, set()
+        for ep in range(2, 60):
+            datos = {r: (k, [{"clave_publica": "h1", "resultado": votos[r]}] if r in votos else [], {"h0", "h1", "h2"}, set())
+                     for r, k in aut.items()}
+            dec, _, quien, e = nc.liquidar(datos, {"h1", "h2"}, e, nodos, ep, f"f{ep}", D)
+            if ep == 2:
+                self.assertLess(len(quien), 48)
+            for r in sorted(r for r, ks in quien.items() if "h1" in ks):
+                mal = mal or r
+                votos[r] = "RECHAZADA" if r == mal else "ACEPTADA"
+            pagadas |= {r for r, d in dec.items() if d == "valida"}
+            for r, d in dec.items():
+                if d != "pendiente":
+                    del aut[r]
+        self.assertEqual((set(aut), len(pagadas)), ({mal}, 47))
 
     def test_el_estado_pasa_por_json_y_no_se_modifica_el_anterior(self):
         aut = {f"r{i}": "h0" for i in range(24)}

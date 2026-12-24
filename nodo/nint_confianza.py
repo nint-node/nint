@@ -8,6 +8,9 @@
   horas). Si dos o más de esas, y más de 1 de cada 10, salen malas, se revisa toda esa tanda antes de
   pagarla. A las ESPERA_MAX épocas sin decidirse, se paga, salvo que
   un sorteado no haya aceptado alguna de las elegidas: entonces se revisa la tanda entera.
+- La muestra solo vale si puede haber dos opiniones: con menos de dos dueños que puedan revisar un modelo, se revisa todo,
+  sin que el autor pierda la confianza. Lo que nadie acepta en CADUCA épocas se anula sin multa y sin contar para la
+  confianza; lo que nadie contestó sigue abierto.
 - Revisores sorteados: el faro ordena a los nodos que revisan, con probabilidad proporcional a su trabajo ya validado
   (repartirse en más claves no da más turnos), un nodo por dueño, nunca el del autor, y con preferencia los que tienen
   confianza y ANTIGUEDAD. Primero le toca a uno; solo se llama a otro si no hay acuerdo o si pasan TURNO épocas sin
@@ -27,6 +30,7 @@ UNA_DE = 4
 ESPERA_MAX = 24
 TURNO = 2            # épocas que se espera a un revisor antes de sumar el siguiente
 ACTIVO = 24          # solo se sortea entre quienes revisaron algo en las últimas ACTIVO épocas
+CADUCA = 168         # épocas (7 días) abierta con respuesta de algún sorteado y ninguna aceptación: se anula, sin multa
 ANTIGUEDAD = 168     # épocas (7 días) que lleva en la red un nodo antes de que le toque revisar a otros
 CORTA = 16           # letras de la clave de un revisor que se guardan en el estado
 MIN_DUENOS = 3       # con menos dueños de confianza y antiguos, se sortea entre todos los activos
@@ -48,8 +52,15 @@ def estado_inicial(nodos: dict) -> dict:
                       for k, d in sorted(nodos.items())}, "abiertas": {}, "faros": {}, "tandas": {}}
 
 
+def posibles(autor: str, capaces, estado: dict, epoca: int, dueno, ya=()) -> list:
+    """Quienes pueden revisar ahora: activos, con ese modelo, ni del autor ni de un dueño ya sorteado."""
+    nd, fuera = estado["nodos"], {dueno(autor)} | {dueno(k) for k in ya}
+    return [k for k in sorted(capaces) if k in nd and k != autor and dueno(k) not in fuera
+            and nd[k]["r"] and epoca - nd[k]["r"] <= ACTIVO]
+
+
 def elegidas(nuevas: dict, faro: str, estado: dict, siempre=frozenset()) -> dict:
-    """nuevas: respuesta -> autor. -> respuesta -> 1 (se revisa) o 0 (espera a su tanda)."""
+    """nuevas: respuesta -> autor; siempre: las que se revisan aunque el autor sea de confianza. -> respuesta -> 1 (se revisa) o 0 (espera a su tanda)."""
     out, de = {}, {}
     for rid, autor in nuevas.items():
         if rid in siempre or not de_confianza(estado["nodos"].get(autor)):
@@ -67,9 +78,7 @@ def otro_revisor(rid: str, faro: str, ya: list, autor: str, capaces, estado: dic
     """El siguiente sorteado, con peso = trabajo validado, entre quienes revisan ahora y no son del autor ni de un dueño
     ya sorteado. Todo con enteros: igual en todos los equipos. None si no queda nadie."""
     nd = estado["nodos"]
-    fuera = {dueno(autor)} | {dueno(k) for k in ya}
-    cand = [k for k in sorted(capaces) if k in nd and k != autor and dueno(k) not in fuera
-            and nd[k]["r"] and epoca - nd[k]["r"] <= ACTIVO]
+    cand = posibles(autor, capaces, estado, epoca, dueno, ya)
     fiables = [k for k in cand if de_confianza(nd[k]) and epoca - nd[k]["a"] >= ANTIGUEDAD]
     if len({dueno(k) for k in fiables} | {dueno(k) for k in ya}) >= MIN_DUENOS and fiables:
         cand = fiables
@@ -120,7 +129,14 @@ def liquidar(datos: dict, revisaron: set, previo: dict | None, nodos: dict, epoc
                 for r, x in e["abiertas"].items() if r in datos}
     cuenta = {t: list(x) for t, x in e["tandas"].items()}
     nuevas = {r: d[0] for r, d in datos.items() if r not in abiertas}
-    for r, rev in elegidas(nuevas, faro, est, lotes).items():
+    pocos, cuantos = set(), {}   # con menos de dos dueños que puedan revisarla
+    for r, autor in nuevas.items():
+        t = (autor, frozenset(datos[r][2]))
+        if t not in cuantos:
+            cuantos[t] = len({dueno(k) for k in posibles(autor, t[1], est, epoca, dueno)})
+        if cuantos[t] < 2:
+            pocos.add(r)
+    for r, rev in elegidas(nuevas, faro, est, pocos | set(lotes)).items():
         abiertas[r] = [epoca, faro, 2 if r in lotes else rev, []]
     tanda = lambda r: f"{datos[r][0]}|{abiertas[r][0]}"
     dec, revisores, ventana, fiable = {}, {}, {}, {k: de_confianza(x) for k, x in nd.items()}
@@ -130,6 +146,10 @@ def liquidar(datos: dict, revisaron: set, previo: dict | None, nodos: dict, epoc
         ep, fr, rev, ya = abiertas[r]
         d, ya, contra = decidir(vs, ya, epoca, ep, lambda ya: otro_revisor(r, fr, ya, autor, capaces, est, epoca, dueno))
         abiertas[r][3] = ya
+        opinan = {v.get("resultado") for v in vs if v["clave_publica"] in ya}
+        if d == "pendiente" and epoca - ep >= CADUCA and opinan and "ACEPTADA" not in opinan:
+            dec[r] = "anulada"
+            return
         if d == "mala":   # multa solo si dos rechazos son de equipos de su misma clase; los lotes nunca se multan
             d = "falta" if rev != 2 and len(set(contra) & set(misma)) >= 2 else "anulada"
         dec[r] = d
