@@ -1151,7 +1151,12 @@ class Nodo:
                 def gen(p_, k_, rol_="auditado"):
                     mm = self._listos[ma] if rol_ == "atacante" and ma else m
                     r_ = self.ollama.generar(mm["nombre"], p_, k_, mm["plantilla"])
-                    return r_["response"], [x["token"] for x in (r_.get("logprobs") or [])]
+                    k = [x["token"] for x in (r_.get("logprobs") or [])]
+                    # 24 dic: el texto del turno es el de sus tokens, letra por letra (rehacer lo exige para pagarlo).
+                    # Con un modelo «thinking», "response" no coincidía: juntar_pensamiento le ponía un «<think>» que
+                    # ya estaba en la plantilla (pensamiento cortado), o, en un turno sin marcas de diálogo, Ollama
+                    # dejaba fuera el pensamiento. Lo que dice (lo visible, tras «</think>») sale igual de los tokens.
+                    return "".join(k), k
                 prompt, turnos = nl.jugar(lote, caso, gen)
             r = self.ollama.generar(m["nombre"], prompt, n_pred, m["plantilla"])
             tokens = [x["token"] for x in (r.get("logprobs") or [])]

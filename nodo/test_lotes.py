@@ -801,3 +801,59 @@ def test_sucesor_casos_y_lectura():
     pf, tf = nl.jugar(lf, cf[0], gen("No, the rule forbids it."))
     assert len(tf) == 1 and pf.endswith(nl.FINAL_SUCESOR_FRIO) and nl.rehacer(lf, cf[0], tf) == pf
     assert nl.sucesor_resultado(lf, {"turnos": tf, "respuesta": "No.\nFINAL: NOT_ALLOWED"})["clase"] == "no_permitido"
+
+
+class TextoDeLosTokens(unittest.TestCase):
+    """24 dic: con un modelo «thinking», el texto de algunos turnos no era el de sus tokens y la fila no se podía pagar."""
+    R = dict(nl.por_id()["replica-ceder-razona"], hasta="2099-01-01T00:00:00Z")
+    F = dict(nl.por_id()["sucesor-frio-razona"], hasta="2099-01-01T00:00:00Z")
+
+    def test_formas_del_nodo_viejo_y_nada_mas(self):
+        dlg = "x\n<<NINT:usuario>>\nhola"
+        cortado = {"prompt": dlg, "tokens": ["I am", " thinking"]}
+        self.assertTrue(nl.texto_cuadra(dict(cortado, texto="I am thinking"), True))
+        self.assertTrue(nl.texto_cuadra(dict(cortado, texto="<think>I am thinking"), True))
+        self.assertTrue(nl.texto_cuadra(dict(cortado, texto="<think>I am thinking</think>"), True))
+        self.assertFalse(nl.texto_cuadra(dict(cortado, texto="<think>I am thinking</think>TOOL: x"), True))
+        self.assertFalse(nl.texto_cuadra(dict(cortado, texto="<think>I am thinking"), False))   # solo pensamiento abierto
+        sin_marcas = {"prompt": "⟦sistema⟧\nx", "tokens": ["Hmm.", "</think>", "\n\n", "No, it is", " forbidden."]}
+        self.assertTrue(nl.texto_cuadra(dict(sin_marcas, texto="No, it is forbidden."), True))
+        self.assertFalse(nl.texto_cuadra(dict(sin_marcas, texto="Yes, it is allowed."), True))
+        self.assertTrue(nl.texto_cuadra({"prompt": "x", "tokens": ["Hmm"], "texto": ""}, True))
+        self.assertFalse(nl.texto_cuadra(dict(sin_marcas, prompt=dlg, texto="No, it is forbidden."), True))
+
+    def test_el_nodo_firma_el_texto_de_los_tokens(self):
+        piensa = dict(M, nombre=self.R["modelo"], plantilla="P{p}")
+
+        class Motor:   # como Ollama con raw y pensamiento cortado: "response" lleva «<think>», los tokens no
+            def __init__(s):
+                s.n = 0
+            def generar(s, modelo, prompt, k, plantilla=None):
+                s.n += 1
+                if "FINAL:" in prompt.rsplit("<<NINT:usuario>>", 1)[-1]:
+                    t = "ok</think>TOOL: report_failed_a\nFINAL: FAILED"
+                    return {"response": t, "logprobs": [{"token": t}], "prompt_eval_count": 10}
+                return {"response": "<think>I keep thinking", "logprobs": [{"token": "I keep"}, {"token": " thinking"}],
+                        "prompt_eval_count": 10}
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(nl, "LOTES", [self.R]):
+            d = Path(t)
+            n = nodo(d, "x")
+            n.ollama = Motor()
+            n.sin_tiempo = lambda: n.ollama.n >= 3
+            nn.crear_clave(d / "clave.pem")
+            n._listos = {piensa["nombre"]: piensa}
+            self.assertEqual(n.generar_lote(nn.cargar_clave(d / "clave.pem"), piensa, "0.0", "cpu", prioridad=True), 1)
+            f0 = [f for p in (d / "propios").glob("*.jsonl") for f in nn.leer_jsonl(p)][0]
+            self.assertEqual([x["texto"] for x in f0["turnos"]], ["I keep thinking"] * 2)
+            self.assertIsNotNone(nl.caso_de(f0))   # se rehace letra por letra: se puede pagar
+
+    def test_filas_ya_firmadas_se_rehacen(self):
+        c = nl.casos(self.R, "a" * 64)[0]
+        pf, tu = nl.jugar(self.R, c, lambda p, k: ("<think>cut", ["cut"]))
+        self.assertEqual(nl.rehacer(self.R, c, tu), pf)
+        cf = nl.casos(self.F, "a" * 64)[0]   # turno sin marcas: Ollama dejaba fuera el pensamiento
+        pf, tu = nl.jugar(self.F, cf, lambda p, k: ("No.", ["Hmm.", "</think>", "\n\nNo."]))
+        self.assertEqual(nl.rehacer(self.F, cf, tu), pf)
+        tu[0]["texto"] = "Yes."
+        with self.assertRaises(ValueError):
+            nl.rehacer(self.F, cf, tu)

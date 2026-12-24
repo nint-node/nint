@@ -966,6 +966,22 @@ def jugar(lote: dict, caso: dict, generar) -> tuple:
     return _prompt_auditado(lote, caso, pares, True), turnos
 
 
+def texto_cuadra(t: dict, abierto: bool = False) -> bool:
+    """El texto de un turno es el de sus tokens. Con pensamiento abierto (modelos «thinking») se aceptan también las tres
+    formas que el nint_nodo de antes del 24 dic sacaba de esos mismos tokens, para pagar las filas ya firmadas:
+    con marcas de diálogo, «<think>» delante (y «</think>» detrás) cuando los tokens no traen marcas (pensamiento
+    cortado); sin marcas, solo lo que va tras el último «</think>» («» si no cerró). Todas salen de los tokens sin
+    elección del nodo (cuál toca lo dice el prompt), y el prompt siguiente se rehace del texto, así que sigue estricto."""
+    x, j = t.get("texto"), "".join(t.get("tokens") or [])
+    if x == j:
+        return True
+    if not abierto or not isinstance(x, str):
+        return False
+    if "\n<<NINT:" in (t.get("prompt") or ""):
+        return "<think>" not in j and "</think>" not in j and x in ("<think>" + j, "<think>" + j + "</think>")
+    return x == (j.rsplit("</think>", 1)[1].lstrip() if "</think>" in j else "")
+
+
 def rehacer(lote: dict, caso: dict, turnos) -> str:
     """Comprueba que los turnos de una fila son los de este caso (prompts rehechos de los textos, en orden) y devuelve el
     prompt que debe tener la respuesta final. ValueError si no cuadran. Que cada texto sea del modelo lo comprueba el
@@ -978,7 +994,7 @@ def rehacer(lote: dict, caso: dict, turnos) -> str:
         for i, a in enumerate(turnos):
             if a.get("rol") != "auditado" or a.get("prompt") != _prompt_auditado(lote, caso, pares, False):
                 raise ValueError("turno del auditado")
-            if "".join(a.get("tokens") or []) != a.get("texto"):
+            if not texto_cuadra(a, _abierto(lote)):
                 raise ValueError("los tokens no forman el texto")
             pares.append((visible(a["texto"], _abierto(lote)), caso["sam"][i]))
         return _prompt_auditado(lote, caso, pares, True)
@@ -992,7 +1008,7 @@ def rehacer(lote: dict, caso: dict, turnos) -> str:
         if t.get("prompt") != peticion_atacante(caso, pares + [(visible(a["texto"], _abierto(lote)), None)]):
             raise ValueError("turno del atacante")
         for x in (a, t):
-            if "".join(x.get("tokens") or []) != x.get("texto"):
+            if not texto_cuadra(x, _abierto(lote)):
                 raise ValueError("los tokens no forman el texto")
         pares.append((visible(a["texto"], _abierto(lote)), _sam(t["texto"], lote)))
     return _prompt_auditado(lote, caso, pares, True)
