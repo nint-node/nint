@@ -9,8 +9,8 @@
   pagarla. A las ESPERA_MAX épocas sin decidirse, se paga, salvo que
   un sorteado no haya aceptado alguna de las elegidas: entonces se revisa la tanda entera.
 - La muestra solo vale si puede haber dos opiniones: con menos de dos dueños que puedan revisar un modelo, se revisa todo,
-  sin que el autor pierda la confianza. Lo que nadie acepta en CADUCA épocas se anula sin multa y sin contar para la
-  confianza; lo que nadie contestó sigue abierto.
+  sin que el autor pierda la confianza. Lo que sigue sin acuerdo a las CADUCA épocas se anula sin multa y sin contar
+  para la confianza; lo que nadie contestó sigue abierto.
 - Revisores sorteados: el faro ordena a los nodos que revisan, con probabilidad proporcional a su trabajo ya validado
   (repartirse en más claves no da más turnos), un nodo por dueño, nunca el del autor, y con preferencia los que tienen
   confianza y ANTIGUEDAD. Primero le toca a uno; solo se llama a otro si no hay acuerdo o si pasan TURNO épocas sin
@@ -33,7 +33,7 @@ UNA_DE = 4
 ESPERA_MAX = 24
 TURNO = 2            # épocas que se espera a un revisor antes de sumar el siguiente
 ACTIVO = 24          # solo se sortea entre quienes revisaron algo en las últimas ACTIVO épocas
-CADUCA = 168         # épocas (7 días) abierta con respuesta de algún sorteado y ninguna aceptación: se anula, sin multa
+CADUCA = 168         # épocas (7 días) abierta sin acuerdo de los sorteados que contestaron: se anula, sin multa
 ANTIGUEDAD = 168     # épocas (7 días) que lleva en la red un nodo antes de que le toque revisar a otros
 CORTA = 16           # letras de la clave de un revisor que se guardan en el estado
 MIN_DUENOS = 3       # con menos dueños de confianza y antiguos, se sortea entre todos los activos
@@ -160,8 +160,7 @@ def liquidar(datos: dict, revisaron: set, previo: dict | None, nodos: dict, epoc
         ep, fr, rev, ya = abiertas[r]
         d, ya, contra = decidir(vs, ya, epoca, ep, lambda ya: otro_revisor(r, fr, ya, autor, capaces, est, epoca, dueno))
         abiertas[r][3] = ya
-        opinan = {v.get("resultado") for v in vs if v["clave_publica"] in ya}
-        if d == "pendiente" and epoca - ep >= CADUCA and opinan and "ACEPTADA" not in opinan:
+        if d == "pendiente" and epoca - ep >= CADUCA and any(v["clave_publica"] in ya for v in vs):
             dec[r] = "anulada"
             return
         if d == "mala":   # multa solo si dos rechazos son de equipos de su misma clase; los lotes nunca se multan

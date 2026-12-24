@@ -178,6 +178,16 @@ class Epocas(unittest.TestCase):
         pagadas, total, _ = self.un_solo_revisor(lambda r: None, 30 + nc.CADUCA)
         self.assertEqual((len(pagadas), len(self.abiertas)), (0, total))
 
+    def test_un_empate_tambien_caduca(self):
+        nodos = {k: {"prestado": False} for k in red(5)["nodos"]}
+        votos = [{"clave_publica": "h1", "resultado": "RECHAZADA"}, {"clave_publica": "h2", "resultado": "ACEPTADA"}]
+        e, visto = red(5), []
+        for ep in range(2, 3 + nc.CADUCA):
+            dec, _, _, e = nc.liquidar({"r": ("h0", votos, {"h1", "h2"}, {"h1", "h2"})}, {"h1", "h2"}, e, nodos, ep, "f", D)
+            visto.append(dec["r"])
+        self.assertEqual((set(visto[:-1]), visto[-1]), ({"pendiente"}, "anulada"))
+        self.assertEqual((e["abiertas"], e["nodos"]["h0"]["v"]), ({}, "1" * nc.VENTANA))
+
     def test_vence_la_espera_con_un_error_y_se_pagan_las_demas(self):
         """Dos revisores posibles, pero uno no contesta nunca: la tanda pasa a revisarse entera."""
         e, votos = red(5), {}
