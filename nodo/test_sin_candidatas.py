@@ -114,6 +114,19 @@ class MotorVacio(unittest.TestCase):
         with self.assertRaises(nn.MotorRoto):
             nn.termina_bien(o, "m", "{p}", "p", ["a"], 10)
 
+    def test_vacio_sin_candidatas_tambien(self):
+        import nint_nodo as nn
+        o = self.ollama({"done": True, "model": "m", "response": "", "eval_count": 0, "done_reason": "stop"})
+        with self.assertRaises(nn.MotorRoto):
+            nn.termina_bien(o, "m", "{p}", "p", ["a"], 10)   # antes: «termina bien» (fin de turno)
+        with self.assertRaises(nn.MotorRoto):
+            o.seguir("m", "x")
+
+    def test_fin_de_turno_de_verdad(self):   # medido con Ollama: fin de turno = 1 token, texto vacío, "stop"
+        o = self.ollama({"done": True, "model": "m", "response": "", "eval_count": 1, "done_reason": "stop"})
+        self.assertEqual(o.top("m", "x"), [])
+        self.assertEqual(o.seguir("m", "x"), ("", True))
+
     def test_normal_sigue_igual(self):
         cs = [{"bytes": [97], "logprob": -0.1}]
         o = self.ollama({"done": True, "model": "m", "response": "a", "eval_count": 1, "logprobs": [{"top_logprobs": cs}]})

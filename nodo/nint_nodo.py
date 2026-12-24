@@ -546,12 +546,7 @@ class Ollama:
             "top_logprobs": 10, "keep_alive": "2m",
             "options": {"temperature": 0, "seed": 0, "num_predict": 1, "top_k": 1}}, timeout=300)
         motor_sano(r)
-        cs = (r.get("logprobs") or [{}])[0].get("top_logprobs", [])
-        if cs and r.get("response") == "" and r.get("eval_count", 1) == 0:
-            # 24 dic: con la memoria de la GPU llena, Ollama puede contestar "done" sin escribir nada (0 tokens) y aun así
-            # traer candidatas. Eso es el motor roto, no la respuesta: el nodo no opina (antes: «cortada antes de tiempo»).
-            raise MotorRoto("el motor no escribió nada")
-        return cs
+        return (r.get("logprobs") or [{}])[0].get("top_logprobs", [])
 
     def seguir(self, modelo: str, texto_crudo: str, n: int | None = None) -> tuple:
         """Lo que el modelo escribe solo (greedy) tras texto_crudo, hasta n tokens -> (texto, ¿se paró por fin de turno?).
@@ -595,6 +590,11 @@ class MotorRoto(FueraDePlazo):
 def motor_sano(r: dict):
     if r.get("done") is False or r.get("model") == "":
         raise MotorRoto("el motor respondió sin terminar")
+    if r.get("eval_count") == 0 and not r.get("response"):
+        # 24 dic: con el motor en error (GPU sin memoria), Ollama contesta 200 al instante sin escribir nada: 0 tokens.
+        # Un fin de turno de verdad cuenta 1 token (el de fin), igual que una pieza retenida. El nodo no opina: antes salía
+        # «respuesta cortada antes de tiempo» (con candidatas) o se aceptaba como fin de turno (sin candidatas).
+        raise MotorRoto("el motor no escribió nada")
 
 
 def _a_tiempo(plazo):
