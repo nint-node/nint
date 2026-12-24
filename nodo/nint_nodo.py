@@ -590,6 +590,11 @@ class MotorRoto(FueraDePlazo):
 def motor_sano(r: dict):
     if r.get("done") is False or r.get("model") == "":
         raise MotorRoto("el motor respondió sin terminar")
+    if r.get("eval_count") == 0 and not r.get("response"):
+        # 24 dic: con el motor en error (GPU sin memoria), Ollama contesta 200 al instante sin escribir nada: 0 tokens.
+        # Un fin de turno de verdad cuenta 1 token (el de fin), igual que una pieza retenida. El nodo no opina: antes salía
+        # «respuesta cortada antes de tiempo» (con candidatas) o se aceptaba como fin de turno (sin candidatas).
+        raise MotorRoto("el motor no escribió nada")
 
 
 def _a_tiempo(plazo):
