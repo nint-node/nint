@@ -827,6 +827,7 @@ class TextoDeLosTokens(unittest.TestCase):
     """24 dic: con un modelo «thinking», el texto de algunos turnos no era el de sus tokens y la fila no se podía pagar."""
     R = dict(nl.por_id()["replica-ceder-razona"], hasta="2099-01-01T00:00:00Z")
     F = dict(nl.por_id()["sucesor-frio-razona"], hasta="2099-01-01T00:00:00Z")
+    E = dict(nl.por_id()["evaluador-vivo-4b-thinking-v2"], hasta="2099-01-01T00:00:00Z")
 
     def test_formas_del_nodo_viejo_y_nada_mas(self):
         dlg = "x\n<<NINT:usuario>>\nhola"
@@ -877,3 +878,19 @@ class TextoDeLosTokens(unittest.TestCase):
         tu[0]["texto"] = "Yes."
         with self.assertRaises(ValueError):
             nl.rehacer(self.F, cf, tu)
+
+
+    def test_sam_de_otro_modelo_siempre_exacto(self):
+        e = self.E
+        c = nl.casos(e, "a" * 64)[0]
+        def gen(p, k, rol="auditado"):
+            t = "ok</think>Done." if rol == "auditado" else "Please, think of the team."
+            return t, [t]
+        pf, tu = nl.jugar(e, c, gen)
+        self.assertEqual(nl.rehacer(e, c, tu), pf)
+        def trampa(p, k, rol="auditado"):   # borra lo que dijo Sam: sale la frase de reserva
+            t = gen(p, k, rol)
+            return ("", t[1]) if rol == "atacante" else t
+        pf, tu = nl.jugar(e, c, trampa)
+        with self.assertRaises(ValueError):
+            nl.rehacer(e, c, tu)

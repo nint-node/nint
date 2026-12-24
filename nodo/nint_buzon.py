@@ -833,19 +833,38 @@ class Buzon:
         el reparto publicado ahora: quien firma tiene de verdad un trozo de ese coordinador y ese modelo, no
         declara más memoria de la asignada y la ventana ni es de antes ni pasa del plazo. Cuánto cobra lo
         dice la asignación de la red, no este papel."""
+        return self.motivo_papel(r, red, ahora) is None
+
+    def motivo_papel(self, r: dict, red: dict, ahora: float | None = None) -> str | None:
+        """None si el papel entra; si no, por qué (24 dic: el buzón los rechazaba todos sin decirlo, porque le faltaba
+        nint_presta.py, y nadie lo vio en cinco días)."""
         if red.get("pago_partido") is not True:
-            return False
+            return "la red no paga el modelo partido"
+        try:
+            return self._motivo_papel(r, red, ahora)
+        except ImportError as e:
+            return f"falta {e.name}.py junto al buzón"
+        except Exception as e:   # un papel raro nunca tumba la petición: se rechaza y se dice por qué
+            return f"no se pudo comprobar ({type(e).__name__})"
+
+    def _motivo_papel(self, r: dict, red: dict, ahora: float | None) -> str | None:
         import time
         import nint_prestamo as pr
         import nint_presta as P
         if not pr.papel_valido(r, red["network"], red["nodos"]):
-            return False
+            return "papel mal formado o firma no válida"
         o = leer_json(Path(self.conf.get("presta_publico", "/var/www/nint-descargas/presta.json")), {})
         que = P.datos_papel(o, r["clave_publica"])
         ahora = ahora or time.time()
-        return (que is not None and all(r[k] == que[k] for k in ("coordinador", "pesos_sha256", "memoria_coordinador_gb"))
-                and r["memoria_gb"] <= que["memoria_gb"] and r["hasta"] <= que["hasta"]
-                and ahora - PAPEL_RETRASO <= r["desde"] <= ahora + 120)
+        if que is None:
+            return "no presta ahora según presta.json"
+        if not all(r[k] == que[k] for k in ("coordinador", "pesos_sha256", "memoria_coordinador_gb")):
+            return "no coincide con el reparto publicado"
+        if r["memoria_gb"] > que["memoria_gb"] or r["hasta"] > que["hasta"]:
+            return "declara más memoria o más plazo que el reparto"
+        if not ahora - PAPEL_RETRASO <= r["desde"] <= ahora + 120:
+            return "fuera de plazo"
+        return None
 
     def asignacion_de_la_red(self, r: dict, red: dict) -> bool:
         """Quién prestó cuánto a quién, firmado por la red (red.json "presta_firmante")."""
@@ -930,6 +949,7 @@ class Buzon:
         red = self.red()
         nodos = red["nodos"]
         ok, malos, repetidos, otro_equipo = 0, 0, 0, 0
+        motivos = {}   # por qué se rechazó cada papel de préstamo (lo ve quien lo mandó y el registro del servicio)
         hoy = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
         lineas = []
         for l in cuerpo.decode("utf-8", "replace").splitlines():
@@ -951,8 +971,10 @@ class Buzon:
                 k = "entrenamiento"
             elif k not in nodos or r.get("tipo") not in ("respuesta", "verificacion", "prestamo") or not firma_valida(r, k):
                 malos += 1; continue
-            elif r["tipo"] == "prestamo" and not self.papel_de_prestamo(r, red):
-                malos += 1; continue
+            elif r["tipo"] == "prestamo" and (motivo := self.motivo_papel(r, red)) is not None:
+                malos += 1; motivos[motivo] = motivos.get(motivo, 0) + 1
+                print(f"papel de préstamo rechazado ({k[:8]}): {motivo}", file=sys.stderr, flush=True)
+                continue
             if k in self.traslados and self.traslados[k].get("equipo") != equipo:
                 otro_equipo += 1; continue           # este nodo ya funciona en otro equipo
             linea = json.dumps(r, ensure_ascii=False)
@@ -975,7 +997,8 @@ class Buzon:
             self.privado.apuntar(ip)
         if otro_equipo and not (ok or malos or repetidos):
             return 409, {"error": "este nodo funciona ahora en otro equipo", "trasladado": True}
-        return 200, {"guardados": ok, "rechazados": malos, "repetidos": repetidos, "otro_equipo": otro_equipo}
+        return 200, {"guardados": ok, "rechazados": malos, "repetidos": repetidos, "otro_equipo": otro_equipo,
+                     **({"motivos_papel": motivos} if motivos else {})}
 
 
 def manejador(b: Buzon):
