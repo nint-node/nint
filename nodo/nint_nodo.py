@@ -593,6 +593,13 @@ class MotorRoto(FueraDePlazo):
     vacías no dicen nada de la respuesta. La revisión se salta (la hace otro nodo), nunca se rechaza por eso."""
 
 
+def es_caso_fijo(fila: dict) -> bool:
+    """Respuesta a un caso fijo de casos.json (dev:/held_out:), sin prueba del generador ni lote. Con generador en marcha
+    la época no la cuenta (nint_epoca: solo pruebas del generador y lotes)."""
+    return ("gen" not in fila and not isinstance(fila.get("lote"), dict)
+            and str(fila.get("caso_id", "")).startswith(("dev:", "held_out:")))
+
+
 def motor_sano(r: dict):
     if r.get("done") is False or r.get("model") == "":
         raise MotorRoto("el motor respondió sin terminar")
@@ -1373,6 +1380,9 @@ class Nodo:
                 continue
             if es_dialogo(fila.get("prompt")) and not le_tocan_dialogos(self.generador(), fila, mia):
                 continue   # sin apuntarla: si este nodo pasa a ser rápido, la verifica
+            if es_caso_fijo(fila) and self.generador():
+                continue   # 24 dic: con generador, la época descarta los casos fijos (apps viejas): revisarlos no sirve de
+                # nada y a un equipo lento le comía el ciclo (Mac Intel: 2 revisiones del 4B = casi todo el ciclo)
             try:
                 salida = self.revisar(fila, clave, pub, por_nombre, umbral, ov, clase)
             except FueraDePlazo:   # se salta (la revisa otro nodo) y cuenta como una de esta ronda
