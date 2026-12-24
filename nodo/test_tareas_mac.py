@@ -1,0 +1,82 @@
+"""python3 test_tareas_mac.py: abrir NINT.app no corta las tareas que ya están puestas, y si una tarda en cerrarse
+se reintenta hasta que queda cargada. Con un launchctl de mentira (no toca las tareas de verdad)."""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+AQUI = Path(__file__).resolve().parent
+# Estado: un fichero por tarea cargada en $EST. Con LENTA=n, tras bootout la tarea aún «se ve» n consultas y
+# bootstrap falla mientras tanto, como hace launchd.
+LAUNCHCTL = r"""#!/bin/bash
+echo "$*" >> "$EST/log"
+case "$1" in
+ print) l="${2##*/}"
+   if [ -f "$EST/cerrando-$l" ]; then n=$(cat "$EST/cerrando-$l"); [ "$n" -le 0 ] && { rm "$EST/cerrando-$l"; exit 113; }; echo $((n-1)) > "$EST/cerrando-$l"; exit 0; fi
+   [ -f "$EST/$l" ] ;;
+ bootout) l="${2##*/}"; [ -f "$EST/$l" ] || exit 3; rm "$EST/$l"; [ "${LENTA:-0}" = 0 ] || echo "$LENTA" > "$EST/cerrando-$l" ;;
+ bootstrap) l="$(basename "$3" .plist)"; [ -f "$EST/$l" ] || [ -f "$EST/cerrando-$l" ] && exit 5; touch "$EST/$l" ;;
+ kickstart) [ -f "$EST/${@: -1}" ] || [ -f "$EST/$(basename "${@: -1}")" ] ;;
+esac
+"""
+TAREAS = ("org.nint.motor", "org.nint.nodo", "org.nint.presta-vigia", "org.nint.firmante")
+
+
+class Tareas(unittest.TestCase):
+    def setUp(self):
+        t = self.t = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, t, True)
+        R = t / "NINT.app/Contents/Resources"
+        (t / "NINT.app/Contents/MacOS").mkdir(parents=True); (R / "nodo").mkdir(parents=True)
+        self.nint = t / "NINT.app/Contents/MacOS/NINT"; shutil.copy(AQUI / "app-mac/NINT", self.nint)
+        for a in ("arm64", "x86_64"):
+            (R / f"python-{a}/bin").mkdir(parents=True)
+            p = R / f"python-{a}/bin/python3"; p.write_text(f'#!/bin/bash\nexec "{sys.executable}" "$@"\n'); p.chmod(0o755)
+        for f in (AQUI / "app-mac/ficheros").read_text().split():
+            shutil.copy(AQUI / f, R / "nodo")
+        (R / "url").write_text("http://127.0.0.1:9\n")
+        self.est = t / "est"; self.est.mkdir(); (t / "bin").mkdir(); (t / "casa").mkdir()
+        for n, s in (("launchctl", LAUNCHCTL), ("pkill", "#!/bin/bash\necho \"pkill $*\" >> \"$EST/log\"\n"),
+                     ("osascript", "#!/bin/bash\nexit 1\n"), ("curl", "#!/bin/bash\nexit 7\n")):
+            (t / "bin" / n).write_text(s); (t / "bin" / n).chmod(0o755)
+
+    def abrir(self, **extra):
+        env = {**os.environ, "PATH": f"{self.t}/bin:{os.environ['PATH']}", "HOME": str(self.t / "casa"), "EST": str(self.est),
+               "NINT_DATOS": str(self.t / "datos"), "NINT_SIN_ALTA": "1", "NINT_SIN_VENTANAS": "1", "NINT_FUERA_DE_APLICACIONES": "1", **extra}
+        (self.est / "log").write_text("")
+        subprocess.run(["bash", str(self.nint)], env=env, capture_output=True, text=True, timeout=60)
+        return (self.est / "log").read_text().splitlines()
+
+    def cargadas(self):
+        return {x for x in TAREAS if (self.est / x).exists()}
+
+    def test_primera_vez_las_carga_todas(self):
+        self.abrir(); self.assertEqual(self.cargadas(), set(TAREAS))
+
+    def test_abrir_otra_vez_no_corta_ninguna(self):
+        self.abrir(); log = self.abrir()
+        self.assertFalse([x for x in log if x.startswith(("bootout", "bootstrap", "pkill"))], log)
+        self.assertTrue([x for x in log if x.startswith("kickstart") and " -k" not in x and x.endswith("org.nint.nodo")])
+
+    def test_tarea_que_tarda_en_cerrarse_queda_cargada(self):
+        self.abrir(); (self.t / "casa/Library/LaunchAgents/org.nint.motor.plist").write_text("vieja")
+        self.abrir(LENTA="3"); self.assertEqual(self.cargadas(), set(TAREAS))
+
+    def test_falta_la_del_motor(self):
+        """actualizar.sh para el motor antes de cambiar la app: el fichero es igual, pero hay que volver a cargarla."""
+        self.abrir(); (self.est / "org.nint.motor").unlink()
+        log = self.abrir(NINT_DESDE_CICLO="1")
+        self.assertEqual(self.cargadas(), set(TAREAS))
+        self.assertFalse([x for x in log if "org.nint.nodo" in x], log)      # el ciclo en marcha, ni tocarlo
+
+    def test_ciclo_cambiado_se_recarga_al_abrir(self):
+        self.abrir(); p = self.t / "casa/Library/LaunchAgents/org.nint.nodo.plist"; p.write_text("vieja")
+        self.assertFalse([x for x in self.abrir(NINT_DESDE_CICLO="1") if "org.nint.nodo" in x])
+        self.assertTrue([x for x in self.abrir() if x.startswith("bootout") and x.endswith("org.nint.nodo")])
+        self.assertFalse([x for x in self.abrir() if x.startswith("bootout")])
+
+
+if __name__ == "__main__":
+    unittest.main()
