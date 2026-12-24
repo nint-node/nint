@@ -660,6 +660,17 @@ def sabe_disco(o: dict) -> bool:
         return False
 
 
+def dispositivo_disco(disco: bool, plataforma: str | None = None) -> list:
+    """El trozo del disco solo lee del disco en la CPU: en un Mac, sin «-d CPU» usa Metal y carga las capas en memoria
+    (lo vio la prueba en un Mac M1, 24 dic). En Linux no hace falta, pero tampoco estorba."""
+    if not disco:
+        return []
+    if plataforma is None:
+        import nint_motor as mo
+        plataforma = mo.plataforma()
+    return ["-d", "CPU"] if plataforma.startswith("darwin") else []
+
+
 def buscar_rpc_disco(config: Path, o: dict, bajar_fn=None) -> Path:
     """Baja (una vez) el ggml-rpc-server que lee del disco, comprueba su sha256 y devuelve su ruta."""
     import nint_motor as mo
@@ -1083,7 +1094,8 @@ def servir(config: Path, url_ordenes: str = URL_ORDENES):
                     registrar(d, f"el trozo se cerró (código {procs['rpc'].returncode}); se relanza")
                     fallos += 1
                 log = open(d / "trozo.log", "ab")
-                procs["rpc"] = subprocess.Popen([str(rpc), "-H", "127.0.0.1", "-p", str(local), "-c"], env=env,
+                procs["rpc"] = subprocess.Popen([str(rpc), "-H", "127.0.0.1", "-p", str(local), "-c", *dispositivo_disco(disco)],
+                                                env=env,
                                                 stdin=subprocess.DEVNULL, stdout=log, stderr=log, cwd=str(d))
                 time.sleep(2)
             if procs["ssh"] is None or procs["ssh"].poll() is not None:
