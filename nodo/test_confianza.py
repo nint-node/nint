@@ -119,6 +119,38 @@ class Epocas(unittest.TestCase):
         dec, _, _, _ = self.pasar(e, aut, {}, 2 + nc.ESPERA_MAX)
         self.assertEqual({r for r, d in dec.items() if d == "valida"}, {r for r, x in rev.items() if not x})
 
+    def un_solo_revisor(self, responde):
+        """h0 es el autor y solo h1 puede revisar su modelo. responde(respuesta) -> resultado o None."""
+        e, votos, abiertas, pagadas, total = red(5), {}, {}, set(), 0
+        nodos = {k: {"prestado": False} for k in e["nodos"]}
+        for ep in range(2, 90):
+            if ep < 30:
+                abiertas.update({f"{ep}-{i}": "h0" for i in range(12)})
+                total += 12
+            datos = {r: (k, [{"clave_publica": "h1", "resultado": votos[r]}] if votos.get(r) else [], {"h0", "h1"}, {"h1"})
+                     for r, k in abiertas.items()}
+            dec, _, quien, e = nc.liquidar(datos, {"h1"}, e, nodos, ep, f"f{ep}", D)
+            for r, ks in quien.items():
+                votos[r] = responde(r)
+            pagadas |= {r for r, d in dec.items() if d == "valida"}
+            for r, d in dec.items():
+                if d != "pendiente":
+                    del abiertas[r]
+        return pagadas, total, votos
+
+    def test_un_solo_revisor_y_todo_falso_no_cobra(self):
+        for no in ("RECHAZADA", "DISPUTA"):
+            self.assertEqual(self.un_solo_revisor(lambda r: no)[0], set())
+
+    def test_un_solo_revisor_que_nunca_contesta_se_paga(self):
+        pagadas, total, votos = self.un_solo_revisor(lambda r: None)
+        self.assertEqual(len(pagadas), total - len(votos))   # todo lo que esperaba; las elegidas siguen pendientes
+
+    def test_un_solo_revisor_con_un_error_no_retiene_las_buenas(self):
+        pagadas, total, votos = self.un_solo_revisor(lambda r: "RECHAZADA" if r.endswith("-3") else "ACEPTADA")
+        self.assertEqual({r for r in votos if r not in pagadas}, {r for r in votos if r.endswith("-3")})
+        self.assertEqual(len(pagadas) + sum(r.endswith("-3") for r in votos), total)
+
     def test_el_estado_pasa_por_json_y_no_se_modifica_el_anterior(self):
         aut = {f"r{i}": "h0" for i in range(24)}
         _, _, quien, e = self.pasar(red(5), aut, {}, 2)

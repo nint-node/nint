@@ -6,7 +6,8 @@
   rechazan alguna por error (medido el 24 dic: en torno al 2 %).
 - Lo que no le toca revisar a un nodo de confianza espera a que se decidan las elegidas de su misma época (una o dos
   horas). Si dos o más de esas, y más de 1 de cada 10, salen malas, se revisa toda esa tanda antes de
-  pagarla. A las ESPERA_MAX épocas sin decidirse, se paga.
+  pagarla. A las ESPERA_MAX épocas sin decidirse, se paga, salvo que
+  un sorteado no haya aceptado alguna de las elegidas: entonces se revisa la tanda entera.
 - Revisores sorteados: el faro ordena a los nodos que revisan, con probabilidad proporcional a su trabajo ya validado
   (repartirse en más claves no da más turnos), un nodo por dueño, nunca el del autor, y con preferencia los que tienen
   confianza y ANTIGUEDAD. Primero le toca a uno; solo se llama a otro si no hay acuerdo o si pasan TURNO épocas sin
@@ -144,15 +145,20 @@ def liquidar(datos: dict, revisaron: set, previo: dict | None, nodos: dict, epoc
     for r in sorted(abiertas):
         if abiertas[r][2]:
             revisar(r)
+    # tandas con alguna elegida sin decidir a la que un sorteado ya dijo que no
+    dudosas = {tanda(r) for r, x in abiertas.items() if x[2] == 1 and dec[r] == "pendiente"
+               and any(v["clave_publica"] in x[3] and v.get("resultado") != "ACEPTADA" for v in datos[r][1])}
     for k, xs in ventana.items():
         nd[k]["v"] = (nd[k]["v"] + "".join(b for _, _, b in sorted(xs)))[-VENTANA:]
     quedan = {tanda(r) for r, x in abiertas.items() if x[2] == 1 and dec[r] == "pendiente"}
     for r in sorted(r for r, x in abiertas.items() if not x[2]):
         malas, buenas = cuenta.get(tanda(r), (0, 0))
-        if (malas >= 2 and malas * 10 > malas + buenas) or (fiable[datos[r][0]] and not de_confianza(nd[datos[r][0]])):
-            abiertas[r][2] = 1   # la tanda salió mal: se revisa entera antes de pagarla
+        vencida = epoca - abiertas[r][0] >= ESPERA_MAX
+        if (malas >= 2 and malas * 10 > malas + buenas) or (fiable[datos[r][0]] and not de_confianza(nd[datos[r][0]])) \
+                or (vencida and tanda(r) in dudosas):
+            abiertas[r][2] = 1   # la tanda salió mal o hay dudas: se revisa entera y se paga cada una según su revisión
             dec[r] = "pendiente"
-        elif tanda(r) not in quedan or epoca - abiertas[r][0] >= ESPERA_MAX:
+        elif tanda(r) not in quedan or vencida:
             dec[r] = "valida"
         else:
             dec[r] = "pendiente"
