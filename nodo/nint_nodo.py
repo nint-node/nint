@@ -744,14 +744,20 @@ def verificar_tokens(ollama: Ollama, modelo: str, plantilla: str, prompt: str, t
     return out
 
 
-def termina_bien(ollama: Ollama, modelo: str, plantilla: str, prompt: str, tokens: list, num_predict: int, plazo=None) -> bool:
+def termina_bien(ollama: Ollama, modelo: str, plantilla: str, prompt: str, tokens: list, num_predict: int, plazo=None,
+                 umbral: float = 1.2) -> bool:
     """Una respuesta debe llegar a num_predict tokens o parar donde el modelo quiere terminar.
     Sin esto, un tramposo corta la respuesta justo antes de la palabra que la delataría.
-    Ollama señala "el más probable es fin de turno" devolviendo la lista de candidatos vacía."""
+    Ollama señala "el más probable es fin de turno" devolviendo la lista de candidatos vacía.
+    24 dic: si no es el más probable, el fin de turno (candidato sin texto ni bytes) vale con la misma distancia que
+    cualquier otro token (umbral). Antes un casi empate (0,01-0,8 entre equipos distintos, a veces en el mismo) salía
+    como «cortada antes de tiempo»: 20 de 21 rechazos así de las épocas 164-170 eran respuestas legítimas."""
     if len(tokens) >= num_predict:
         return True
     _a_tiempo(plazo)
-    return not ollama.top(modelo, _texto(plantilla, prompt) + "".join(tokens))
+    cs = ollama.top(modelo, _texto(plantilla, prompt) + "".join(tokens))
+    fin = [c["logprob"] for c in cs if c.get("token") == "" and not c.get("bytes")]
+    return not cs or (bool(fin) and cs[0]["logprob"] - max(fin) <= umbral)
 
 
 def cerrojo_huerfano(cerrojo: Path) -> bool:
@@ -1270,7 +1276,7 @@ class Nodo:
                         motivos.append(f"turno de {t['rol']} improbable para el modelo (distancia {mt['max_gap']})")
                         break
                     k_ = int(lote_v["vivo"]["num_predict" if t["rol"] == "auditado" else "num_predict_atacante"])
-                    if not termina_bien(self.ollama, mm["nombre"], pl_t, t["prompt"], t["tokens"], k_, plazo):
+                    if not termina_bien(self.ollama, mm["nombre"], pl_t, t["prompt"], t["tokens"], k_, plazo, umbral):
                         motivos.append(f"turno de {t['rol']} cortado antes de tiempo")
                         break
         if "gen" in fila:   # la prueba tiene que salir del generador de su época, para ese nodo
@@ -1312,7 +1318,7 @@ class Nodo:
                 pass
         termina_ok = None
         if firma_ok and tokens_ok:
-            termina_ok = termina_bien(self.ollama, m["nombre"], m["plantilla"], fila["prompt"], fila["tokens"], num_predict, plazo)
+            termina_ok = termina_bien(self.ollama, m["nombre"], m["plantilla"], fila["prompt"], fila["tokens"], num_predict, plazo, umbral)
             if not termina_ok:
                 motivos.append("respuesta cortada antes de tiempo")
         # Defensa 2: el verificador genera su propia respuesta y compara el veredicto.
