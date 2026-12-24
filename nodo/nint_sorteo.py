@@ -212,7 +212,8 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
     hasta = cierre de la época); y una respuesta arrastrada de épocas anteriores (forzadas) solo se multa si nadie la acepta y
     la rechazan dos dueños distintos de su clase (si no, decide la mayoría de su clase o sigue pendiente).
     clase_sin_version: en las reglas v0.4.2, «misma clase» compara la clase sin la versión del motor (clase_sin_version):
-    Linux con Ollama 0.40.19 y 0.40.21, o un Mac con el nombre de antes y el de ahora, son la misma clase.
+    Linux con Ollama 0.40.19 y 0.40.21, o un Mac con el nombre de antes y el de ahora, son la misma clase. Solo junto con
+    multa_dos_duenos: sin ella no tiene efecto.
     multa_dos_duenos: la regla de lo arrastrado (dos dueños distintos de su clase en contra y ninguna aceptación para multar;
     si no, mayoría de su clase o pendiente) vale para toda respuesta de la muestra, también la nueva. Solo reglas v0.4.2.
     lote_comprobado: respuestas de lotes dirigidos que quien liquida ya comprobó letra por letra contra la lista publicada
@@ -274,7 +275,8 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
         misma = [v for v in vs if clase_base(v.get("clase_hw")) == clase]
         if not v043:   # v0.4.2: solo cuenta quien puede correr el modelo; misma clase = misma clase_hw exacta
             vs = [v for v in vs if v.get("clave_publica") in cap[r["modelo"]]]
-            if clase_sin_version:
+            if clase_sin_version and multa_dos_duenos:   # sin la regla de dos dueños no se enciende (un rechazo entre
+                # versiones distintas no debe poder multar solo)
                 misma = [v for v in vs if clase_sin_version_de(v.get("clase_hw")) == clase_sin_version_de(r.get("clase_hw"))]
             else:
                 misma = [v for v in vs if v.get("clase_hw") == r.get("clase_hw")]

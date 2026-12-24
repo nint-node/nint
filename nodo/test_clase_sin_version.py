@@ -29,15 +29,23 @@ class ClaseSinVersion(Base):
         r = self.r("linux-x86_64-cpu-ollama0.40.21")
         vs = [self.v("a", r, "ACEPTADA", "linux-x86_64-cpu-ollama0.40.19"), self.v("b", r, "DISPUTA", "windows-amd64-cpu-ollama0.40.21")]
         self.assertEqual(s.liquidar([r], vs, "f", self.nodos, MODELOS)["cuenta"]["pendiente"], 1)
-        self.assertEqual(s.liquidar([r], vs, "f", self.nodos, MODELOS, clase_sin_version=True)["cuenta"]["valida"], 1)
+        self.assertEqual(s.liquidar([r], vs, "f", self.nodos, MODELOS, clase_sin_version=True, multa_dos_duenos=True)["cuenta"]["valida"], 1)
 
     def test_simetrico_rechazo_de_otra_version(self):
         r = self.r("darwin-arm64-metal-ollama0.40.21")
         vs = [self.v("a", r, "RECHAZADA", "darwin-arm64-metal-ollama")]
         self.assertEqual(s.liquidar([r], vs, "f", self.nodos, MODELOS)["cuenta"]["pendiente"], 1)
-        self.assertEqual(s.liquidar([r], vs, "f", self.nodos, MODELOS, clase_sin_version=True)["cuenta"]["falta"], 1)
         out = s.liquidar([r], vs, "f", self.nodos, MODELOS, clase_sin_version=True, multa_dos_duenos=True)
         self.assertEqual(out["cuenta"]["pendiente"], 1)   # con la regla de dos dueños, un rechazo solo no multa
+        dos = vs + [self.v("c", r, "RECHAZADA", "darwin-arm64-metal-ollama0.40.19")]
+        self.assertEqual(s.liquidar([r], dos, "f", self.nodos, MODELOS, clase_sin_version=True, multa_dos_duenos=True)["cuenta"]["falta"], 1)
+
+    def test_sin_multa_dos_duenos_no_tiene_efecto(self):
+        r = self.r("darwin-arm64-metal-ollama0.40.21")
+        vs = [self.v("a", r, "RECHAZADA", "darwin-arm64-metal-ollama")]
+        self.assertEqual(s.liquidar([r], vs, "f", self.nodos, MODELOS, clase_sin_version=True),
+                         s.liquidar([r], vs, "f", self.nodos, MODELOS))
+        self.assertEqual(s.liquidar([r], vs, "f", self.nodos, MODELOS, clase_sin_version=True)["cuenta"]["pendiente"], 1)
 
     def test_apagado_igual(self):
         r = self.r("linux-x86_64-cpu-ollama0.40.21")
@@ -50,7 +58,9 @@ class ClaseSinVersion(Base):
         r = self.r("linux-x86_64-cpu-ollama0.40.21")
         regs = [r, self.v("a", r, "RECHAZADA", "linux-x86_64-cpu-ollama")]
         mods = {"modelos": [{"nombre": "m", "config": CFG, "plantilla": "{p}"}]}
-        self.assertEqual(ne.construir("prueba", None, regs, self.nodos, mods, None, clase_sin_version=True)[2]["cuenta"]["falta"], 1)
+        regs.append(self.v("c", r, "RECHAZADA", "linux-x86_64-cpu-ollama0.40.19"))
+        self.assertEqual(ne.construir("prueba", None, regs, self.nodos, mods, None, clase_sin_version=True, multa_dos_duenos=True)[2]["cuenta"]["falta"], 1)
+        self.assertEqual(ne.construir("prueba", None, regs, self.nodos, mods, None, clase_sin_version=True)[2]["cuenta"]["pendiente"], 1)
         self.assertEqual(ne.construir("prueba", None, regs, self.nodos, mods, None)[2]["cuenta"]["pendiente"], 1)
         self.assertTrue(ne._reglas({"clase_sin_version": True})["clase_sin_version"])
         self.assertFalse(ne._reglas({})["clase_sin_version"])
