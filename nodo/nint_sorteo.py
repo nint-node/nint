@@ -187,7 +187,7 @@ def ultimas(vs: list, hasta: str | None = None) -> list:
 def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, modelos: dict, forzadas=frozenset(),
              min_clase: int = 1, epoca: int = 0, origen=None, retenidas=frozenset(), duenos=None,
              panel: bool = False, prestamos=None, sin_multa=frozenset(), ultima_revision: bool = False, hasta: str | None = None,
-             lote_comprobado=frozenset(), partido_aparte: bool = False) -> dict:
+             lote_comprobado=frozenset(), partido_aparte: bool = False, multa_dos_duenos: bool = False) -> dict:
     """forzadas: respuestas que quedaron pendientes en la muestra de una época anterior: siguen en la
     muestra aunque el faro nuevo no las elija (si no, bastaría esperar a otra época para librarse).
     min_clase >= 2 activa la v0.4.3; origen: id -> [época, faro] en que entró en la muestra;
@@ -201,6 +201,8 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
     ultima_revision: de cada nodo verificador cuentan solo sus revisiones más recientes de cada respuesta (ver ultimas, con
     hasta = cierre de la época); y una respuesta arrastrada de épocas anteriores (forzadas) solo se multa si nadie la acepta y
     la rechazan dos dueños distintos de su clase (si no, decide la mayoría de su clase o sigue pendiente).
+    multa_dos_duenos: la regla de lo arrastrado (dos dueños distintos de su clase en contra y ninguna aceptación para multar;
+    si no, mayoría de su clase o pendiente) vale para toda respuesta de la muestra, también la nueva. Solo reglas v0.4.2.
     lote_comprobado: respuestas de lotes dirigidos que quien liquida ya comprobó letra por letra contra la lista publicada
     (nint_lotes.caso_de). En ellas no cuenta como veredicto una revisión cuyo único motivo sea «no es un caso del lote»:
     viene de un nodo con una lista de lotes más vieja, que no puede opinar. Cualquier otro motivo de rechazo sigue contando."""
@@ -264,9 +266,10 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
         if muestra and not v043:
             no_misma = {dueno(v["clave_publica"]) for v in misma if v["resultado"] == "RECHAZADA"}
             si_misma = {dueno(v["clave_publica"]) for v in misma if v["resultado"] == "ACEPTADA"}
-            if ultima_revision and rid in forzadas and no_misma:
+            if no_misma and (multa_dos_duenos or (ultima_revision and rid in forzadas)):
                 # 23 dic: lo arrastrado de épocas anteriores se revisa otra vez (nodos con pendientes primero); un rechazo
-                # suelto de su clase no basta para multar trabajo viejo que otros aceptan. Simétrico.
+                # suelto de su clase no basta para multar trabajo viejo que otros aceptan. Simétrico. Con multa_dos_duenos, igual
+                # para la respuesta nueva: un solo revisor de su clase no basta para multar.
                 if len(no_misma) >= 2 and not any(v["resultado"] == "ACEPTADA" for v in vs):
                     decision = "falta"
                 elif len(si_misma - no_misma) > len(no_misma):
