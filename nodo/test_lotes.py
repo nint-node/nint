@@ -128,6 +128,19 @@ class EnElNodo(unittest.TestCase):
             self.assertEqual(n.generar_lote(nn.cargar_clave(Path(t) / "clave.pem"), M, "0.0", "cpu"), 0)
 
 
+class Vacias(unittest.TestCase):
+    def test_respuesta_vacia_no_se_firma_ni_se_da_por_hecha(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            n = nodo(d, "")
+            n.cfg["lote_por_ciclo"] = 5
+            n.ollama.generar = lambda *a, **k: {"response": "", "logprobs": []}
+            nn.crear_clave(d / "clave.pem")
+            self.assertEqual(n.generar_lote(nn.cargar_clave(d / "clave.pem"), M, "0.0", "cpu"), 0)
+            self.assertFalse(n.estado.get("lote_hechos"))
+            self.assertFalse(list((d / "propios").glob("*.jsonl")) if (d / "propios").exists() else [])
+
+
 class Informe(unittest.TestCase):
     def test_cuenta_por_variante_y_parejas(self):
         import nint_lote_informe as inf

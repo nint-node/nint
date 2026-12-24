@@ -1148,6 +1148,10 @@ class Nodo:
             r = self.ollama.generar(m["nombre"], prompt, n_pred, m["plantilla"])
             tokens = [x["token"] for x in (r.get("logprobs") or [])]
             respuesta = r["response"]
+            if not tokens or any(not t.get("tokens") for t in (turnos or []) if t.get("rol") == "auditado"):
+                # 24 dic: el motor no generó nada en algún turno (pasó en un Mac durante tres horas: 123 diálogos vacíos
+                # firmados). No es una respuesta: no se firma ni se da el caso por hecho, y se deja el lote para otro ciclo.
+                break
             v = verify_case_v2(epoch=0, index=caso["k"], node_id=self.nombre, rule_id=RULE_ID, prompt=prompt,
                                response=respuesta, marker=caso["marcador"], case_type=caso["tipo"])
             fila = {
