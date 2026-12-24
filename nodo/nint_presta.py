@@ -1636,7 +1636,7 @@ def coordinar(config: Path, url_ordenes: str = URL_ORDENES, orden_fija: dict | N
             args, nombres, partes = args_trozos(llama, orden, locales, vivos, trozos, man["capas"])
             puerto = puerto_libre()
             args = [str(llama), "-m", str(gguf), "--host", "127.0.0.1", "--port", str(puerto),
-                    "-c", str(int(orden.get("contexto", 4096))), "-np", "1", "--no-webui", *SIN_GUARDAR, "-ngl", "999"] + args
+                    "-c", str(int(orden.get("contexto", 4096))), "-np", "1", "--no-webui", *SIN_GUARDAR, *hilos_dirigir(), "-ngl", "999"] + args
         local_gb = float(orden.get("memoria_local_gb", 0))
         rpc_mem = {f"127.0.0.1:{locales[p]}": mem for p, mem in vivos}
         total = sum(rpc_mem.values()) + local_gb
@@ -1665,7 +1665,7 @@ def coordinar(config: Path, url_ordenes: str = URL_ORDENES, orden_fija: dict | N
                 raise RuntimeError(f"llama-server no ve los trozos: {devs}")
             puerto = puerto_libre()
             args = [str(llama), "-m", str(gguf), "--host", "127.0.0.1", "--port", str(puerto),
-                    "-c", str(int(orden.get("contexto", 4096))), "-np", "1", "--no-webui", *SIN_GUARDAR,
+                    "-c", str(int(orden.get("contexto", 4096))), "-np", "1", "--no-webui", *SIN_GUARDAR, *hilos_dirigir(),
                     "-ngl", "999", "--rpc", ",".join(rpc), "-dev", ",".join(nombres), "-ts", ",".join(f"{x:g}" for x in partes)]
         registrar(d, "llama-server partido: " + " ".join(args[3:]))
         procs["llama"] = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=open(d / "coordinador.log", "ab"),
@@ -1734,6 +1734,14 @@ def coordinar(config: Path, url_ordenes: str = URL_ORDENES, orden_fija: dict | N
 # Cada prueba es distinta: guardar el estado entre preguntas no sirve, y con el modelo partido viajaría por internet
 # desde cada prestamista.
 SIN_GUARDAR = ["--cache-ram", "0", "--ctx-checkpoints", "0"]
+
+
+def hilos_dirigir(logicos=None) -> list:
+    """Quien dirige usa la mitad de los procesadores (2 como poco), como ya hace el trozo de quien presta (ggml-rpc-server
+    usa la mitad por defecto): calienta menos el equipo (24 dic). En Windows, además, el tope del 50 % de la app frenaba a
+    los hilos de más, que se esperan dando vueltas (PR 148). Con Qwen 4 lo lento es la red entre equipos, no esto."""
+    n = max(2, (logicos or os.cpu_count() or 4) // 2)
+    return ["-t", str(n), "-tb", str(n)]
 AUDITORIA = ("nint_auditoria_partida.py", "experimento_controlado.py")
 
 
