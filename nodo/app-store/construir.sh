@@ -73,7 +73,7 @@ for n in ("msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"):
     else:
         raise SystemExit(f"no encuentro {n} (runtime de Visual C++) en ningún zip")
     # 0.1.30: también junto al llama-server.exe de Ollama. Ollama lo trae solo en vulkan\ y cuenta con el PATH, que una
-    # app de la Store no usa para buscar DLL: en un Windows sin el runtime instalado salían ventanas de error.
+    # app de la Store no usa para buscar DLL: en un Windows sin el runtime instalado no podría usar la tarjeta gráfica.
     (motor / n).write_bytes(ol.read(ol_nombres[n]))
 print("trozo:", len(quiero) + 3, "ficheros,", sum(f.stat().st_size for f in dest.iterdir()) // 2 ** 20, "MB")
 P

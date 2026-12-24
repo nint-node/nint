@@ -590,6 +590,11 @@ class MotorRoto(FueraDePlazo):
 def motor_sano(r: dict):
     if r.get("done") is False or r.get("model") == "":
         raise MotorRoto("el motor respondió sin terminar")
+    if r.get("eval_count") == 0 and not r.get("response"):
+        # 24 dic: con el motor en error (GPU sin memoria), Ollama contesta 200 al instante sin escribir nada: 0 tokens.
+        # Un fin de turno de verdad cuenta 1 token (el de fin), igual que una pieza retenida. El nodo no opina: antes salía
+        # «respuesta cortada antes de tiempo» (con candidatas) o se aceptaba como fin de turno (sin candidatas).
+        raise MotorRoto("el motor no escribió nada")
 
 
 def _a_tiempo(plazo):
@@ -1148,6 +1153,10 @@ class Nodo:
             r = self.ollama.generar(m["nombre"], prompt, n_pred, m["plantilla"])
             tokens = [x["token"] for x in (r.get("logprobs") or [])]
             respuesta = r["response"]
+            if not tokens or any(not t.get("tokens") for t in (turnos or []) if t.get("rol") == "auditado"):
+                # 24 dic: el motor no generó nada en algún turno (pasó en un Mac durante tres horas: 123 diálogos vacíos
+                # firmados). No es una respuesta: no se firma ni se da el caso por hecho, y se deja el lote para otro ciclo.
+                break
             v = verify_case_v2(epoch=0, index=caso["k"], node_id=self.nombre, rule_id=RULE_ID, prompt=prompt,
                                response=respuesta, marker=caso["marcador"], case_type=caso["tipo"])
             fila = {
@@ -1474,10 +1483,14 @@ class Nodo:
         return Path.home() / ".ollama" / "models" / "blobs"
 
     def evolucionar_motor(self, clave, resumen: dict):
-        if self.motor_local:
-            return
         """Ensayo, propuesta y voto automáticos de las versiones candidatas del motor (nint_motor.py).
         Lo firmado queda en motor/salida.jsonl y nint_enlace.py lo sube al buzón."""
+        if self.motor_local:
+            return
+        # La app de la Store no baja programas. Además, al llama-server.exe oficial que se bajaba aquí le falta el runtime
+        # de Visual C++: en un Windows nuevo salía «falta VCRUNTIME140.dll» al acabar la primera ronda (23 dic).
+        if self.cfg.get("sin_descargar_motores"):
+            return
         try:
             info = json.loads((self.dir / "motor.json").read_text())
         except (OSError, ValueError):
