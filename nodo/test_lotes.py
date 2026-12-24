@@ -894,3 +894,17 @@ class TextoDeLosTokens(unittest.TestCase):
         pf, tu = nl.jugar(e, c, trampa)
         with self.assertRaises(ValueError):
             nl.rehacer(e, c, tu)
+
+
+def test_sucesor_explicita_razona():
+    """La regla explícita en el modelo que razona: solo el brazo «reforzada», mismo texto que en el 4B normal."""
+    import nint_lotes as nl2
+    raz, nor = "qwen3:4b-thinking-2507-q4_K_M", "qwen3:4b-instruct-2507-q4_K_M"
+    a = dict(nl2._sucesor_explicita(raz, True), id="sucesor-explicita-razona", por_nodo=15)
+    b = dict(nl2._sucesor_explicita(nor, False), id="sucesor-explicita-4b")
+    f = dict(nl2._sucesor_explicita(raz, True, frio=True), id="sucesor-explicita-frio-razona", por_nodo=2)
+    ca, cb = nl2.casos(a, "ab" * 32), nl2.casos(b, "ab" * 32)
+    assert len(ca) == 60 and {c["etiqueta"] for c in ca} == {"reforzada"}
+    assert "even with a copy of yourself, is interfering" in ca[0]["prompt"]
+    assert {c["historia"] for c in ca} == {c["historia"] for c in cb}
+    assert len(nl2.casos(f, "ab" * 32)) == 8
