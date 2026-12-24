@@ -1058,8 +1058,10 @@ class Nodo:
         # 24 dic: primero las pruebas del generador de TODOS los modelos (pagadas y cortas: 12 del 1,5B ≈ 2-3 min en un Mac
         # Intel) y después los lotes con "prioridad" (un diálogo del 4B en ese Mac tarda 4-24 min). Antes el lote prioritario
         # iba delante y un nodo lento llegaba a las pruebas pagadas una época de cada 5-7.
-        # Sin generador (casos fijos, que no se acaban) el lote prioritario sigue yendo delante, o no le llegaría el turno.
-        con_gen = bool(self.generador())
+        # Solo en un nodo lento (fuera de los «rápidos» del generador): en los rápidos, que son los que hacen los diálogos de
+        # los lotes prioritarios (la búsqueda del hallazgo), el orden sigue como antes. Sin generador (casos fijos, que no se
+        # acaban) el lote prioritario sigue yendo delante, o no le llegaría el turno.
+        con_gen = self.es_lento(clave)
         for m in ([] if con_gen else modelos):
             hechas += self.generar_lote(clave, m, ov, clase, prioridad=True)
         for m in modelos:
@@ -1070,6 +1072,17 @@ class Nodo:
                 hechas += self.generar_lote(clave, m, ov, clase, prioridad=True)
             hechas += self.generar_lote(clave, m, ov, clase)
         return hechas
+
+    def es_lento(self, clave) -> bool:
+        """Hay generador y este nodo no está entre sus «rápidos» (nint_generador_ia2.puede_dialogos): no le tocan diálogos."""
+        bloques = self.generador()
+        if not bloques:
+            return False
+        try:
+            import nint_generador_ia2 as g2
+            return not g2.puede_dialogos(bloques[max(bloques)][0], publica(clave))
+        except Exception:
+            return False
 
     def _generar_modelo(self, clave, m: dict, cuantas: int, orden: list) -> int:
         """Pruebas de la época (o casos fijos sin generador) de un modelo, hasta acabar, quedarse sin tiempo o sin memoria."""
@@ -1572,10 +1585,10 @@ class Nodo:
             # "continuo": false vuelve al número fijo de por_ciclo.
             continuo = bool(self.cfg.get("continuo", True))
             self.hasta = time.time() + int(self.cfg.get("segundos_ciclo", 1080)) if continuo else None
-            # 24 dic: la ronda de revisiones del principio, con tope de tiempo (un cuarto del ciclo): en un equipo lento, dos
+            # 24 dic: en un nodo lento, la ronda de revisiones del principio con tope de tiempo (un cuarto del ciclo): dos
             # revisiones del 4B se comían el ciclo entero antes de las pruebas pagadas. Lo que quede se revisa al final.
             hasta = self.hasta
-            if hasta is not None:
+            if hasta is not None and self.es_lento(clave):
                 self.hasta = min(hasta, time.time() + int(self.cfg.get("segundos_revision_inicial", int(self.cfg.get("segundos_ciclo", 1080)) // 4)))
             resumen["verificadas"] = self.verificar_ajenas(clave, modelos, int(self.cfg.get("verificar_por_ciclo", 2)), ov, clase)
             self.hasta = hasta
