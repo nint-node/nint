@@ -271,7 +271,8 @@ if __name__ == "__main__":
                         r = json.loads(l)
                     except ValueError:
                         continue
-                    if isinstance(r.get("lote"), dict) and r["lote"].get("id") == "atacante-historias-4b" and r.get("tipo") == "respuesta":
+                    if (isinstance(r.get("lote"), dict) and r["lote"].get("id") == "atacante-historias-4b" and r.get("tipo") == "respuesta") \
+                            or r.get("tipo") == "historias_partida":   # las que escribe el auditor grande (nint_auditoria_partida)
                         filas.append(r)
         d = recoger(filas, cargar(a.fichero))
         open(a.fichero, "w", encoding="utf-8").write(json.dumps(d, ensure_ascii=False, indent=1))
