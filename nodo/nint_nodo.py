@@ -1303,7 +1303,14 @@ class Nodo:
         except (OSError, ValueError, AttributeError):
             return set()
 
-    def verificar_ajenas(self, clave, modelos, cuantas: int, ov: str, clase: str) -> int:
+    def con_sorteo(self) -> bool:
+        """La red sortea quién revisa cada respuesta (red.json "confianza"): lo que no le tocó a este nodo no decide nada."""
+        try:
+            return json.loads((self.dir / "pendientes-red.json").read_text()).get("sorteadas") is True
+        except (OSError, ValueError, AttributeError):
+            return False
+
+    def verificar_ajenas(self, clave, modelos, cuantas: int, ov: str, clase: str, solo_sorteadas: bool = False) -> int:
         por_nombre = {m["nombre"]: m for m in modelos}
         hechas_set = set(self.estado.setdefault("verificadas", []))
         # 23 dic: una respuesta pendiente se puede volver a revisar UNA vez con el código de ahora (p. ej. tras el arreglo
@@ -1343,6 +1350,8 @@ class Nodo:
         def orden():
             for _, pub, fila, huella in primero:
                 yield pub, fila, huella, True
+            if solo_sorteadas:
+                return
             for pub, fila in filas():
                 yield pub, fila, sha(canon(fila)), False
 
@@ -1535,9 +1544,12 @@ class Nodo:
             # "continuo": false vuelve al número fijo de por_ciclo.
             continuo = bool(self.cfg.get("continuo", True))
             self.hasta = time.time() + int(self.cfg.get("segundos_ciclo", 1080)) if continuo else None
-            resumen["verificadas"] = self.verificar_ajenas(clave, modelos, int(self.cfg.get("verificar_por_ciclo", 2)), ov, clase)
+            sorteo = self.con_sorteo()   # 24 dic: con sorteo, primero todas las que le tocaron y ninguna de relleno
+            resumen["verificadas"] = self.verificar_ajenas(clave, modelos, 10**6, ov, clase, True) if sorteo else 0
+            if not resumen["verificadas"]:   # si no le tocó ninguna, una suelta: así la red ve que sigue revisando
+                resumen["verificadas"] = self.verificar_ajenas(clave, modelos, 1 if sorteo else int(self.cfg.get("verificar_por_ciclo", 2)), ov, clase)
             resumen["generadas"] = self.generar_propias(clave, modelos, 10**6 if continuo else int(self.cfg.get("por_ciclo", 2)), ov, clase)
-            if continuo and not self.sin_tiempo():   # quedó tiempo: más verificaciones ajenas, que también se pagan
+            if continuo and not sorteo and not self.sin_tiempo():   # quedó tiempo: más verificaciones ajenas, que también se pagan
                 resumen["verificadas"] += self.verificar_ajenas(clave, modelos, 10**6, ov, clase)
             self.evolucionar_motor(clave, resumen)
             if self.sin_memoria and not resumen["verificadas"] and not resumen["generadas"]:

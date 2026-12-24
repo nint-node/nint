@@ -184,7 +184,7 @@ def ultimas(vs: list, hasta: str | None = None) -> list:
 def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, modelos: dict, forzadas=frozenset(),
              min_clase: int = 1, epoca: int = 0, origen=None, retenidas=frozenset(), duenos=None,
              panel: bool = False, prestamos=None, sin_multa=frozenset(), ultima_revision: bool = False, hasta: str | None = None,
-             lote_comprobado=frozenset()) -> dict:
+             lote_comprobado=frozenset(), confianza: dict | None = None) -> dict:
     """forzadas: respuestas que quedaron pendientes en la muestra de una época anterior: siguen en la
     muestra aunque el faro nuevo no las elija (si no, bastaría esperar a otra época para librarse).
     min_clase >= 2 activa la v0.4.3; origen: id -> [época, faro] en que entró en la muestra;
@@ -199,7 +199,9 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
     la rechazan dos dueños distintos de su clase (si no, decide la mayoría de su clase o sigue pendiente).
     lote_comprobado: respuestas de lotes dirigidos que quien liquida ya comprobó letra por letra contra la lista publicada
     (nint_lotes.caso_de). En ellas no cuenta como veredicto una revisión cuyo único motivo sea «no es un caso del lote»:
-    viene de un nodo con una lista de lotes más vieja, que no puede opinar. Cualquier otro motivo de rechazo sigue contando."""
+    viene de un nodo con una lista de lotes más vieja, que no puede opinar. Cualquier otro motivo de rechazo sigue contando.
+    confianza: {"previo": estado de la época anterior o None} = se revisa según la confianza ganada, con revisores sorteados
+    (nint_confianza), en lugar de la muestra de siempre. Las respuestas partidas siguen con su regla. Solo con min_clase 1."""
     origen = dict(origen or {})
     v043 = min_clase >= 2
     dueno = (lambda k: duenos.get(k) or k) if duenos is not None else (lambda k: k)
@@ -218,7 +220,10 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
     cap = ({n: capaces(m, nodos, por_id.values(), todas_v) for n, m in modelos.items()} if v043 else
            {n: capaces(dict(m, nombre=n), nodos, por_id.values(), todas_v) for n, m in modelos.items()})
 
+    if confianza is not None and v043:
+        raise ValueError("confianza y min_clase >= 2 no van juntas")
     credits, fines, estado, activos = {}, {}, {}, set()
+    por_confianza = {}
     for rid in sorted(por_id):
         r = por_id[rid]
         autor, m = r["clave_publica"], modelos[r["modelo"]]
@@ -253,7 +258,10 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
         if not v043:   # v0.4.2: solo cuenta quien puede correr el modelo; misma clase = misma clase_hw exacta
             vs = [v for v in vs if v.get("clave_publica") in cap[r["modelo"]]]
             misma = [v for v in vs if v.get("clase_hw") == r.get("clase_hw")]
-        if muestra and not v043:
+        if confianza is not None and not partido:   # se decide abajo, con todas las de la época a la vista
+            por_confianza[rid] = (autor, vs, cap[r["modelo"]], {v["clave_publica"] for v in misma})
+            muestra, completo, decision = True, True, "pendiente"
+        elif muestra and not v043:
             no_misma = {dueno(v["clave_publica"]) for v in misma if v["resultado"] == "RECHAZADA"}
             si_misma = {dueno(v["clave_publica"]) for v in misma if v["resultado"] == "ACEPTADA"}
             if ultima_revision and rid in forzadas and no_misma:
@@ -348,6 +356,14 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
             w = pr.pesos(r, prestamos)
             if w:
                 estado[rid]["reparto"] = w
+    extra_conf = {}
+    if confianza is not None:
+        import nint_confianza as nc
+        dec, rev, revisores, nuevo = nc.liquidar(por_confianza, {v["clave_publica"] for v in todas_v}, confianza.get("previo"),
+                                                 nodos, epoca, faro, dueno, frozenset(sin_multa))
+        for rid, d in dec.items():
+            estado[rid].update(decision=d, muestra=rev[rid], disputa=False)
+        extra_conf = {"confianza": nuevo, "revisores": revisores}
     if v043:   # retención: un nodo con muestra pendiente no cobra nada hasta que se decida
         con_pendiente = {e["autor"] for e in estado.values() if e["decision"] == "pendiente" and e["muestra"] and not e.get("partido")}
         for e in estado.values():
@@ -366,10 +382,10 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
     idle = sorted(n for n, d in nodos.items() if d.get("prestado") and n not in activos)
     resumen = {"credits": dict(sorted(credits.items())), "fines": dict(sorted(fines.items())), "idle": idle}
     cuenta = {k: sum(1 for e in estado.values() if e["decision"] == k)
-              for k in ("valida", "pendiente", "falta") + (("retenida",) if v043 else ()) + (("anulada",) if panel else ())}
+              for k in ("valida", "pendiente", "falta") + (("retenida",) if v043 else ()) + (("anulada",) if panel or confianza is not None else ())}
     pend = {rid for rid, e in estado.items() if e["decision"] == "pendiente"}
     return {"faro": faro, "resumen": resumen, "cuenta": cuenta,
-            "en_muestra": sum(e["muestra"] for e in estado.values()), "respuestas": len(estado), "detalle": estado,
+            "en_muestra": sum(e["muestra"] for e in estado.values()), "respuestas": len(estado), "detalle": estado, **extra_conf,
             "origen": {rid: origen[rid] for rid in sorted(pend) if rid in origen},
             "retenidas": sorted(rid for rid, e in estado.items() if e["decision"] == "retenida"),
             "asignaciones": {rid: e["verificador"] for rid, e in sorted(estado.items())

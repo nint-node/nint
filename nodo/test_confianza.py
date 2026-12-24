@@ -1,0 +1,183 @@
+"""Confianza ganada con el trabajo (nint_confianza, red.json "confianza", apagada por defecto)."""
+import json, tempfile, unittest
+from pathlib import Path
+
+import nint_confianza as nc
+import nint_nodo as nn
+import nint_sorteo as s
+from test_sorteo import Base, MODELOS
+
+D = lambda k: k
+
+
+def red(n=5, **otros):
+    """n nodos veteranos que revisan, más los que se pidan."""
+    e = nc.estado_inicial({**{f"h{i}": {"prestado": False} for i in range(n)}, **otros})
+    for k in e["nodos"]:
+        e["nodos"][k]["r"] = 1
+    return e
+
+
+class Reglas(unittest.TestCase):
+    def test_se_gana_y_se_pierde(self):
+        self.assertFalse(nc.de_confianza({"v": "1" * (nc.VENTANA - 1)}))
+        self.assertTrue(nc.de_confianza({"v": "1" * (nc.VENTANA - 3) + "000"}))
+        self.assertFalse(nc.de_confianza({"v": "1" * (nc.VENTANA - 4) + "0000"}))
+        self.assertFalse(nc.de_confianza(None))
+
+    def test_una_de_cuatro_y_al_menos_una(self):
+        e = red(2, nuevo={"prestado": True})
+        x = nc.elegidas({f"r{i}": "h0" for i in range(4000)}, "f", e)
+        self.assertTrue(900 < sum(x.values()) < 1100)
+        self.assertEqual(sum(nc.elegidas({"a": "h0", "b": "h0"}, "f", e).values()) >= 1, True)
+        self.assertEqual(set(nc.elegidas({f"r{i}": "nuevo" for i in range(50)}, "f", e).values()), {1})
+
+    def test_nunca_el_autor_ni_su_dueno(self):
+        e = red(5)
+        dueno = lambda k: "x" if k in ("h0", "h1") else k
+        for i in range(200):
+            self.assertIn(nc.otro_revisor(f"r{i}", "f", [], "h0", set(e["nodos"]), e, 1, dueno), ("h2", "h3", "h4"))
+
+    def test_los_recien_llegados_no_revisan_a_otros(self):
+        e = red(4, **{f"n{i}": {"prestado": True} for i in range(50)})
+        salen = {nc.otro_revisor(f"r{i}", "f", [], "h0", set(e["nodos"]), e, 1, D) for i in range(300)}
+        self.assertEqual(salen, {"h1", "h2", "h3"})
+
+    def test_repartirse_en_claves_no_da_mas_turnos(self):
+        e = red(4)
+        for i in range(10):   # diez claves que juntas trabajaron lo que un nodo
+            e["nodos"][f"m{i}"] = dict(e["nodos"]["h1"], p=nc.VENTANA // 10)
+        salen = [nc.otro_revisor(f"r{i}", "f", [], "h0", set(e["nodos"]), e, 1, D) for i in range(2000)]
+        self.assertTrue(0.2 < sum(k[0] == "m" for k in salen) / 2000 < 0.3)
+
+    def decide(self, votos, epoca=1, ya=()):
+        cola = [k for k in "abcdef" if k not in ya]
+        return nc.decidir([{"clave_publica": k, "resultado": r} for k, r in votos.items()], list(ya), epoca, 1,
+                          lambda y: next((k for k in cola if k not in y), None))
+
+    def test_una_basta_y_solo_se_repite_si_no_hay_acuerdo(self):
+        self.assertEqual(self.decide({}), ("pendiente", ["a"], []))
+        self.assertEqual(self.decide({"a": "ACEPTADA"})[:2], ("valida", ["a"]))
+        self.assertEqual(self.decide({"a": "RECHAZADA"})[:2], ("pendiente", ["a", "b"]))
+        self.assertEqual(self.decide({"a": "RECHAZADA", "b": "RECHAZADA"}), ("mala", ["a", "b"], ["a", "b"]))
+        self.assertEqual(self.decide({"a": "RECHAZADA", "b": "ACEPTADA"})[:2], ("pendiente", ["a", "b", "c"]))
+        self.assertEqual(self.decide({"a": "RECHAZADA", "b": "ACEPTADA", "c": "ACEPTADA"})[0], "valida")
+        self.assertEqual(self.decide({"a": "DISPUTA"})[:2], ("pendiente", ["a", "b"]))
+
+    def test_quien_no_fue_sorteado_no_decide(self):
+        self.assertEqual(self.decide({"e": "ACEPTADA", "f": "ACEPTADA"}), ("pendiente", ["a"], []))
+
+    def test_si_no_responde_se_suma_otro(self):
+        self.assertEqual(self.decide({}, 1 + nc.TURNO, ["a"])[1], ["a", "b"])
+
+
+class Epocas(unittest.TestCase):
+    def pasar(self, e, autores, votos, epoca, lotes=frozenset(), misma=None):
+        nodos = {k: {"prestado": False} for k in e["nodos"]}
+        datos = {r: (k, [{"clave_publica": q, "resultado": v} for q, v in votos.get(r, {}).items()], set(nodos),
+                     set(votos.get(r, {})) if misma is None else misma) for r, k in autores.items()}
+        return nc.liquidar(datos, {k for k in nodos if k != "h0"}, e, nodos, epoca, f"f{epoca}", D, lotes)
+
+    def test_la_tanda_espera_a_sus_elegidas_y_se_paga(self):
+        aut = {f"r{i}": "h0" for i in range(24)}
+        dec, rev, quien, e = self.pasar(red(5), aut, {}, 2)
+        self.assertEqual(set(dec.values()), {"pendiente"})
+        self.assertEqual(set(quien), {r for r, x in rev.items() if x})
+        self.assertLess(len(quien), 24)
+        dec, _, _, e = self.pasar(e, aut, {r: {ks[0]: "ACEPTADA"} for r, ks in quien.items()}, 3)
+        self.assertEqual(set(dec.values()), {"valida"})
+        self.assertEqual((e["abiertas"], e["tandas"]), ({}, {}))
+
+    def test_una_tanda_falsa_no_cobra_nada(self):
+        aut, votos, e = {f"r{i}": "h0" for i in range(48)}, {}, red(6)
+        malas = set()
+        for ep in range(2, 40):
+            dec, _, quien, e = self.pasar(e, aut, votos, ep)
+            self.assertNotIn("valida", dec.values())
+            for r, d in dec.items():
+                if d != "pendiente":
+                    malas.add(d); aut.pop(r)
+            for r, ks in quien.items():
+                for k in ks:
+                    votos.setdefault(r, {})[k] = "RECHAZADA"
+            if not aut:
+                break
+        self.assertEqual((aut, malas), ({}, {"falta"}))
+        self.assertFalse(nc.de_confianza(e["nodos"]["h0"]))
+
+    def test_sin_dos_de_su_clase_no_hay_multa_y_los_lotes_no_cuentan(self):
+        votos = {"r": {f"h{i}": "RECHAZADA" for i in range(1, 6)}}
+        dec, _, _, e = self.pasar(red(6), {"r": "h0"}, votos, 2, misma=set())
+        self.assertEqual(dec["r"], "anulada")
+        self.assertEqual(e["nodos"]["h0"]["v"].count("0"), 1)
+        dec, _, _, e = self.pasar(red(6), {"r": "h0"}, votos, 2, lotes=frozenset({"r"}))
+        self.assertEqual((dec["r"], e["nodos"]["h0"]["v"].count("0")), ("anulada", 0))
+
+    def test_si_nadie_revisa_se_paga_lo_que_espera(self):
+        aut = {f"r{i}": "h0" for i in range(24)}
+        dec, rev, _, e = self.pasar(red(5), aut, {}, 2)
+        dec, _, _, _ = self.pasar(e, aut, {}, 2 + nc.ESPERA_MAX)
+        self.assertEqual({r for r, d in dec.items() if d == "valida"}, {r for r, x in rev.items() if not x})
+
+    def test_el_estado_pasa_por_json_y_no_se_modifica_el_anterior(self):
+        aut = {f"r{i}": "h0" for i in range(24)}
+        _, _, quien, e = self.pasar(red(5), aut, {}, 2)
+        antes = json.dumps(e, sort_keys=True)
+        votos = {r: {ks[0]: "ACEPTADA"} for r, ks in quien.items()}
+        a = self.pasar(e, aut, votos, 3)
+        self.assertEqual(json.dumps(e, sort_keys=True), antes)
+        self.assertEqual(a, self.pasar(json.loads(antes), aut, votos, 3))
+
+
+class EnLaLiquidacion(Base):
+    def test_nodo_nuevo_se_revisa_y_paga_con_una(self):
+        r = self.resp("prestado", 0)
+        rid = self.rid(r)
+        a = s.liquidar([r], [self.verif(k, r, "ACEPTADA") for k in "abc"], "f", self.nodos, MODELOS, epoca=1, confianza={"previo": None})
+        self.assertEqual(a["cuenta"]["valida"], 1)
+        sin = s.liquidar([r], [], "f", self.nodos, MODELOS, epoca=1, confianza={"previo": None})
+        self.assertEqual((sin["cuenta"]["pendiente"], sin["resumen"]["credits"]), (1, {}))
+        self.assertIn(rid, sin["confianza"]["abiertas"])
+
+    def test_multa_de_una_vez_el_pago(self):
+        r = self.resp("a", 0)
+        vs = [self.verif(k, r, "RECHAZADA") for k in ("b", "c", "prestado", "ocioso")]
+        out = s.liquidar([r], vs, "f", self.nodos, MODELOS, epoca=1, confianza={"previo": None})
+        self.assertEqual(out["resumen"]["fines"], {self.pub["a"]: s.unidades(MODELOS["m"]["config"], 20, 10)})
+
+    def test_apagada_no_cambia_nada(self):
+        out = s.liquidar([self.resp("a", 0)], [], "f", self.nodos, MODELOS)
+        self.assertNotIn("confianza", out)
+        self.assertNotIn("anulada", out["cuenta"])
+
+    def test_no_va_con_min_clase(self):
+        with self.assertRaises(ValueError):
+            s.liquidar([], [], "f", self.nodos, MODELOS, min_clase=3, confianza={"previo": None})
+
+
+class Nodo(unittest.TestCase):
+    def nodo(self, d, sorteadas):
+        filas = [{"tipo": "respuesta", "firma": "x", "clave_publica": "otro", "clase_hw": "c", "prompt": f"p{i}"} for i in range(5)]
+        (d / "ajenos" / "par").mkdir(parents=True)
+        (d / "ajenos" / "par" / "2026-12-24.jsonl").write_text("\n".join(json.dumps(f) for f in filas) + "\n")
+        (d / "pendientes-red.json").write_text(json.dumps({"epoca": 1, "ids": [nn.sha(nn.canon(filas[3]))], **({"sorteadas": True} if sorteadas else {})}))
+        n = nn.Nodo.__new__(nn.Nodo)
+        n.dir, n.cfg, n.estado, n.vistas = d, {"pares": {"par": "otro"}}, {}, []
+        n.memoria_corta = n.sin_tiempo = lambda: False
+        n.guardar_estado = lambda: None
+        n.revisar = lambda fila, *a: n.vistas.append(fila["prompt"])
+        return n
+
+    def test_solo_las_sorteadas(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(nn, "publica", lambda k: "yo"):
+            n = self.nodo(Path(t), True)
+            self.assertTrue(n.con_sorteo())
+            n.verificar_ajenas(None, [], 10**6, "v", "c", True)
+            self.assertEqual(n.vistas, ["p3"])
+        with tempfile.TemporaryDirectory() as t:
+            self.assertFalse(self.nodo(Path(t), False).con_sorteo())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -80,14 +80,14 @@ TRASPASO_SEG = 3600                            # una copia para otro equipo espe
 PAPEL_RETRASO = 900                     # s: cuánto puede tardar en llegar un papel de préstamo ya firmado
 NOMBRE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 DISTRIBUIDOS = {"instalar-nodo.sh", "instalar-nodo.ps1", "ciclo_nodo.py", "buzon.pem",
-                "instalar-firmante.sh", "instalar-firmante.ps1", "nint_epoca.py", "nint_sorteo.py", "nint_firmante.py",
+                "instalar-firmante.sh", "instalar-firmante.ps1", "nint_epoca.py", "nint_sorteo.py", "nint_confianza.py", "nint_firmante.py",
                 "nint_firmante_red.py", "red.json", "nodos-inicio.json", "nint_nodo.py", "nint_enlace.py", "nint_policy_v2.py", "casos.json", "modelos.json",
                 "ciclo-nodo.sh", "SHA256SUMS", "nint_escalada.py", "nint_emision.py", "nint_tesoreria.py", "nint_clientes.py", "nint_generador.py", "nint_generador_ia.py", "nint_motor.py",
                 "nint_app.py", "nint_peticiones.py", "nint_pago_entrena.py", "nint_puente_mac.py", "nint_lotes.py", "nint_ollama_propio.py",
                 "SHA256SUMS.firma", "nint_codigo_firmado.py",
                 "NOVEDADES.json", "nint_novedades.py"}   # resumen firmado de cada versión (revisar antes de actualizar)
 EPOCA_FICHEROS = {"export.json", "checkpoint.json", "registros.jsonl", "nodos.json", "modelos.json", "altas.jsonl", "reclamos.jsonl", "referidos.jsonl",
-                  "peticiones.jsonl", "escaladas.jsonl", "pesos.json", "tesoreria.jsonl", "trabajos.jsonl", "incluidos.json", "pendientes.json", "retencion.json", "paquete.json", "LIQUIDADA"}
+                  "peticiones.jsonl", "escaladas.jsonl", "pesos.json", "tesoreria.jsonl", "trabajos.jsonl", "incluidos.json", "pendientes.json", "revisores.json", "retencion.json", "paquete.json", "LIQUIDADA"}
 FICHERO = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}\.jsonl$")
 
 

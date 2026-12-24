@@ -81,7 +81,7 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
               mantener: str | None = None, min_clase: int = 1, retencion: dict | None = None,
               pago_partido: bool = False, presta_firmante: str | None = None, peticiones=(),
               pago_entrena: dict | None = None, sin_repetir: bool = False, pago_lotes: bool = False,
-              ultima_revision: bool = False, lote_no_conocido: bool = False):
+              ultima_revision: bool = False, lote_no_conocido: bool = False, confianza: bool = False):
     """Determinista: mismos registros, época anterior y sorteo -> mismo export y checkpoint.
     sorteo = {"secreto": hex revelado, "compromiso_siguiente": H(secreto siguiente), "vdf": {T, salida, prueba}}
     (None solo para las épocas de prueba antiguas, con faro predecible).
@@ -106,9 +106,13 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
     que una revisión repetida con el código arreglado sustituya a un rechazo viejo (nint_sorteo.ultimas).
     lote_no_conocido (red.json "lote_no_conocido_no_opina", 23 dic): en las respuestas de lote que la época ya comprobó
     contra la lista publicada, una revisión cuyo único motivo es «no es un caso del lote» no cuenta (nodo con lista vieja).
+    confianza (red.json "confianza", 24 dic): se revisa todo a los nodos nuevos y 1 de cada 4 a los que ya demostraron que
+    cumplen, con revisores sorteados (nint_confianza). Su estado va en el manifiesto y en revisores.json, a quién le toca.
     pago_lotes (red.json "pago_lotes"): las respuestas a lotes dirigidos (nint_lotes.py) se pagan como una prueba, pero
     solo cuando otro nodo las verifica (siempre van a la muestra), y nunca se multan ni van a escalada."""
     retencion = retencion or {}
+    if confianza and min_clase >= 2:
+        raise ValueError("confianza y min_clase >= 2 no van juntas")
     prestamos = None
     if pago_partido:   # antes de los filtros de motor y generador, que solo miran respuestas y verificaciones
         import nint_prestamo as pr
@@ -169,7 +173,9 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
                      **({"min_clase": min_clase, "epoca": n, "origen": retencion.get("origen"), "retenidas": retenidas}
                         if min_clase >= 2 else {}), **({"prestamos": prestamos} if prestamos is not None else {}),
                      **({"ultima_revision": True, "hasta": cierre_de(emision, hora), "duenos": s.duenos_de(nodos)} if ultima_revision else {}),
-                     **({"lote_comprobado": de_lotes} if lote_no_conocido and de_lotes else {}))
+                     **({"lote_comprobado": de_lotes} if lote_no_conocido and de_lotes else {}),
+                     **({"confianza": {"previo": (epocas_prev[-1]["manifest"] if epocas_prev else {}).get("confianza")},
+                         "epoca": n, **({} if ultima_revision else {"duenos": s.duenos_de(nodos)})} if confianza else {}))
     resumen = liq["resumen"]
     if sin_acabar:   # trabajó: no se le castiga como si hubiera estado parado
         resumen["idle"] = [k for k in resumen["idle"] if k not in sin_acabar]
@@ -256,6 +262,8 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
         liq["retencion"] = {"origen": liq["origen"], "retenidas": liq["retenidas"], "asignaciones": liq["asignaciones"]}
         extra_ret = {"retencion_sha256": sha(canonical(liq["retencion"])), "min_clase": min_clase}
     liq["pendientes"] = sorted(rid for rid, e in liq["detalle"].items() if e["decision"] == "pendiente")
+    if confianza:
+        extra_ret = {**extra_ret, "confianza": liq["confianza"]}
     manifest = {"epoch": n, "network": red, "previous": tip_prev, "asset_id": ASSET,
                 "credit_cap": sum(resumen["credits"].values()), "faro": faro,
                 "registros_sha256": registros_sha, "nodos_sha256": sha(canonical(nodos)),
@@ -753,7 +761,8 @@ def _reglas(red_conf: dict) -> dict:
             "presta_firmante": red_conf.get("presta_firmante"), "pago_entrena": _pago_entrena(red_conf),
             "sin_repetir": red_conf.get("sin_repetidas") is True, "pago_lotes": red_conf.get("pago_lotes") is True,
             "ultima_revision": red_conf.get("ultima_revision") is True,
-            "lote_no_conocido": red_conf.get("lote_no_conocido_no_opina") is True}
+            "lote_no_conocido": red_conf.get("lote_no_conocido_no_opina") is True,
+            "confianza": red_conf.get("confianza") is True}
 
 
 def cierre_de(params: dict | None, hora) -> str | None:
@@ -1156,6 +1165,8 @@ def main():
         (out / "modelos.json").write_text(json.dumps(modelos, indent=1, ensure_ascii=False))
         (out / "incluidos.json").write_text(json.dumps(sorted(ya | cerrados(registros, liq, _reglas(red_conf)))))
         (out / "pendientes.json").write_text(json.dumps(liq["pendientes"]))
+        if red_conf.get("confianza") is True:   # a quién le toca revisar cada una (lo leen los nodos)
+            (out / "revisores.json").write_text(json.dumps(liq["revisores"]))
         if int(red_conf.get("min_clase", 1)) >= 2:
             (out / "retencion.json").write_text(json.dumps(liq["retencion"]))
         (out / "export.json").write_text(canonical(export).decode())
