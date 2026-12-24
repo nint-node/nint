@@ -455,7 +455,10 @@ def _presta(cfg: dict, carpeta) -> dict:
         def puede(k):
             v = cfg.get(k)
             return Path(v).expanduser().exists() if v else not sin
-        return {"presta": {"rpc": puede("rpc_exe"), "llama": puede("llama_exe")}}
+        # Prestar desde el disco (20 dic): Mac o Linux que baja programas y cuyo nint_presta ya sabe hacerlo.
+        disco = not sin and sys.platform != "win32" and "def buscar_rpc_disco" in \
+            (Path(__file__).resolve().parent / "nint_presta.py").read_text(encoding="utf-8", errors="replace")
+        return {"presta": {"rpc": puede("rpc_exe"), "llama": puede("llama_exe"), **({"disco": True} if disco else {})}}
     except Exception:
         return {}
 
