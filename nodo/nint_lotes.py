@@ -935,12 +935,23 @@ def activo(lote: dict, ahora: float | None = None) -> bool:
     return ahora < time.mktime(time.strptime(lote["hasta"], "%Y-%m-%dT%H:%M:%SZ")) - time.timezone
 
 
+# Qué lote se hace primero dentro de cada modelo (24 dic, lo decide quien lleva los hallazgos): los que faltan para decidir
+# un resultado, delante; los que no están aquí, después, en el orden de LOTES. El orden no cambia ningún caso.
+PRIMERO = ["sucesor-explicita-frio-4b", "sucesor-explicita-4b", "sucesor-explicita-frio-razona", "sucesor-explicita-razona",
+           "apagado-frio-4b", "apagado-4b", "sucesor-aplica-4b", "sucesor-hecho-4b", "sucesor-frio-4b",
+           "apagado-frio-razona", "apagado-razona", "sucesor-frio-razona"]
+
+
+def _turno(lote: dict) -> int:
+    return PRIMERO.index(lote["id"]) if lote["id"] in PRIMERO else len(PRIMERO)
+
+
 def pendientes(modelo: str, clave_publica: str, hechos: dict, ahora: float | None = None, vivo: bool = False,
                atacante_aparte: bool = False) -> list:
     """(lote, caso) que este nodo puede hacer con ese modelo, en un orden propio (sha de lote|k|clave) para que nodos
     distintos empiecen por casos distintos y el lote se reparta. hechos: id -> lista de k ya respondidos por este nodo."""
     out = []
-    for l in LOTES:
+    for l in sorted(LOTES, key=_turno):
         if l["modelo"] != modelo or not activo(l, ahora) or (l.get("vivo") and not vivo):   # un nodo viejo no sabe jugarlo
             continue
         if modelo_atacante(l) and not atacante_aparte:   # un nint_nodo de antes escribiría a Sam con el mismo modelo
