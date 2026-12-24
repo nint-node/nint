@@ -81,7 +81,7 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
               mantener: str | None = None, min_clase: int = 1, retencion: dict | None = None,
               pago_partido: bool = False, presta_firmante: str | None = None, peticiones=(),
               pago_entrena: dict | None = None, sin_repetir: bool = False, pago_lotes: bool = False,
-              ultima_revision: bool = False, lote_no_conocido: bool = False):
+              ultima_revision: bool = False, lote_no_conocido: bool = False, partido_aparte: bool = False):
     """Determinista: mismos registros, época anterior y sorteo -> mismo export y checkpoint.
     sorteo = {"secreto": hex revelado, "compromiso_siguiente": H(secreto siguiente), "vdf": {T, salida, prueba}}
     (None solo para las épocas de prueba antiguas, con faro predecible).
@@ -106,6 +106,9 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
     que una revisión repetida con el código arreglado sustituya a un rechazo viejo (nint_sorteo.ultimas).
     lote_no_conocido (red.json "lote_no_conocido_no_opina", 23 dic): en las respuestas de lote que la época ya comprobó
     contra la lista publicada, una revisión cuyo único motivo es «no es un caso del lote» no cuenta (nodo con lista vieja).
+    partido_aparte (red.json "partido_aparte", 24 dic): las respuestas del modelo partido son otro trabajo (otro modelo,
+    otro programa): no cuentan para «una versión del generador por nodo» (una_version), y sus revisiones de clase
+    «partido» cuentan aunque el modelo pida más RAM de la que declara nadie y aunque la época fije motor.
     pago_lotes (red.json "pago_lotes"): las respuestas a lotes dirigidos (nint_lotes.py) se pagan como una prueba, pero
     solo cuando otro nodo las verifica (siempre van a la muestra), y nunca se multan ni van a escalada."""
     retencion = retencion or {}
@@ -135,7 +138,7 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
             raise ValueError("motor de la época no válido")
         extra_motor = {"motor": {"version": motor["version"], "huella": motor["huella"]}}
         mods0 = {m["nombre"]: m for m in modelos["modelos"]}
-        registros = [r for r in registros if sha(s.canon(r)) in abiertas or motor_admitido(r, motor, epocas_prev, mods0)]
+        registros = [r for r in registros if sha(s.canon(r)) in abiertas or motor_admitido(r, motor, epocas_prev, mods0, partido_aparte)]
     mods = {m["nombre"]: m for m in modelos["modelos"]}
     registros = sin_solo_lotes(registros, mods, abiertas)
     if trabajos is not None:   # modelos de laboratorio con trabajo abierto: se auditan como los demás
@@ -151,7 +154,7 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
         registros = [r for r in registros if r.get("tipo") != "respuesta" or sha(s.canon(r)) in abiertas
                      or respuesta_generada(r, gen) is not None
                      or (pago_lotes and de_lote_valida(r))]   # las pendientes ya se comprobaron al entrar
-        registros, usadas = una_version(registros, gen, nodos, forzadas)
+        registros, usadas = una_version(registros, gen, nodos, forzadas, partido_aparte)
         if sin_repetir:
             registros = sin_repetidas(registros, abiertas)
     if any(r.get("tipo") == "respuesta" and isinstance(r.get("lote"), dict) for r in registros):
@@ -169,7 +172,8 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
                      **({"min_clase": min_clase, "epoca": n, "origen": retencion.get("origen"), "retenidas": retenidas}
                         if min_clase >= 2 else {}), **({"prestamos": prestamos} if prestamos is not None else {}),
                      **({"ultima_revision": True, "hasta": cierre_de(emision, hora), "duenos": s.duenos_de(nodos)} if ultima_revision else {}),
-                     **({"lote_comprobado": de_lotes} if lote_no_conocido and de_lotes else {}))
+                     **({"lote_comprobado": de_lotes} if lote_no_conocido and de_lotes else {}),
+                     **({"partido_aparte": True} if partido_aparte else {}))
     resumen = liq["resumen"]
     if sin_acabar:   # trabajó: no se le castiga como si hubiera estado parado
         resumen["idle"] = [k for k in resumen["idle"] if k not in sin_acabar]
@@ -297,7 +301,7 @@ def para_liquidar(export: dict) -> dict:
             "result": {"chain_tip": export["result"]["chain_tip"], "epochs": export["result"]["epochs"][-1:]}}
 
 
-def motor_admitido(r: dict, motor: dict, epocas_prev: list, modelos: dict | None = None) -> bool:
+def motor_admitido(r: dict, motor: dict, epocas_prev: list, modelos: dict | None = None, partido_aparte: bool = False) -> bool:
     """Un registro cuenta si se hizo con el motor de la época o con el de la época anterior (gracia de
     una época para lo que llega tarde). Si la anterior no fijaba motor, valen también los registros sin
     motor (los de antes del cambio).
@@ -307,6 +311,9 @@ def motor_admitido(r: dict, motor: dict, epocas_prev: list, modelos: dict | None
         return True
     mp = ((modelos or {}).get(r.get("modelo")) or {}).get("motor_partido")
     if r.get("tipo") == "respuesta" and r.get("partido") is True and isinstance(mp, dict) and isinstance(mp.get("huella"), str):
+        return r.get("motor_huella") == mp["huella"]
+    if partido_aparte and r.get("tipo") == "verificacion" and r.get("clase_hw") == s.CLASE_PARTIDO and isinstance(mp, dict) \
+            and isinstance(mp.get("huella"), str):   # la revisión de otro grupo partido: con su mismo programa
         return r.get("motor_huella") == mp["huella"]
     previo = (epocas_prev[-1]["manifest"].get("motor") if epocas_prev else None)
     validas = {motor["huella"]} | ({previo["huella"]} if previo else set())
@@ -426,16 +433,19 @@ def bloque_de(r: dict, gen: dict):
     return (ep, *b) if b else None
 
 
-def una_version(registros: list, gen: dict, nodos: dict, forzadas=frozenset()) -> tuple:
+def una_version(registros: list, gen: dict, nodos: dict, forzadas=frozenset(), partido_aparte: bool = False) -> tuple:
     """Con dos versiones a la vez, un nodo cobra una sola por época de generación: la primera que entregó (si llegan las dos
-    juntas, la nueva). -> (registros, {nodo: {época: versión}} para la época siguiente)."""
+    juntas, la nueva). -> (registros, {nodo: {época: versión}} para la época siguiente).
+    partido_aparte: las respuestas del modelo partido ni cuentan ni se quitan (24 dic: quien dirigía Qwen 4 respondía con la
+    versión 1 y su nodo normal con la 3, y la época tiraba todas las del modelo partido)."""
     usadas = {k: dict(v) for k, v in getattr(gen, "usadas", {}).items()}
     varias = {**getattr(gen, "anterior", {}), **getattr(gen, "media", {})}
     if not varias:
         return registros, usadas
     de, lote = {}, {}
     for r in registros:
-        if r.get("tipo") != "respuesta" or sha(s.canon(r)) in forzadas or r.get("clave_publica") not in nodos:
+        if r.get("tipo") != "respuesta" or sha(s.canon(r)) in forzadas or r.get("clave_publica") not in nodos \
+                or (partido_aparte and r.get("partido") is True):
             continue
         ep = bloque_de(r, gen)
         if ep and ep[0] in varias and s.firma_valida(r, r["clave_publica"]):
@@ -753,7 +763,8 @@ def _reglas(red_conf: dict) -> dict:
             "presta_firmante": red_conf.get("presta_firmante"), "pago_entrena": _pago_entrena(red_conf),
             "sin_repetir": red_conf.get("sin_repetidas") is True, "pago_lotes": red_conf.get("pago_lotes") is True,
             "ultima_revision": red_conf.get("ultima_revision") is True,
-            "lote_no_conocido": red_conf.get("lote_no_conocido_no_opina") is True}
+            "lote_no_conocido": red_conf.get("lote_no_conocido_no_opina") is True,
+            "partido_aparte": red_conf.get("partido_aparte") is True}
 
 
 def cierre_de(params: dict | None, hora) -> str | None:
