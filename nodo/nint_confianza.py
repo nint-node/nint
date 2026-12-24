@@ -15,10 +15,13 @@
   (repartirse en más claves no da más turnos), un nodo por dueño, nunca el del autor, y con preferencia los que tienen
   confianza y ANTIGUEDAD. Primero le toca a uno; solo se llama a otro si no hay acuerdo o si pasan TURNO épocas sin
   respuesta. Solo deciden las revisiones de los sorteados.
+- Diálogos: solo cuentan las revisiones con la medida por partes (nint_sorteo, MEDIDA_DIALOGOS), así que se sortean entre
+  quienes la usaron en las últimas ACTIVO épocas; si no hay ninguno, entre todos.
 - Decisión: válida con más ACEPTADAS que RECHAZADAS; mala con dos RECHAZADAS más que ACEPTADAS. Una DISPUTA llama a otro revisor.
 
 El estado va en el manifiesto de la época, así que cualquier firmante lo recalcula:
-{"nodos": {clave: {"v": "1101…" (últimas revisadas), "p": válidas acumuladas, "r": última época en que revisó, "a": época en que entró}},
+{"nodos": {clave: {"v": "1101…" (últimas revisadas), "p": válidas acumuladas, "r": última época en que revisó, "a": época en que entró,
+                   "m": última época en que revisó un diálogo con la medida que cuenta}},
  "abiertas": {respuesta: [época en que entró, 1 si se revisa, 2 si es de un lote (se revisa, sin contar para la
               confianza) o 0 si espera a su tanda, revisores sorteados (principio de su clave)]},
  "faros": {época: su faro}, de las épocas con algo abierto,
@@ -47,7 +50,7 @@ def de_confianza(e: dict | None) -> bool:
 
 def estado_inicial(nodos: dict) -> dict:
     """Al encenderla, quien ya estaba en la muestra normal (5 %) empieza con confianza; quien estaba en completa, sin ella."""
-    return {"nodos": {k: {"v": "" if d.get("prestado") else "1" * VENTANA, "p": 0 if d.get("prestado") else VENTANA, "r": 0,
+    return {"nodos": {k: {"v": "" if d.get("prestado") else "1" * VENTANA, "p": 0 if d.get("prestado") else VENTANA, "r": 0, "m": 0,
                           "a": 0 if d.get("prestado") else -ANTIGUEDAD}
                       for k, d in sorted(nodos.items())}, "abiertas": {}, "faros": {}, "tandas": {}}
 
@@ -72,6 +75,12 @@ def elegidas(nuevas: dict, faro: str, estado: dict, siempre=frozenset()) -> dict
         for i, r in enumerate(orden):
             out[r] = int(i == 0 or _h("NINT-CONFIANZA-1", faro, r) % UNA_DE == 0)
     return out
+
+
+def miden(capaces, estado: dict, epoca: int) -> set:
+    """De esos nodos, los que revisan diálogos con la medida que cuenta; si ninguno, todos."""
+    nd = estado["nodos"]
+    return {k for k in capaces if k in nd and nd[k]["m"] and epoca - nd[k]["m"] <= ACTIVO} or set(capaces)
 
 
 def otro_revisor(rid: str, faro: str, ya: list, autor: str, capaces, estado: dict, epoca: int, dueno):
@@ -114,16 +123,21 @@ def decidir(vs: list, ya: list, epoca: int, entro: int, sortear) -> tuple:
         ya.append(k)
 
 
-def liquidar(datos: dict, revisaron: set, previo: dict | None, nodos: dict, epoca: int, faro: str, dueno, lotes=frozenset()) -> tuple:
+def liquidar(datos: dict, revisaron: set, previo: dict | None, nodos: dict, epoca: int, faro: str, dueno, lotes=frozenset(),
+             dialogos=frozenset(), midieron=frozenset()) -> tuple:
     """datos: respuesta -> (autor, revisiones que cuentan, nodos que pueden correr su modelo, revisores de su misma clase).
+    dialogos: respuestas que piden la medida de los diálogos; midieron: nodos que la usaron en revisiones de esta época.
     -> (decisiones {respuesta: "valida" | "falta" | "anulada" | "pendiente"}, en revisión {respuesta: bool},
         revisores {respuesta: [claves a las que les toca]}, estado nuevo)."""
     e = previo or estado_inicial(nodos)
-    nd = {k: dict(e["nodos"].get(k) or {"v": "", "p": 0, "r": 0, "a": epoca}) for k in sorted(nodos)}
+    nd = {k: dict(e["nodos"].get(k) or {"v": "", "p": 0, "r": 0, "m": 0, "a": epoca}) for k in sorted(nodos)}
     for k in revisaron:
         if k in nd:
             nd[k]["r"] = epoca
+            if k in midieron:
+                nd[k]["m"] = epoca
     est = {"nodos": nd}
+    datos = {r: (d[0], d[1], miden(d[2], est, epoca) if r in dialogos else d[2], d[3]) for r, d in datos.items()}
     larga = {k[:CORTA]: k for k in nd}
     abiertas = {r: [x[0], e["faros"][str(x[0])], x[1], [larga[k] for k in x[2] if k in larga]]
                 for r, x in e["abiertas"].items() if r in datos}

@@ -38,6 +38,21 @@ class Reglas(unittest.TestCase):
         for i in range(200):
             self.assertIn(nc.otro_revisor(f"r{i}", "f", [], "h0", set(e["nodos"]), e, 1, dueno), ("h2", "h3", "h4"))
 
+    def test_los_dialogos_se_sortean_entre_quienes_los_miden(self):
+        e = red(6)
+        nodos = {k: {"prestado": False} for k in e["nodos"]}
+        aut = {f"r{i}": "h0" for i in range(60)}
+        def salen(midieron, ep=2, e=e):
+            datos = {r: (k, [], set(nodos), set()) for r, k in aut.items()}
+            _, _, quien, nuevo = nc.liquidar(datos, set(nodos), e, nodos, ep, "f", D, frozenset(aut), set(aut), midieron)
+            return {k for ks in quien.values() for k in ks}, nuevo
+        ks, nuevo = salen({"h1", "h2"})
+        self.assertEqual(ks, {"h1", "h2"})
+        self.assertEqual(salen(set())[0], {"h1", "h2", "h3", "h4", "h5"})      # nadie los mide: como antes
+        nuevo["abiertas"], nuevo["faros"], nuevo["tandas"] = {}, {}, {}
+        self.assertEqual(salen(set(), 2 + nc.ACTIVO, nuevo)[0], {"h1", "h2"})   # se recuerda quién los mide
+        self.assertEqual(len(salen(set(), 3 + nc.ACTIVO, nuevo)[0]), 5)
+
     def test_los_recien_llegados_no_revisan_a_otros(self):
         e = red(4, **{f"n{i}": {"prestado": True} for i in range(50)})
         salen = {nc.otro_revisor(f"r{i}", "f", [], "h0", set(e["nodos"]), e, 1, D) for i in range(300)}

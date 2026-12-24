@@ -372,7 +372,9 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
     if confianza is not None:
         import nint_confianza as nc
         dec, rev, revisores, nuevo = nc.liquidar(por_confianza, {v["clave_publica"] for v in todas_v}, confianza.get("previo"),
-                                                 nodos, epoca, faro, dueno, frozenset(sin_multa))
+                                                 nodos, epoca, faro, dueno, frozenset(sin_multa),
+                                                 {r for r in por_confianza if isinstance(por_id[r].get("lote"), dict) and por_id[r].get("turnos")},
+                                                 {v["clave_publica"] for v in todas_v if v.get("medida_dialogos") == MEDIDA_DIALOGOS})
         for rid, d in dec.items():
             estado[rid].update(decision=d, muestra=rev[rid], disputa=False)
         extra_conf = {"confianza": nuevo, "revisores": revisores}
