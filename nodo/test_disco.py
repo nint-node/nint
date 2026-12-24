@@ -92,5 +92,14 @@ class Nodo(unittest.TestCase):
                 P.buscar_rpc_disco(t / "config.json", {"rpc_disco": man}, bajar_fn=lambda u: tgz)
 
 
+class Dispositivo(unittest.TestCase):
+    def test_en_mac_el_trozo_del_disco_calcula_en_la_cpu(s):
+        s.assertEqual(P.dispositivo_disco(True, "darwin-arm64"), ["-d", "CPU"])
+        s.assertEqual(P.dispositivo_disco(True, "darwin-x86_64"), ["-d", "CPU"])
+        s.assertEqual(P.dispositivo_disco(True, "linux-x86_64"), [])
+        s.assertEqual(P.dispositivo_disco(False, "darwin-arm64"), [])          # el trozo de siempre sigue con Metal
+        P.dispositivo_disco(True)                                                # la plataforma de este equipo
+
+
 if __name__ == "__main__":
     unittest.main()
