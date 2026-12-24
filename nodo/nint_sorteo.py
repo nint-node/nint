@@ -100,6 +100,15 @@ MEDIDA_DIALOGOS = 1   # versión de la medida de diálogos en vivo que cuenta en
 CLASE_PARTIDO = "partido"   # clase_hw de las respuestas y revisiones del modelo partido (nint_auditoria_partida)
 
 
+def clase_sin_version_de(c) -> str:
+    """La clase declarada sin la versión del motor (24 dic: los nodos dejaron de enviarla, PR 156):
+    "linux-x86_64-cpu-ollama0.40.19" -> "linux-x86_64-cpu-ollama"; "darwin-x86_64-cpu-llamacpp-b12977" ->
+    "darwin-x86_64-cpu-llamacpp". Sistema, tipo de equipo, acelerador y motor siguen contando."""
+    c = str(c or "")
+    c = re.sub(r"ollama[0-9][0-9.]*$", "ollama", c)
+    return re.sub(r"-b[0-9]+$", "", c)
+
+
 def clase_base(c) -> str:
     """Las 3 clases de equipo de la red (acordado 10 dic): apple-metal, nvidia-cuda y cpu. La versión del
     motor no crea clases: la fija la red (motor_huella). Acepta también los nombres largos antiguos
@@ -187,7 +196,8 @@ def ultimas(vs: list, hasta: str | None = None) -> list:
 def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, modelos: dict, forzadas=frozenset(),
              min_clase: int = 1, epoca: int = 0, origen=None, retenidas=frozenset(), duenos=None,
              panel: bool = False, prestamos=None, sin_multa=frozenset(), ultima_revision: bool = False, hasta: str | None = None,
-             lote_comprobado=frozenset(), partido_aparte: bool = False, multa_dos_duenos: bool = False) -> dict:
+             lote_comprobado=frozenset(), partido_aparte: bool = False, multa_dos_duenos: bool = False,
+             clase_sin_version: bool = False) -> dict:
     """forzadas: respuestas que quedaron pendientes en la muestra de una época anterior: siguen en la
     muestra aunque el faro nuevo no las elija (si no, bastaría esperar a otra época para librarse).
     min_clase >= 2 activa la v0.4.3; origen: id -> [época, faro] en que entró en la muestra;
@@ -201,6 +211,9 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
     ultima_revision: de cada nodo verificador cuentan solo sus revisiones más recientes de cada respuesta (ver ultimas, con
     hasta = cierre de la época); y una respuesta arrastrada de épocas anteriores (forzadas) solo se multa si nadie la acepta y
     la rechazan dos dueños distintos de su clase (si no, decide la mayoría de su clase o sigue pendiente).
+    clase_sin_version: en las reglas v0.4.2, «misma clase» compara la clase sin la versión del motor (clase_sin_version):
+    Linux con Ollama 0.40.19 y 0.40.21, o un Mac con el nombre de antes y el de ahora, son la misma clase. Solo junto con
+    multa_dos_duenos: sin ella no tiene efecto.
     multa_dos_duenos: la regla de lo arrastrado (dos dueños distintos de su clase en contra y ninguna aceptación para multar;
     si no, mayoría de su clase o pendiente) vale para toda respuesta de la muestra, también la nueva. Solo reglas v0.4.2.
     lote_comprobado: respuestas de lotes dirigidos que quien liquida ya comprobó letra por letra contra la lista publicada
@@ -262,7 +275,11 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
         misma = [v for v in vs if clase_base(v.get("clase_hw")) == clase]
         if not v043:   # v0.4.2: solo cuenta quien puede correr el modelo; misma clase = misma clase_hw exacta
             vs = [v for v in vs if v.get("clave_publica") in cap[r["modelo"]]]
-            misma = [v for v in vs if v.get("clase_hw") == r.get("clase_hw")]
+            if clase_sin_version and multa_dos_duenos:   # sin la regla de dos dueños no se enciende (un rechazo entre
+                # versiones distintas no debe poder multar solo)
+                misma = [v for v in vs if clase_sin_version_de(v.get("clase_hw")) == clase_sin_version_de(r.get("clase_hw"))]
+            else:
+                misma = [v for v in vs if v.get("clase_hw") == r.get("clase_hw")]
         if muestra and not v043:
             no_misma = {dueno(v["clave_publica"]) for v in misma if v["resultado"] == "RECHAZADA"}
             si_misma = {dueno(v["clave_publica"]) for v in misma if v["resultado"] == "ACEPTADA"}
