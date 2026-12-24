@@ -52,6 +52,12 @@ class T(unittest.TestCase):
         s.assertNotIn(F,s.est().get("caidos",{}))
         e=s.est(); e["pre"]={F:{"capas":[0,10],"desde":s.t-1900}}; s.guarda(e)
         s.pasa(); s.assertIn(F,s.est()["caidos"])                # pasada la espera, el de siempre: fuera
+    def test_no_calla_el_que_baja_su_parte(s):
+        """24 dic 12:36 UTC: sin túnel a los 15 min, pero aún dentro de la espera de su precarga."""
+        s.c.pop("atacante"); s.pasa(); s.assertEqual(set(s.q4()),{LIV,MIG,F,G}); s.mudos={F}
+        for _ in range(9):
+            e=s.est(); e["pre"]={F:{"capas":[0,10],"desde":s.t}}; s.guarda(e); s.pasa(150)
+        s.assertNotIn(F,s.est().get("caidos",{}))
     def test_coge_del_atacante_lo_ultimo(s):
         s.c["atacante"]["margen"]=1.0; s.hay={LIV,KAY}; s.pasa(); s.hay={LIV,KAY,F}; s.pasa(); s.assertEqual(s.at(),{F})
         s.hay={LIV,F,MIG,G}; s.pasa(2500); r=s.pasa()                                                 # F sola bastaría, pero la usa el atacante
