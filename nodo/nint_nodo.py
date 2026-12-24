@@ -1073,7 +1073,7 @@ class Nodo:
             hechas += self.generar_lote(clave, m, ov, clase, prioridad=True)
         for m in modelos:
             if not m.get("solo_lotes"):   # modelo que solo entra en la red para lotes dirigidos (sin pruebas de época)
-                hechas += self._generar_modelo(clave, m, cuantas, orden)
+                hechas += self._generar_modelo(clave, m, cuantas, orden, clase)
         for m in modelos:
             if con_gen:
                 hechas += self.generar_lote(clave, m, ov, clase, prioridad=True)
@@ -1091,7 +1091,7 @@ class Nodo:
         except Exception:
             return False
 
-    def _generar_modelo(self, clave, m: dict, cuantas: int, orden: list) -> int:
+    def _generar_modelo(self, clave, m: dict, cuantas: int, orden: list, clase: str) -> int:
         """Pruebas de la época (o casos fijos sin generador) de un modelo, hasta acabar, quedarse sin tiempo o sin memoria."""
         hechas = 0
         cursores = self.estado.setdefault("cursor", {})

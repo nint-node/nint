@@ -19,7 +19,7 @@ class Orden(unittest.TestCase):
         n, hecho = nodo(), []
         n.generador = lambda: {1: ({}, "f")}
         n.es_lento = lambda clave: True
-        n._generar_modelo = lambda clave, m, cuantas, orden: hecho.append(("gen", m["nombre"])) or 1
+        n._generar_modelo = lambda clave, m, cuantas, orden, clase: hecho.append(("gen", m["nombre"])) or 1
         n.generar_lote = lambda clave, m, ov, clase, prioridad=False: hecho.append(("prio" if prioridad else "lote", m["nombre"])) or 0
         n.generar_propias(None, [{"nombre": "a"}, {"nombre": "b"}, {"nombre": "t", "solo_lotes": True}], 10, "v", "c")
         self.assertEqual(hecho, [("gen", "a"), ("gen", "b"), ("prio", "a"), ("lote", "a"), ("prio", "b"), ("lote", "b"),
@@ -29,7 +29,7 @@ class Orden(unittest.TestCase):
         n, hecho = nodo(), []
         n.generador = lambda: None
         n.es_lento = lambda clave: False
-        n._generar_modelo = lambda clave, m, cuantas, orden: hecho.append(("gen", m["nombre"])) or 1
+        n._generar_modelo = lambda clave, m, cuantas, orden, clase: hecho.append(("gen", m["nombre"])) or 1
         n.generar_lote = lambda clave, m, ov, clase, prioridad=False: hecho.append(("prio" if prioridad else "lote", m["nombre"])) or 0
         n.generar_propias(None, [{"nombre": "a"}], 10, "v", "c")
         self.assertEqual(hecho, [("prio", "a"), ("gen", "a"), ("lote", "a")])
