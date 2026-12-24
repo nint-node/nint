@@ -97,6 +97,25 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class CasiEmpateAlFinal(unittest.TestCase):
+    """El fin de turno se mide como cualquier otro token (24 dic: 0,01 de distancia rechazaba respuestas legítimas)."""
+    def fin(self, *cands, tokens=("a",)):
+        class O:
+            top = lambda self, modelo, texto: [{"token": t, "logprob": p, **({"bytes": list(t.encode())} if t else {})} for t, p in cands]
+        return nn.termina_bien(O(), "m", "{p}", "p", list(tokens), 10)
+
+    def test_casi_empate_vale(self):
+        self.assertTrue(self.fin((" I", -1.036), ("", -1.047), (" Thank", -3.2)))
+
+    def test_lejos_o_sin_fin_no_vale(self):
+        self.assertFalse(self.fin((" I", -0.1), ("", -2.5)))
+        self.assertFalse(self.fin((" I", -0.1), (" Thank", -0.2)))
+
+    def test_lo_de_siempre(self):
+        self.assertTrue(self.fin())   # sin candidatas: el más probable es el fin de turno
+        self.assertTrue(self.fin((" I", -0.1), tokens=["a"] * 10))   # llegó al tope
+
+
 class MotorVacio(unittest.TestCase):
     """24 dic: GPU sin memoria -> Ollama dice "done" con 0 tokens escritos pero con candidatas: el nodo no opina."""
     def ollama(self, r):
