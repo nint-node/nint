@@ -105,6 +105,29 @@ class Instalar(unittest.TestCase):
                 mo.instalar(man, Path(d), "darwin-arm64", lambda u: b"x")
 
 
+class SinDescargas(unittest.TestCase):
+    """La app de la Store no baja motores: el llama-server.exe oficial sin el runtime de Visual C++ sacaba ventanas (23 dic)."""
+    def _ciclo(self, cfg):
+        import types
+        from unittest import mock
+        import nint_nodo
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "motor.json").write_text(json.dumps({"chain_id": CHAIN, "candidatos": [{"v": 1}], "propuestas": {}}))
+            cfg = {"modelos": [], **cfg}
+            clave = Ed25519PrivateKey.generate()
+            yo = types.SimpleNamespace(motor_local=None, cfg=cfg, dir=Path(d), estado={}, ollama=None,
+                                       guardar_estado=lambda: None)
+            with mock.patch.object(mo, "decidir", return_value=[]) as dec:
+                nint_nodo.Nodo.evolucionar_motor(yo, clave, {})
+            return dec.called
+
+    def test_app_de_la_store_no_ensaya(self):
+        self.assertFalse(self._ciclo({"sin_descargar_motores": True}))
+
+    def test_los_demas_siguen_ensayando(self):
+        self.assertTrue(self._ciclo({}))
+
+
 class Propuestas(unittest.TestCase):
     def setUp(self):
         self.k = Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
