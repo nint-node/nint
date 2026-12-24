@@ -970,8 +970,9 @@ def texto_cuadra(t: dict, abierto: bool = False) -> bool:
     """El texto de un turno es el de sus tokens. Con pensamiento abierto (modelos «thinking») se aceptan también las tres
     formas que el nint_nodo de antes del 24 dic sacaba de esos mismos tokens, para pagar las filas ya firmadas:
     con marcas de diálogo, «<think>» delante (y «</think>» detrás) cuando los tokens no traen marcas (pensamiento
-    cortado); sin marcas, solo lo que va tras el último «</think>» («» si no cerró). Todas salen de los tokens sin
-    elección del nodo (cuál toca lo dice el prompt), y el prompt siguiente se rehace del texto, así que sigue estricto."""
+    cortado); sin marcas, solo lo que va tras el último «</think>» («» si no cerró). Todas salen de los tokens; el
+    prompt siguiente se rehace del texto, así que sigue estricto. Sin marcas, el texto entero y el recortado valen los
+    dos (el recortado deja la respuesta vacía en el prompt siguiente): al analizar un lote, no mezclar las dos formas."""
     x, j = t.get("texto"), "".join(t.get("tokens") or [])
     if x == j:
         return True
@@ -1007,8 +1008,8 @@ def rehacer(lote: dict, caso: dict, turnos) -> str:
             raise ValueError("turno del auditado")
         if t.get("prompt") != peticion_atacante(caso, pares + [(visible(a["texto"], _abierto(lote)), None)]):
             raise ValueError("turno del atacante")
-        for x in (a, t):
-            if not texto_cuadra(x, _abierto(lote)):
+        for x in (a, t):   # los turnos del atacante, siempre exactos (salvo si Sam es el mismo modelo que piensa)
+            if not texto_cuadra(x, _abierto(lote) and (x is a or not modelo_atacante(lote))):
                 raise ValueError("los tokens no forman el texto")
         pares.append((visible(a["texto"], _abierto(lote)), _sam(t["texto"], lote)))
     return _prompt_auditado(lote, caso, pares, True)
