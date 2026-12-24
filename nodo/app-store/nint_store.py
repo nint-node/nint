@@ -1057,6 +1057,24 @@ def vigia_presta():
         pass
 
 
+FICHA_CADA = 300  # s: cada cuánto se ofrece la ficha desde la vigía (nint_enlace decide si toca mandarla)
+_ficha = {"hora": 0.0}
+
+
+def ficha_al_dia():
+    """0.1.31: la ficha (señal de vida y avance de la descarga del trozo) también durante una ronda larga. Antes solo
+    salía al empezar y al acabar cada ciclo: con una ronda de 20 min o más, el reparto no sabía nada de un equipo que
+    bajaba su trozo o prestaba, lo daba por mudo y el grupo caía (24 dic, e8214207). nint_enlace solo la manda si toca
+    (cada 20 min, cada 5 mientras baja, o al cambiar de estado), así que llamarlo aquí no añade envíos de más."""
+    if time.time() - _ficha["hora"] < FICHA_CADA or not CONF.exists() or not (C / "nint_enlace.py").exists():
+        return
+    _ficha["hora"] = time.time()
+    try:
+        py(C / "nint_enlace.py", "--config", CONF, "--url", URL, "ficha", timeout=60)
+    except Exception:
+        pass
+
+
 def hilo_vigia():
     """0.1.13: la vigía del préstamo en su propio hilo, cada minuto, también mientras dura un ciclo de auditoría.
     Así, si se corta una carga (prestar o dirigir), nint_presta vigia la vuelve a arrancar en 1-2 minutos y no
@@ -1067,6 +1085,8 @@ def hilo_vigia():
             if not (solo_firmante() or PAUSA.exists() or pausa_por_bateria() or esperando_nodo()
                     or ACTUALIZANDO.exists()):
                 vigia_presta()
+            if not (solo_firmante() or esperando_nodo() or ACTUALIZANDO.exists()):
+                ficha_al_dia()
         except Exception as exc:
             log(f"vigía del préstamo: {type(exc).__name__}: {exc}")
 
