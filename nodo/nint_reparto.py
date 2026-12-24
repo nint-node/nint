@@ -40,9 +40,11 @@ DISCO_RAM_GB = 1.5      # memoria que de verdad usa mientras presta desde el dis
 
 
 def es_disco(conf: dict, d: dict) -> bool:
-    """¿Este equipo presta desde el disco? Encendido en conf, programa publicado, por trozos, y no es la app de Windows."""
+    """¿Este equipo presta desde el disco? Encendido en conf, programa publicado, por trozos, no es la app de Windows, y su
+    nint_presta dice que sabe ("presta": {"disco": true}): a un equipo con el código de antes se le pedirían en memoria las
+    capas que solo caben en su disco."""
     return bool(conf.get("disco") and (conf.get("rpc_disco") or {}).get("binarios") and conf.get("por_trozos")
-                and not d.get("win") and (d.get("presta") or {}).get("rpc"))
+                and not d.get("win") and (d.get("presta") or {}).get("rpc") and (d.get("presta") or {}).get("disco"))
 
 
 def usa_disco(conf: dict, d: dict) -> bool:
@@ -405,7 +407,8 @@ def declarados(buzon: Path = BUZON_PUBLICO, horas: float = 24, ahora: float | No
                 d["disco_gb"], d["_hd"] = r["disco_gb"], h        # el disco libre cambia: vale el último
             if "presta" in r and h >= d.get("_hp", 0):         # qué puede hacer al prestar: vale el último que lo dice
                 pr = r.get("presta")
-                d["presta"] = {"rpc": pr.get("rpc") is True, "llama": pr.get("llama") is True} if isinstance(pr, dict) else {}
+                d["presta"] = {"rpc": pr.get("rpc") is True, "llama": pr.get("llama") is True,
+                               **({"disco": True} if pr.get("disco") is True else {})} if isinstance(pr, dict) else {}
                 d["_hp"] = h
                 d["reg"], d["descarga"] = h, r.get("descarga") if isinstance(r.get("descarga"), dict) else None
                 d["win"] = "windows" in str(r.get("clase_hw"))

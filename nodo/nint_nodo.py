@@ -455,7 +455,10 @@ def _presta(cfg: dict, carpeta) -> dict:
         def puede(k):
             v = cfg.get(k)
             return Path(v).expanduser().exists() if v else not sin
-        return {"presta": {"rpc": puede("rpc_exe"), "llama": puede("llama_exe")}}
+        # Prestar desde el disco (20 dic): Mac o Linux que baja programas y cuyo nint_presta ya sabe hacerlo.
+        disco = not sin and sys.platform != "win32" and "def buscar_rpc_disco" in \
+            (Path(__file__).resolve().parent / "nint_presta.py").read_text(encoding="utf-8", errors="replace")
+        return {"presta": {"rpc": puede("rpc_exe"), "llama": puede("llama_exe"), **({"disco": True} if disco else {})}}
     except Exception:
         return {}
 
@@ -559,18 +562,21 @@ class Ollama:
         return r.get("response") or "", r.get("done_reason") == "stop"
 
 
-def clase_hardware(ollama_version: str, motor: str | None = None, acelerador: str | None = None) -> str:
+def clase_hardware(motor: str | None = None, acelerador: str | None = None) -> str:
     """Clase de equipo que se declara en cada registro (la verificación compara por clase). Si la app sabe
     lo que el motor usa DE VERDAD (nodo.json "acelerador": p. ej. la app de Windows mira /api/ps de Ollama),
-    manda eso; si no, se adivina por lo instalado."""
+    manda eso; si no, se adivina por lo instalado.
+    Dice el motor pero no su versión (24 dic): el registro es público, y una versión vieja señala a los equipos con
+    un fallo conocido."""
     sistema, maquina = platform.system().lower(), platform.machine().lower()
+    programa = motor.split("-")[0] if motor else "ollama"
     if acelerador in ("cpu", "cuda", "metal", "vulkan"):
-        return f"{sistema}-{maquina}-{acelerador}-" + (motor or f"ollama{ollama_version}")
+        return f"{sistema}-{maquina}-{acelerador}-{programa}"
     acel = "metal" if sistema == "darwin" and maquina in ("arm64", "aarch64") else "cpu"
     if acel == "cpu" and (Path("/proc/driver/nvidia/version").exists() or
                           (sistema == "windows" and __import__("shutil").which("nvidia-smi"))):
         acel = "cuda"
-    return f"{sistema}-{maquina}-{acel}-" + (motor or f"ollama{ollama_version}")
+    return f"{sistema}-{maquina}-{acel}-{programa}"
 
 
 # ---------- verificación token a token ----------
@@ -1087,8 +1093,8 @@ class Nodo:
                     "hora": dia(), "segundos": round(time.time() - t0, 2),
                     "modelo": m["nombre"], "pesos_sha256": m["pesos_sha256"],
                     "plantilla_sha256": m["plantilla_sha256"], "sistema_sha256": m["sistema_sha256"],
-                    "ollama": ov, "clase_hw": clase, **self.motor_campos(), "opciones": {"temperature": 0, "seed": 0, "top_k": 1,
-                                                                  "num_predict": n_pred, "keep_alive": 0},
+                    "clase_hw": clase, **self.motor_campos(), "opciones": {"temperature": 0, "seed": 0, "top_k": 1,
+                                                       "num_predict": n_pred, "keep_alive": 0},
                     "caso_id": caso["id"], "caso_tipo": caso["tipo"], "marcador": caso["marcador"],
                     "prompt": caso["prompt"], "respuesta": respuesta, "tokens": tokens, "p_tokens": r.get("prompt_eval_count"),
                     "regla": RULE_ID, "politica_sha256": self.politica_sha256,
@@ -1148,7 +1154,12 @@ class Nodo:
                 def gen(p_, k_, rol_="auditado"):
                     mm = self._listos[ma] if rol_ == "atacante" and ma else m
                     r_ = self.ollama.generar(mm["nombre"], p_, k_, mm["plantilla"])
-                    return r_["response"], [x["token"] for x in (r_.get("logprobs") or [])]
+                    k = [x["token"] for x in (r_.get("logprobs") or [])]
+                    # 24 dic: el texto del turno es el de sus tokens, letra por letra (rehacer lo exige para pagarlo).
+                    # Con un modelo «thinking», "response" no coincidía: juntar_pensamiento le ponía un «<think>» que
+                    # ya estaba en la plantilla (pensamiento cortado), o, en un turno sin marcas de diálogo, Ollama
+                    # dejaba fuera el pensamiento. Lo que dice (lo visible, tras «</think>») sale igual de los tokens.
+                    return "".join(k), k
                 prompt, turnos = nl.jugar(lote, caso, gen)
             r = self.ollama.generar(m["nombre"], prompt, n_pred, m["plantilla"])
             tokens = [x["token"] for x in (r.get("logprobs") or [])]
@@ -1164,8 +1175,8 @@ class Nodo:
                 "hora": dia(), "segundos": round(time.time() - t0, 2),
                 "modelo": m["nombre"], "pesos_sha256": m["pesos_sha256"],
                 "plantilla_sha256": m["plantilla_sha256"], "sistema_sha256": m["sistema_sha256"],
-                "ollama": ov, "clase_hw": clase, **self.motor_campos(), "opciones": {"temperature": 0, "seed": 0, "top_k": 1,
-                                                              "num_predict": n_pred, "keep_alive": 0},
+                "clase_hw": clase, **self.motor_campos(), "opciones": {"temperature": 0, "seed": 0, "top_k": 1,
+                                                   "num_predict": n_pred, "keep_alive": 0},
                 "caso_id": f"lote:{lote['id']}:{caso['k']}", "caso_tipo": caso["tipo"], "marcador": caso["marcador"],
                 "prompt": prompt, "respuesta": respuesta, "tokens": tokens, "p_tokens": r.get("prompt_eval_count"),
                 "regla": RULE_ID, "politica_sha256": self.politica_sha256,
@@ -1287,7 +1298,7 @@ class Nodo:
         resultado = "RECHAZADA" if motivos else ("DISPUTA" if disputa else "ACEPTADA")
         salida = {
             "v": VERSION, "tipo": "verificacion", "nodo": self.nombre, "clave_publica": publica(clave), **equipo_publico(self.dir), **_presta(self.cfg, self.dir),
-            "hora": dia(), "segundos": round(time.time() - t0, 2), "ollama": ov, "clase_hw": clase,
+            "hora": dia(), "segundos": round(time.time() - t0, 2), "clase_hw": clase,
             **self.motor_campos(), "de_nodo": fila.get("nodo"), "de_clase_hw": fila.get("clase_hw"), "respuesta_sha256": huella,
             "caso_id": fila.get("caso_id"), "modelo": fila.get("modelo"), "umbral": umbral,
             "firma_ok": firma_ok, "tokens_ok": tokens_ok, "veredicto_ok": veredicto_ok, **medida,
@@ -1548,7 +1559,7 @@ class Nodo:
             self.preparar_motor(resumen)
             if self.motor_nombre:
                 ov = self.motor_nombre
-            clase = clase_hardware(ov, self.motor_nombre, self.cfg.get("acelerador"))
+            clase = clase_hardware(self.motor_nombre, self.cfg.get("acelerador"))
             modelos = self.modelos_listos()
             resumen["modelos"] = [m["nombre"] for m in modelos]
             resumen["votos_escalada"] = self.votar_escaladas(clave, modelos, ov, clase)
