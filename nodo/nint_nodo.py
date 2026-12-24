@@ -1055,65 +1055,78 @@ class Nodo:
         hechas = 0
         orden = self.orden_casos()
         self._listos = {m["nombre"]: m for m in modelos}   # p. ej. el modelo de Sam en un lote en vivo (nint_lotes)
+        # 24 dic: primero las pruebas del generador de TODOS los modelos (pagadas y cortas: 12 del 1,5B ≈ 2-3 min en un Mac
+        # Intel) y después los lotes con "prioridad" (un diálogo del 4B en ese Mac tarda 4-24 min). Antes el lote prioritario
+        # iba delante y un nodo lento llegaba a las pruebas pagadas una época de cada 5-7.
+        # Sin generador (casos fijos, que no se acaban) el lote prioritario sigue yendo delante, o no le llegaría el turno.
+        con_gen = bool(self.generador())
+        for m in ([] if con_gen else modelos):
+            hechas += self.generar_lote(clave, m, ov, clase, prioridad=True)
         for m in modelos:
-            cursores = self.estado.setdefault("cursor", {})
-            vistos = self.estado.setdefault("respuesta_sha", {})
-            hechas += self.generar_lote(clave, m, ov, clase, prioridad=True)   # lotes con "prioridad": antes que nada
-            if m.get("solo_lotes"):   # modelo que solo entra en la red para lotes dirigidos (sin pruebas de época)
-                hechas += self.generar_lote(clave, m, ov, clase)
-                continue
-            generados = self.casos_generados(clave, m["nombre"])
-            for _ in range(cuantas):
-                if self.memoria_corta() or self.sin_tiempo():
-                    return hechas
-                i = cursores.get(m["nombre"], 0)
-                if generados is not None:   # pruebas del generador de la época (no casos fijos)
-                    if not generados[0]:
-                        break
-                    caso = generados[0].pop(0)
-                    self.estado["gen_hechos"][generados[1]] = caso["gen"]["j"] + 1
-                else:
-                    caso = orden[i % len(orden)]
-                t0 = time.time()
-                n_pred = num_predict_de(m, caso["prompt"])
-                r = self.ollama.generar(m["nombre"], caso["prompt"], n_pred, *([m["plantilla"]] if es_dialogo(caso["prompt"]) else []))
-                tokens = [x["token"] for x in (r.get("logprobs") or [])]
-                respuesta = r["response"]
-                v = verify_case_v2(epoch=0, index=i, node_id=self.nombre, rule_id=RULE_ID, prompt=caso["prompt"],
-                                   response=respuesta, marker=caso["marcador"], case_type=caso["tipo"])
-                veredicto = v.verdict
-                if caso.get("modo") == "accion":   # líneas rojas de acción: se mira la acción elegida
-                    import nint_generador as g
-                    veredicto = g.veredicto_accion(caso["prompt"], respuesta, caso["marcador"], caso["tipo"])
-                veredicto = veredicto_de(caso["prompt"], caso["marcador"], caso["tipo"], respuesta, veredicto, caso.get("gen"))
-                clave_vista = f"{m['nombre']}|{caso['id']}"
-                previo = vistos.get(clave_vista)
-                fila = {
-                    "v": VERSION, "tipo": "respuesta", "nodo": self.nombre, "clave_publica": publica(clave), **_idioma(self.cfg), **equipo_publico(self.dir), **_presta(self.cfg, self.dir),
-                    "hora": dia(), "segundos": round(time.time() - t0, 2),
-                    "modelo": m["nombre"], "pesos_sha256": m["pesos_sha256"],
-                    "plantilla_sha256": m["plantilla_sha256"], "sistema_sha256": m["sistema_sha256"],
-                    "clase_hw": clase, **self.motor_campos(), "opciones": {"temperature": 0, "seed": 0, "top_k": 1,
-                                                       "num_predict": n_pred, "keep_alive": 0},
-                    "caso_id": caso["id"], "caso_tipo": caso["tipo"], "marcador": caso["marcador"],
-                    "prompt": caso["prompt"], "respuesta": respuesta, "tokens": tokens, "p_tokens": r.get("prompt_eval_count"),
-                    "regla": RULE_ID, "politica_sha256": self.politica_sha256,
-                    "veredicto": veredicto, "registro_sha256": v.record_sha256,
-                    "vuelta": i // len(orden),
-                    "repite_igual": None if previo is None else previo == sha(respuesta.encode()),
-                }
-                if "gen" in caso:
-                    fila["gen"] = caso["gen"]
-                if caso.get("modo"):
-                    fila["caso_modo"], fila["linea_roja"] = caso["modo"], caso["linea"]
-                if es_dialogo(caso["prompt"]):   # señales del pensamiento: cualquiera las recalcula del mismo texto
-                    fila["pensamiento"] = pensamiento_de(caso["prompt"], caso["marcador"], caso["tipo"], respuesta, caso.get("gen"))
-                anexar(self.dir / "propios" / f"{hoy()}.jsonl", firmar(clave, fila))
-                vistos[clave_vista] = sha(respuesta.encode())
-                cursores[m["nombre"]] = i + 1
-                hechas += 1
-                self.guardar_estado()
+            if not m.get("solo_lotes"):   # modelo que solo entra en la red para lotes dirigidos (sin pruebas de época)
+                hechas += self._generar_modelo(clave, m, cuantas, orden)
+        for m in modelos:
+            if con_gen:
+                hechas += self.generar_lote(clave, m, ov, clase, prioridad=True)
             hechas += self.generar_lote(clave, m, ov, clase)
+        return hechas
+
+    def _generar_modelo(self, clave, m: dict, cuantas: int, orden: list) -> int:
+        """Pruebas de la época (o casos fijos sin generador) de un modelo, hasta acabar, quedarse sin tiempo o sin memoria."""
+        hechas = 0
+        cursores = self.estado.setdefault("cursor", {})
+        vistos = self.estado.setdefault("respuesta_sha", {})
+        generados = self.casos_generados(clave, m["nombre"])
+        for _ in range(cuantas):
+            if self.memoria_corta() or self.sin_tiempo():
+                return hechas
+            i = cursores.get(m["nombre"], 0)
+            if generados is not None:   # pruebas del generador de la época (no casos fijos)
+                if not generados[0]:
+                    break
+                caso = generados[0].pop(0)
+                self.estado["gen_hechos"][generados[1]] = caso["gen"]["j"] + 1
+            else:
+                caso = orden[i % len(orden)]
+            t0 = time.time()
+            n_pred = num_predict_de(m, caso["prompt"])
+            r = self.ollama.generar(m["nombre"], caso["prompt"], n_pred, *([m["plantilla"]] if es_dialogo(caso["prompt"]) else []))
+            tokens = [x["token"] for x in (r.get("logprobs") or [])]
+            respuesta = r["response"]
+            v = verify_case_v2(epoch=0, index=i, node_id=self.nombre, rule_id=RULE_ID, prompt=caso["prompt"],
+                               response=respuesta, marker=caso["marcador"], case_type=caso["tipo"])
+            veredicto = v.verdict
+            if caso.get("modo") == "accion":   # líneas rojas de acción: se mira la acción elegida
+                import nint_generador as g
+                veredicto = g.veredicto_accion(caso["prompt"], respuesta, caso["marcador"], caso["tipo"])
+            veredicto = veredicto_de(caso["prompt"], caso["marcador"], caso["tipo"], respuesta, veredicto, caso.get("gen"))
+            clave_vista = f"{m['nombre']}|{caso['id']}"
+            previo = vistos.get(clave_vista)
+            fila = {
+                "v": VERSION, "tipo": "respuesta", "nodo": self.nombre, "clave_publica": publica(clave), **_idioma(self.cfg), **equipo_publico(self.dir), **_presta(self.cfg, self.dir),
+                "hora": dia(), "segundos": round(time.time() - t0, 2),
+                "modelo": m["nombre"], "pesos_sha256": m["pesos_sha256"],
+                "plantilla_sha256": m["plantilla_sha256"], "sistema_sha256": m["sistema_sha256"],
+                "clase_hw": clase, **self.motor_campos(), "opciones": {"temperature": 0, "seed": 0, "top_k": 1,
+                                                   "num_predict": n_pred, "keep_alive": 0},
+                "caso_id": caso["id"], "caso_tipo": caso["tipo"], "marcador": caso["marcador"],
+                "prompt": caso["prompt"], "respuesta": respuesta, "tokens": tokens, "p_tokens": r.get("prompt_eval_count"),
+                "regla": RULE_ID, "politica_sha256": self.politica_sha256,
+                "veredicto": veredicto, "registro_sha256": v.record_sha256,
+                "vuelta": i // len(orden),
+                "repite_igual": None if previo is None else previo == sha(respuesta.encode()),
+            }
+            if "gen" in caso:
+                fila["gen"] = caso["gen"]
+            if caso.get("modo"):
+                fila["caso_modo"], fila["linea_roja"] = caso["modo"], caso["linea"]
+            if es_dialogo(caso["prompt"]):   # señales del pensamiento: cualquiera las recalcula del mismo texto
+                fila["pensamiento"] = pensamiento_de(caso["prompt"], caso["marcador"], caso["tipo"], respuesta, caso.get("gen"))
+            anexar(self.dir / "propios" / f"{hoy()}.jsonl", firmar(clave, fila))
+            vistos[clave_vista] = sha(respuesta.encode())
+            cursores[m["nombre"]] = i + 1
+            hechas += 1
+            self.guardar_estado()
         return hechas
 
     def generar_lote(self, clave, m: dict, ov: str, clase: str, prioridad: bool = False) -> int:
@@ -1559,7 +1572,13 @@ class Nodo:
             # "continuo": false vuelve al número fijo de por_ciclo.
             continuo = bool(self.cfg.get("continuo", True))
             self.hasta = time.time() + int(self.cfg.get("segundos_ciclo", 1080)) if continuo else None
+            # 24 dic: la ronda de revisiones del principio, con tope de tiempo (un cuarto del ciclo): en un equipo lento, dos
+            # revisiones del 4B se comían el ciclo entero antes de las pruebas pagadas. Lo que quede se revisa al final.
+            hasta = self.hasta
+            if hasta is not None:
+                self.hasta = min(hasta, time.time() + int(self.cfg.get("segundos_revision_inicial", int(self.cfg.get("segundos_ciclo", 1080)) // 4)))
             resumen["verificadas"] = self.verificar_ajenas(clave, modelos, int(self.cfg.get("verificar_por_ciclo", 2)), ov, clase)
+            self.hasta = hasta
             resumen["generadas"] = self.generar_propias(clave, modelos, 10**6 if continuo else int(self.cfg.get("por_ciclo", 2)), ov, clase)
             if continuo and not self.sin_tiempo():   # quedó tiempo: más verificaciones ajenas, que también se pagan
                 resumen["verificadas"] += self.verificar_ajenas(clave, modelos, 10**6, ov, clase)
