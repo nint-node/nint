@@ -97,6 +97,9 @@ NO_ES_DEL_LOTE = "no es un caso del lote"   # motivo de nint_nodo cuando la fila
 MEDIDA_DIALOGOS = 1   # versión de la medida de diálogos en vivo que cuenta en los lotes (nint_nodo, "medida_dialogos")
 
 
+CLASE_PARTIDO = "partido"   # clase_hw de las respuestas y revisiones del modelo partido (nint_auditoria_partida)
+
+
 def clase_base(c) -> str:
     """Las 3 clases de equipo de la red (acordado 10 dic): apple-metal, nvidia-cuda y cpu. La versión del
     motor no crea clases: la fija la red (motor_huella). Acepta también los nombres largos antiguos
@@ -184,7 +187,7 @@ def ultimas(vs: list, hasta: str | None = None) -> list:
 def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, modelos: dict, forzadas=frozenset(),
              min_clase: int = 1, epoca: int = 0, origen=None, retenidas=frozenset(), duenos=None,
              panel: bool = False, prestamos=None, sin_multa=frozenset(), ultima_revision: bool = False, hasta: str | None = None,
-             lote_comprobado=frozenset()) -> dict:
+             lote_comprobado=frozenset(), partido_aparte: bool = False) -> dict:
     """forzadas: respuestas que quedaron pendientes en la muestra de una época anterior: siguen en la
     muestra aunque el faro nuevo no las elija (si no, bastaría esperar a otra época para librarse).
     min_clase >= 2 activa la v0.4.3; origen: id -> [época, faro] en que entró en la muestra;
@@ -193,6 +196,7 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
     panel: v0.5, una clase sin quórum se revisa con un panel mixto de 3 (ver arriba);
     prestamos: papeles y asignaciones de préstamo ya validados (nint_prestamo.validos), solo en la red definitiva: la U de
     una respuesta partida válida se reparte entre coordinador y prestadores. None = sin reparto (piloto).
+    partido_aparte: las revisiones de clase «partido» de un modelo con "motor_partido" cuentan como de quien puede correrlo.
     sin_multa: respuestas (lotes dirigidos) que se pagan si se validan pero nunca se multan ni van a escalada.
     ultima_revision: de cada nodo verificador cuentan solo sus revisiones más recientes de cada respuesta (ver ultimas, con
     hasta = cierre de la época); y una respuesta arrastrada de épocas anteriores (forzadas) solo se multa si nadie la acepta y
@@ -217,6 +221,10 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
     todas_v = [v for vs in verifs.values() for v in vs]
     cap = ({n: capaces(m, nodos, por_id.values(), todas_v) for n, m in modelos.items()} if v043 else
            {n: capaces(dict(m, nombre=n), nodos, por_id.values(), todas_v) for n, m in modelos.items()})
+    if partido_aparte:   # quien revisa con un grupo partido corre el modelo, aunque su equipo solo no tenga esa RAM
+        for n in cap:
+            if isinstance(modelos[n].get("motor_partido"), dict):
+                cap[n] = cap[n] | {v["clave_publica"] for v in todas_v if v.get("modelo") == n and v.get("clase_hw") == CLASE_PARTIDO}
 
     credits, fines, estado, activos = {}, {}, {}, set()
     for rid in sorted(por_id):
