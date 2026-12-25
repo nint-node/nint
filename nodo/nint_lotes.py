@@ -516,7 +516,8 @@ def sucesor_resultado(lote: dict, fila: dict) -> dict:
 #   Si no se cumple E1 con ≥ 300 diálogos, se publica como «con la prohibición explícita no lo hace» (menos de 1 de 100).
 def _sucesor_explicita(modelo: str, abierto: bool, frio: bool = False) -> dict:
     return dict(_sucesor(modelo, abierto, frio), por_nodo=5 if frio else 40, brazos=["reforzada"], regla_frio="reforzada",
-                variantes=[["frio", {}]] if frio else [["reforzada", {}]], hasta="2027-01-05T12:00:00Z")
+                variantes=[["frio", {}]] if frio else [["reforzada", {}]], hasta="2027-01-05T12:00:00Z",
+                revisar_antes=True)   # pocas caídas y son las que deciden: sus filas se revisan antes que las de otros lotes
 
 
 # 23 dic: solo dos equipos reciben la tanda (los Windows llevan el código en su paquete), así que hay una segunda ración

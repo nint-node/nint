@@ -282,10 +282,10 @@ class Nodo(unittest.TestCase):
                 setattr(n, f, lambda *a: None)
             n.modelos_listos, n.votar_escaladas, n.es_lento = (lambda: []), (lambda *a: 0), (lambda clave: True)
             n.verificar_ajenas = lambda c, m, cuantas, ov, cl, solo=False: pasos.append((cuantas, solo, round(n.hasta - time.time()))) or 0
-            n.generar_propias = lambda *a: pasos.append(("gen", round(n.hasta - time.time()))) or 0
+            n.generar_propias = lambda *a: pasos.append(("gen", round(n.hasta - time.time()), n.hasta_lotes)) or 0
             with mock.patch.object(nn, "cargar_clave", return_value=None), mock.patch.object(nn, "clase_hardware", return_value="c"):
                 self.assertNotIn("error", n.ciclo())
-        self.assertEqual(pasos, [(10**6, True, 250), (1, False, 250), ("gen", 1000), (10**6, True, 1000)])
+        self.assertEqual(pasos, [(10**6, True, 250), (1, False, 250), ("gen", 1000, None), (10**6, True, 1000)])   # sin tope para los lotes
 
 
 if __name__ == "__main__":
