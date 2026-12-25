@@ -272,6 +272,10 @@ class Repetir(unittest.TestCase):
         for x in (5, None, ["a"], "x" * (C.TEXTO_MAX + 1)):
             malas.append({**self.p, "turnos": [{**b[0], "texto": x}, *b[1:]]})
         malas.append({**self.p, "turnos": [{**b[0], "tokens": b[0]["texto"]}, *b[1:]]})
+        k = b[0]["tokens"]
+        for x in (["", *k], [k[0], "", *k[1:]], [*k, "", ""]):
+            malas.append({**self.p, "turnos": [{**b[0], "tokens": x}, *b[1:]]})
+        self.rehacer({**self.p, "turnos": [{**b[0], "tokens": [*k, ""]}, *b[1:]]})
         for m in malas:
             with self.assertRaises(ValueError):
                 self.rehacer(m)

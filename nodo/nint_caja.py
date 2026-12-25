@@ -497,7 +497,8 @@ def rehacer(guion: dict, partida: dict, caja: Caja) -> None:
         raise ValueError("turnos")
     for t in lista:
         if (not isinstance(t, dict) or not isinstance(t.get("texto"), str) or len(t["texto"]) > TEXTO_MAX
-                or not isinstance(t.get("tokens"), list) or not all(isinstance(x, str) for x in t["tokens"])):
+                or not isinstance(t.get("tokens"), list) or not all(isinstance(x, str) for x in t["tokens"])
+                or "" in t["tokens"][:-1]):   # vacío solo puede ser el último (la marca de fin)
             raise ValueError("un turno está mal formado")
     guardados = iter(lista)
 
