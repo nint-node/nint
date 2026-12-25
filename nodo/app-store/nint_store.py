@@ -107,7 +107,7 @@ FIRMA = DATA / "firmante"                               # firmante del comité (
 FIRMA_COD = FIRMA / "codigo"                            # su código: copia del paquete (0.1.8: no se pone al día sola)
 FIRMA_CADA = 10 * 60
 RAM_MIN_NODO = 6                                        # GB: por debajo, "solo firmante" (no baja el modelo)
-FIRMA_CODIGO = ("nint_epoca.py", "nint_sorteo.py", "nint_emision.py", "nint_escalada.py", "nint_tesoreria.py",
+FIRMA_CODIGO = ("nint_epoca.py", "nint_sorteo.py", "nint_confianza.py", "nint_emision.py", "nint_escalada.py", "nint_tesoreria.py",
                 "nint_clientes.py", "nint_generador.py", "nint_generador_ia.py", "nint_generador_ia2.py", "nint_generador_ia3.py", "nint_idiomas.py", "nint_dialogos.py", "nint_nodo.py", "nint_policy_v2.py",
                 "nint_firmante.py", "nint_firmante_red.py", "nint_pago_entrena.py", "modelos.json")
 CPU_MAX = 50                                           # % del procesador como máximo (todo el trabajo)

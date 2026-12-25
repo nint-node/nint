@@ -1451,6 +1451,13 @@ class Nodo:
         except (OSError, ValueError, AttributeError):
             return set()
 
+    def con_sorteo(self) -> bool:
+        """La red sortea quién revisa cada respuesta (red.json "confianza"): lo que no le tocó a este nodo no decide nada."""
+        try:
+            return json.loads((self.dir / "pendientes-red.json").read_text()).get("sorteadas") is True
+        except (OSError, ValueError, AttributeError):
+            return False
+
     def verificar_ajenas(self, clave, modelos, cuantas: int, ov: str, clase: str, solo_pendientes: bool = False) -> int:
         por_nombre = {m["nombre"]: m for m in modelos}
         hechas_set = set(self.estado.setdefault("verificadas", []))
@@ -1722,7 +1729,12 @@ class Nodo:
             hasta = self.hasta
             if hasta is not None and self.generador():
                 self.hasta = min(hasta, time.time() + int(self.cfg.get("segundos_revision_inicial", segundos // 4)))
-            resumen["verificadas"] = self.verificar_ajenas(clave, modelos, int(self.cfg.get("verificar_por_ciclo", 2)), ov, clase)
+            # con sorteo, todas las que le tocaron y ninguna de relleno; si no le tocó ninguna, una suelta: así la red ve que
+            # sigue revisando
+            sorteo = self.con_sorteo()
+            resumen["verificadas"] = self.verificar_ajenas(clave, modelos, 10**6, ov, clase, True) if sorteo else 0
+            if not resumen["verificadas"]:
+                resumen["verificadas"] = self.verificar_ajenas(clave, modelos, 1 if sorteo else int(self.cfg.get("verificar_por_ciclo", 2)), ov, clase)
             self.hasta = hasta
             resumen["generadas"] = resumen.get("generadas", 0) + self.generar_propias(
                 clave, modelos, 10**6 if continuo else int(self.cfg.get("por_ciclo", 2)), ov, clase)
@@ -1733,8 +1745,8 @@ class Nodo:
                 self.hasta_lotes = None
                 if not self.sin_tiempo():
                     resumen["generadas"] += self.generar_propias(clave, modelos, 10**6, ov, clase)
-            if continuo and not self.sin_tiempo():   # quedó tiempo: más verificaciones ajenas, que también se pagan
-                resumen["verificadas"] += self.verificar_ajenas(clave, modelos, 10**6, ov, clase)
+            if continuo and not self.sin_tiempo():   # quedó tiempo: más verificaciones ajenas; con sorteo, solo las suyas que no cupieron
+                resumen["verificadas"] += self.verificar_ajenas(clave, modelos, 10**6, ov, clase, *([True] if sorteo else []))
             self.evolucionar_motor(clave, resumen)
             if self.sin_memoria and not resumen["verificadas"] and not resumen["generadas"]:
                 resumen["sin_memoria"] = self.sin_memoria   # la app lo dice en la ventana (antes seguía en «Trabajando»)

@@ -34,7 +34,7 @@ if (-not $PyBase) {
 
 Paso '2/4 Programa del firmante'
 New-Item -ItemType Directory -Force -Path $Dir | Out-Null
-$Ficheros = 'nint_epoca.py', 'nint_sorteo.py', 'nint_emision.py', 'nint_escalada.py', 'nint_tesoreria.py', 'nint_clientes.py', 'nint_generador.py', 'nint_generador_ia.py', 'nint_nodo.py', 'nint_policy_v2.py', 'nint_firmante.py', 'nint_firmante_red.py', 'modelos.json', 'red.json', 'nodos-inicio.json'
+$Ficheros = 'nint_epoca.py', 'nint_sorteo.py', 'nint_confianza.py', 'nint_emision.py', 'nint_escalada.py', 'nint_tesoreria.py', 'nint_clientes.py', 'nint_generador.py', 'nint_generador_ia.py', 'nint_nodo.py', 'nint_policy_v2.py', 'nint_firmante.py', 'nint_firmante_red.py', 'modelos.json', 'red.json', 'nodos-inicio.json'
 foreach ($f in $Ficheros + 'SHA256SUMS') { Invoke-WebRequest -UseBasicParsing -Uri "$Url/archivos/$f" -OutFile (Join-Path $Dir "$f.nuevo") }
 $Sumas = @{}
 foreach ($l in Get-Content (Join-Path $Dir 'SHA256SUMS.nuevo')) { $p = $l -split '\s+'; if ($p.Count -ge 2) { $Sumas[$p[1]] = $p[0] } }

@@ -61,6 +61,26 @@ class ImprobableCruzado(Base):
         self.assertEqual(out["cuenta"]["pendiente"], 1)   # sin ninguna aceptación no se paga
         self.assertEqual(out["resumen"]["fines"], {})
 
+    def test_con_confianza_llama_a_otro_en_la_misma_epoca(self):
+        import nint_confianza as nc
+        r = self.resp("prestado", 0)
+        rid = hashlib.sha256(canon(r)).hexdigest()
+        previo = nc.estado_inicial(self.nodos)
+        for x in previo["nodos"].values():
+            x["r"] = 1
+        def con(vs, **kw):
+            return self.liq(r, vs, epoca=1, confianza={"previo": previo}, **kw)
+        primero = con([], improbable_cruzado=True)["confianza"]["abiertas"][rid][2]
+        self.assertEqual(len(primero), 1)
+        q1 = next(n for n, k in self.pub.items() if k.startswith(primero[0]))
+        leve = self.v(q1, r, "RECHAZADA", "arm", [IMP.format(1.5)])
+        dos = con([leve], improbable_cruzado=True)["confianza"]["abiertas"][rid][2]
+        self.assertEqual(len(dos), 2)
+        q2 = next(n for n, k in self.pub.items() if k.startswith(dos[1]))
+        vs = [leve, self.v(q2, r, "ACEPTADA", "arm2")]
+        self.assertEqual(con(vs, improbable_cruzado=True)["cuenta"]["valida"], 1)
+        self.assertEqual(con(vs)["cuenta"]["pendiente"], 1)   # sin la marca, empate: hace falta un tercero
+
     def test_apagado_igual(self):
         r = self.resp("prestado", 0)
         vs = [self.v("b", r, "ACEPTADA", "arm"), self.v("c", r, "RECHAZADA", "arm2", [IMP.format(1.591)])]
