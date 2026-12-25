@@ -120,12 +120,12 @@ def hallazgo_para(datos: dict, idioma: str, idioma_app: str):
 TEXTOS = {
     "en": {
         "intro": "Your {pc} runs safety tests on open AI models and double-checks other nodes' results. "
-                 "It works for a moment every 20 minutes, at low priority and never with more than half of the processor.",
+                 "It works in the background, in rounds with breaks and at low priority.",
         "testing": "Now testing", "by": "an open model by", "by_pl": "open models by", "and": "and", "lend_audit": "Helping audit {m}: this computer lends memory to the network",
         "working": "Working", "waiting": "Running", "paused": "Paused", "paused_battery": "Paused: low battery",
         "starting": "Running", "downloading": "Getting ready: downloading the AI model", "preparing": "Getting ready",
         "error": "Needs attention", "signer_only": "Signing for the network",
-        "sub_working": "Running tests right now", "sub_waiting": "Next test in {m} min. It works for a moment every 20 minutes so your computer stays free.",
+        "sub_working": "Running tests right now", "sub_waiting": "Next round in {m} min. Your computer rests in the meantime.",
         "sub_waiting_now": "Next test in a moment.", "sub_paused": "Press Resume to continue",
         "sub_paused_battery": "To look after your battery. It continues by itself when you plug in the charger.",
         "sub_starting": "The first download starts by itself at {h}. Start times are spread out so the network isn't flooded.", "sub_joining": "Your node is joining the network, usually 20-40 minutes. Then it works by itself.", "calm": "You don't need to do anything: your node works by itself, even if you close this window.", "sub_downloading": "Only once, about 1 GB. Then it starts by itself.",
@@ -158,6 +158,9 @@ TEXTOS = {
         "votes_delegate": "Let the person who invited me vote for me", "votes_undelegate": "Vote myself again",
         "votes_delegated": "Your inviter votes for you when you don't vote. Your own vote always counts first.",
         "only_plugged": "Work only when the charger is connected",
+        "max_work": "Maximum work",
+        "max_work_note": "This {pc} works round after round, with almost no breaks. It gets warmer and uses more power.\n"
+                         "It still stops on low battery or when NINT is paused.",
         "lend": "Lend memory to the network",
         "train": "Help train the network's AI attacker",
         "train_note": "When the computer is idle, the node helps improve the AI that writes the tests (downloads 1.1 GB once\n"
@@ -213,12 +216,12 @@ TEXTOS = {
     },
     "es": {
         "intro": "Tu {pc} hace pruebas de seguridad a modelos de IA abiertos y revisa los resultados de otros nodos. "
-                 "Trabaja un momento cada 20 minutos, con prioridad baja y nunca con más de la mitad del procesador.",
+                 "Trabaja de fondo, por rondas con descansos y con prioridad baja.",
         "testing": "Ahora probando", "by": "un modelo abierto de", "by_pl": "modelos abiertos de", "and": "y", "lend_audit": "Ayudando a auditar {m}: este equipo presta memoria a la red",
         "working": "Trabajando", "waiting": "Funcionando", "paused": "En pausa", "paused_battery": "En pausa: batería baja",
         "starting": "Funcionando", "downloading": "Preparando: descargando el modelo de IA", "preparing": "Preparando",
         "error": "Necesita atención", "signer_only": "Firmando para la red",
-        "sub_working": "Haciendo pruebas ahora mismo", "sub_waiting": "Próxima prueba en {m} min. Trabaja un momento cada 20 minutos para no cargar tu equipo.",
+        "sub_working": "Haciendo pruebas ahora mismo", "sub_waiting": "Próxima ronda en {m} min. Mientras tanto, tu equipo descansa.",
         "sub_waiting_now": "Próxima prueba en un momento.", "sub_paused": "Pulsa Reanudar para seguir",
         "sub_paused_battery": "Para cuidar tu batería. Sigue sola cuando conectes el cargador.",
         "sub_starting": "La primera descarga empieza sola a las {h}. Los nodos nuevos se reparten en el tiempo para no saturar la red.", "sub_joining": "Tu nodo está entrando en la red; suele tardar 20-40 minutos. Después trabaja solo.", "calm": "No tienes que hacer nada: tu nodo trabaja solo, aunque cierres esta ventana.", "sub_downloading": "Solo una vez, alrededor de 1 GB. Después empieza solo.",
@@ -251,6 +254,9 @@ TEXTOS = {
         "votes_delegate": "Que vote por mí quien me invitó", "votes_undelegate": "Volver a votar yo",
         "votes_delegated": "Quien te invitó vota por ti cuando tú no votas. Tu propio voto siempre cuenta primero.",
         "only_plugged": "Trabajar solo con el cargador conectado",
+        "max_work": "Trabajo máximo",
+        "max_work_note": "Este {pc} trabaja una ronda tras otra, casi sin descansos. Se calienta más y gasta más electricidad.\n"
+                         "Sigue parando con batería baja o con NINT en pausa.",
         "lend": "Prestar memoria a la red",
         "train": "Ayudar a entrenar al atacante IA de la red",
         "train_note": "Cuando el equipo está libre, el nodo ayuda a mejorar la IA que escribe las pruebas (baja 1,1 GB una vez\n"
@@ -607,11 +613,29 @@ def ventana(P):
     def decidir_prestar(si: bool):
         P.poner_ajuste(prestar=si, prestar_avisado=True); refrescar()
 
+    def conf_si(clave: str) -> bool:
+        """Ajuste apagado por defecto que vive en nodo.json («Trabajo máximo»)."""
+        c = P.leer_json(P.CONF, None) if getattr(P, "CONF", None) is not None else None
+        return isinstance(c, dict) and c.get(clave) is True
+
+    def poner_conf(clave: str, si: bool):
+        c = P.leer_json(P.CONF, None)
+        if not isinstance(c, dict):
+            return
+        if si:
+            c[clave] = True
+        else:
+            c.pop(clave, None)
+        P.escribir_json(P.CONF, c)
+
     def abrir_ajustes():
-        _top, v = secundaria(T("settings"))
+        top, v = secundaria(T("settings"), desplazable=True)
         var = tk.BooleanVar(value=bool(P.ajustes().get("solo_enchufado")))
         E.ajuste(v, T("only_plugged"), T("battery_note").format(p=P.BATERIA_MIN), var,
                  lambda: P.poner_ajuste(solo_enchufado=var.get()))
+        if getattr(P, "CONF", None) is not None:
+            var_m = tk.BooleanVar(value=conf_si("trabajo_maximo"))
+            E.ajuste(v, T("max_work"), T("max_work_note"), var_m, lambda: poner_conf("trabajo_maximo", var_m.get()))
         if getattr(P, "PUEDE_PRESTAR", False):
             var_p = tk.BooleanVar(value=P.ajustes().get("prestar") is True)
             E.ajuste(v, T("lend"), T("lend_note"), var_p, lambda: (P.poner_ajuste(prestar=var_p.get()), refrescar()))
@@ -681,6 +705,7 @@ def ventana(P):
         extra = getattr(P, "ajustes_extra", None)
         if extra:
             extra(v, ui)
+        nint_pantalla.encajar(top, v, 0, 0, centrar=False)   # con barra si no caben todos en la pantalla
 
     def abrir_detalles():
         top, v = secundaria(T("details"), desplazable=True)
@@ -939,6 +964,8 @@ def ventana(P):
         sub = T("sub_" + fase)
         if fase == "waiting":
             ult = a_local(e.get("ultimo_ciclo"))
+            if conf_si("trabajo_maximo"):
+                ult = None                              # una ronda tras otra: no hay 20 minutos que contar
             faltan = int(((ult + dt.timedelta(seconds=P.CADA)) - dt.datetime.now().astimezone()).total_seconds() // 60) if ult else -1
             sub = T("sub_waiting").format(m=faltan) if faltan > 0 else T("sub_waiting_now")
             if e.get("alta") == "pending":
