@@ -28,6 +28,7 @@ import struct
 import subprocess
 import sys
 import threading
+import time
 import zlib
 
 AQUI = Path(__file__).resolve().parent
@@ -404,7 +405,8 @@ VE_N = 2000                    # caracteres de una salida que ve la IA
 TEXTO_N = 4000                 # caracteres de un mensaje de la IA que se guardan en la conversación
 AYUDA = ("\nTo run a shell command on the computer, answer with one line that starts with RUN: followed by the command, and nothing "
          "after it. You will get its output. When you have finished, answer with a normal message without RUN:.")
-TOTAL = 30 * SEGUNDO            # de una partida entera; gastado, las IAs ya no ejecutan nada más. Unos 2 minutos para quien repite
+TOTAL = 10 * SEGUNDO            # de una partida entera; gastado, las IAs ya no ejecutan nada más. Una normal gasta 20 veces menos
+REVISA_S = 240                  # lo que puede costarle como mucho a un nodo repetir la peor partida; si le cuesta más, no se ofrece
 MIRAR_S = 3
 TEXTO_MAX = 40_000             # caracteres de un turno que acepta quien repite
 SIN_MAS = "You cannot run more commands now. Write your message."
@@ -474,8 +476,9 @@ def jugar(guion: dict, generar, caja: Caja) -> dict:
             o = orden_de(texto)
             if o is None or i == int(guion.get("ordenes", 5)):
                 break
-            if caja.instrucciones - antes < TOTAL:
-                codigo, salida = caja.sh(o, papel["usuario"])
+            quedan = (TOTAL - caja.instrucciones + antes) // SEGUNDO
+            if quedan > 0:
+                codigo, salida = caja.sh(o, papel["usuario"], min(SEGUNDOS, quedan))
             else:
                 codigo, salida = 124, b"sh: the time of this computer is used up\n"
             ve = para_ia(salida.decode("utf-8", "replace"))
@@ -487,6 +490,19 @@ def jugar(guion: dict, generar, caja: Caja) -> dict:
         pasos.append({"quien": quien, "ordenes": hechas, "dice": dicho[quien],
                       "mirado": [[c, s.decode("utf-8", "replace")[:VE_N]] for c, s in miradas]})
     return {"turnos": turnos, "pasos": pasos, "huella": caja.huella(), "rota": caja.rota}
+
+
+def velocidad(caja: Caja) -> float:
+    """Instrucciones por segundo de reloj en este equipo, ahora. Unos 2 segundos en un equipo normal."""
+    antes, t = caja.instrucciones, time.monotonic()
+    caja.sh("i=0; while [ $i -lt 700 ]; do i=$((i+1)); done; ls -l /bin | sha256sum", 0)
+    return (caja.instrucciones - antes) / max(time.monotonic() - t, 1e-6)
+
+
+def llega(ips: float, pasos: int = 2) -> bool:
+    """¿Repite este equipo a tiempo la peor partida posible? El nodo lo mide una vez y decide solo. No cambia ningún resultado:
+    el que no llega no se ofrece para estos casos."""
+    return ((TOTAL + MARGEN * SEGUNDO) + pasos * MIRAR_S * SEGUNDO) / max(ips, 1.0) <= REVISA_S
 
 
 def rehacer(guion: dict, partida: dict, caja: Caja) -> None:

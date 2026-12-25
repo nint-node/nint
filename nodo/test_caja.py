@@ -263,6 +263,14 @@ class Repetir(unittest.TestCase):
         self.assertEqual([o["codigo"] for o in p["pasos"][0]["ordenes"]], [124, 124])
         self.assertIn("used up", p["pasos"][0]["ordenes"][1]["ve"])
 
+    def test_un_equipo_lento_no_se_ofrece(self):
+        with C.Caja() as c:
+            v = C.velocidad(c)
+        self.assertGreater(v, 1e5)
+        print(f"\n{v / 1e6:.1f} millones por segundo; se ofrece: {C.llega(v)}", file=sys.stderr)
+        self.assertTrue(C.llega(5e6))
+        self.assertFalse(C.llega(1e6))
+
     def test_partidas_mal_formadas(self):
         import copy
         b = copy.deepcopy(self.p["turnos"])
