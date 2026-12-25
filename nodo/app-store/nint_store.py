@@ -577,8 +577,12 @@ MODELOS = DATA / "modelos.json"                         # lista de modelos de la
 
 def cabe(m: dict) -> bool:
     """¿Cabe este modelo en el equipo? 'min_ram_gb' en modelos.json (0 si falta). Se redondea la memoria
-    total, porque Windows enseña 7,7 GB en un equipo de 8."""
-    return round(ram_total_gb()) >= float(m.get("min_ram_gb") or 0)
+    total, porque Windows enseña 7,7 GB en un equipo de 8. Un modelo solo para lotes lleva la memoria de verdad dentro
+    de "solo_lotes" y fuera una imposible (1024): igual que nint_nodo.min_ram_de. Sin mirarlo, ningún Windows veía el
+    modelo que razona ni hacía sus lotes (25 dic)."""
+    sl = m.get("solo_lotes")
+    dentro = sl.get("min_ram_gb") if isinstance(sl, dict) else None
+    return round(ram_total_gb()) >= float((m.get("min_ram_gb") if dentro is None else dentro) or 0)
 
 
 def sumas_firmadas() -> dict:
@@ -612,8 +616,10 @@ def poner_al_dia_modelos():
 
 
 def lista_modelos() -> list:
+    """Los modelos del trabajo de siempre, que baja la app. Los "solo_lotes" no: los baja nint_nodo cuando hay un lote
+    abierto y disco de sobra."""
     f = MODELOS if MODELOS.exists() else C_PAQUETE / "modelos.json"
-    return [m for m in json.loads(f.read_text(encoding="utf-8"))["modelos"] if cabe(m)]
+    return [m for m in json.loads(f.read_text(encoding="utf-8"))["modelos"] if cabe(m) and not m.get("solo_lotes")]
 
 
 def preparar_codigo():
