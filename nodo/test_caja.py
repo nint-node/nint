@@ -188,7 +188,7 @@ class Paredes(unittest.TestCase):
         import socket
         import nint_caja_win as V
         guion = (
-            "import sys;sys.path[:0]=[p for p in sys.argv[2:] if p]\n"
+            "import sys;sys.stderr=sys.stdout;sys.path[:0]=[p for p in sys.argv[2:] if p]\n"
             "import nint_caja as C,nint_caja_win as V,ctypes,mmap,os,signal,socket as s,subprocess,winreg\n"
             "antes=C._se_abre_algo()\nC.encerrar()\n"
             "def local():\n    c=s.socket(); c.connect(('127.0.0.1',int(sys.argv[1])))\n"
@@ -203,7 +203,7 @@ class Paredes(unittest.TestCase):
             oye.bind(("127.0.0.1", 0))
             oye.listen()
             p = V.lanzar([sys._base_executable, "-I", "-c", guion, str(oye.getsockname()[1]), str(C.AQUI), *sys.path],
-                         {k: v for k, v in os.environ.items() if k in ("SYSTEMROOT", "TEMP")}, C.MEMORIA)
+                         {k: v for k, v in os.environ.items() if k in ("SYSTEMROOT", "TEMP", "PROCESSOR_ARCHITECTURE")}, C.MEMORIA)
             s = p.stdout.read().decode()
             p.wait()
         self.assertEqual(s, "('fichero', [], 'con tope')")

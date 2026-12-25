@@ -375,7 +375,7 @@ class Caja:
     def __init__(self, carpeta: Path = AQUI / "caja", pared: float = PARED_S):
         self.registro, self.rota, self.pared, self.instrucciones = [], False, pared, 0
         # sin variables del dueño; -I: no lee módulos de la carpeta actual ni de PYTHONPATH
-        env = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "SYSTEMROOT", "TEMP")}
+        env = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "SYSTEMROOT", "TEMP", "PROCESSOR_ARCHITECTURE")}
         extra = ["-X", "utf8"]
         rutas = json.dumps([p for p in sys.path if p])
         guion = ("import sys,json;sys.path[:0]=[p for p in json.loads(sys.argv[1]) if p not in sys.path];"

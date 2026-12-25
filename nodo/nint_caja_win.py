@@ -65,9 +65,9 @@ def _si(ok, que: str):
     return ok
 
 
-def _permiso():
+def _permiso(para: int = 0x8B):   # asignar, duplicar, consultar, ajustar
     t = W.HANDLE()
-    _si(_a.OpenProcessToken(_k.GetCurrentProcess(), 0x8B, ctypes.byref(t)), "OpenProcessToken")   # asignar, duplicar, consultar, ajustar
+    _si(_a.OpenProcessToken(_k.GetCurrentProcess(), para, ctypes.byref(t)), "OpenProcessToken")
     return t
 
 
@@ -203,7 +203,7 @@ def lanzar(orden: list, entorno: dict, memoria: int) -> Proceso:
 
 def soltar():
     """El proceso aparte, ya cargado: deja el permiso prestado y cierra lo que Windows permite cerrarse a uno mismo."""
-    t = _permiso()
+    t = _permiso(0x80)   # solo ajustar
     try:
         _nivel(t, "S-1-16-0")
     finally:
