@@ -104,10 +104,6 @@ class EsLento(unittest.TestCase):
         self.assertFalse(n.es_lento(None))   # sin generador, todo como antes
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TiempoParaRevisar(unittest.TestCase):
     def test_lotes_paran_en_su_fraccion(self):
         n = nodo()
@@ -148,3 +144,7 @@ class OrdenPendientes(unittest.TestCase):
                     mock.patch.object(nn, "publica", return_value="yo"), mock.patch.object(nint_lotes, "por_id", return_value=lotes):
                 n.verificar_ajenas(None, [], 10, "v", "c")
             self.assertEqual(vistas[:4], ["lote:a:0", "lote:b:1", "lote:b:0", "gen:x"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -153,10 +153,6 @@ class Buzon(unittest.TestCase):
         self.assertEqual((g["mi_voto"], g["via_delegado"], g["si_pct"], g["no_pct"]), (False, False, 20.0, 40.0))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class Comite(unittest.TestCase):
     def test_cambio_de_comite_una_vez(self):
         cu = {"committee": ["a" * 64, "b" * 64, "c" * 64], "threshold": 2}
@@ -176,3 +172,7 @@ class Saldo(unittest.TestCase):
         # NodeAccount("ab"*32) calculada con la cadena Go
         self.assertEqual(B.cuenta_de_nodo("ab" * 32), "nint1k27wch73vlv5rpynmy3akwz2prhsckc7sxdzxn")
         self.assertEqual(B.bech32("nint", B.bech32_bytes(CUENTA)), CUENTA)
+
+
+if __name__ == "__main__":
+    unittest.main()

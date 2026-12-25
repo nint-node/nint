@@ -265,11 +265,6 @@ class MismoDueno(Base):
         self.assertEqual(s.duenos_de(nodos), {"k1": "cosmos1x"})
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
-
 class ModeloGrande(Base):
     """Un modelo con "min_ram_gb" solo lo verifican nodos que declaran esa RAM o que ya lo corren."""
     G = {"m": dict(MODELOS["m"], min_ram_gb=8)}
@@ -437,3 +432,7 @@ class LoteMedidaDialogos(Base):
         out3 = s.liquidar([r], [vieja_si], "faro", nodos, MODELOS, epoca=1)
         base = s.liquidar([r], [], "faro", nodos, MODELOS, epoca=1)
         self.assertEqual(out3["cuenta"], base["cuenta"])              # sin marca, como si nadie la hubiera verificado
+
+
+if __name__ == "__main__":
+    unittest.main()
