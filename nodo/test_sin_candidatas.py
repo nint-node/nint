@@ -93,9 +93,6 @@ class TestSinCandidatas(unittest.TestCase):
         with self.assertRaises(nn.FueraDePlazo):
             nn.verificar_tokens(o, "m", "{p}", "P", [" a"])
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class CasiEmpateAlFinal(unittest.TestCase):
     """El fin de turno se mide como cualquier otro token (24 dic: 0,01 de distancia rechazaba respuestas legítimas)."""
@@ -152,3 +149,7 @@ class MotorVacio(unittest.TestCase):
         self.assertEqual(o.top("m", "x"), cs)
         o = self.ollama({"done": True, "model": "m", "response": "", "eval_count": 1, "logprobs": [{"top_logprobs": []}]})
         self.assertEqual(o.top("m", "x"), [])   # fin de turno o pieza retenida: como siempre
+
+
+if __name__ == "__main__":
+    unittest.main()

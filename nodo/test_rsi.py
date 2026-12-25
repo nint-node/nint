@@ -206,10 +206,6 @@ class LlamaDeVerdad(unittest.TestCase):
         self.assertEqual([r["adaptador"] for r in ll.registro], [None, "A", None, "A"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class Respaldo(unittest.TestCase):
     """22 dic: el campeón era el 4B solo y no cabía; escribía el 1,7B sin entrenar aunque había adaptadores mejores."""
     CONF = {"gguf": "/x/1.7b.gguf", "llama_server": "/x/ls",
@@ -288,3 +284,7 @@ class Respaldo(unittest.TestCase):
             p = rsi.ciclo(base, 28, self.CONF)
             r = json.loads((rd / "rsi.json").read_text())
             self.assertEqual((r["fallos_campeon"], p["campeon"]["sha256"]), (3, "base:qwen3:4b"))   # se le reintenta
+
+
+if __name__ == "__main__":
+    unittest.main()
