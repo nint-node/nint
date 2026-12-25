@@ -65,6 +65,7 @@ from urllib.parse import urlparse, parse_qs
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from nint_nodo import canon, firma_valida   # noqa: E402
+from nint_forma import bien_formada   # noqa: E402
 import nint_privado   # noqa: E402
 
 MAX_CUERPO = 2 * 1024 * 1024
@@ -972,6 +973,8 @@ class Buzon:
             try:
                 r = json.loads(l)
             except ValueError:
+                malos += 1; continue
+            if not bien_formada(r):
                 malos += 1; continue
             k = r.get("clave_publica") if isinstance(r, dict) else None
             if isinstance(r, dict) and r.get("tipo") == "asignacion_presta":   # la firma la red, no un nodo

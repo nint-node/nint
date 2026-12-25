@@ -24,6 +24,11 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 import nint_sorteo as s
+try:
+    from nint_forma import bien_formada
+except ImportError:   # un firmante instalado antes no lo tiene ni lo necesita: recibe la época ya preparada
+    def bien_formada(r) -> bool:
+        return True
 
 ASSET = "nint-test-credit-v1"
 DOMINIO = b"NINT:CHECKPOINT:1\0"
@@ -380,7 +385,9 @@ def de_lote_valida(r: dict) -> bool:
         import nint_lotes as nl
     except ImportError:
         return False
-    m = nl.por_id().get(r["lote"].get("id"))
+    if not isinstance(r["lote"].get("id"), str):
+        return False
+    m = nl.por_id().get(r["lote"]["id"])
     return m is not None and nl.pagado(m) and nl.caso_de(r) is not None   # solo lotes pagados (casos por nodo)
 
 
@@ -858,8 +865,8 @@ def leer_anterior(arg: str):
 
 def seleccionar(registros: list, ya: set) -> list:
     """Registros de esta época: los no cerrados todavía (incluidas respuestas que siguen pendientes),
-    y solo las verificaciones de respuestas que están en la época."""
-    rs = nuevos(registros, ya)
+    y solo las verificaciones de respuestas que están en la época. Una fila sin la forma de siempre no entra."""
+    rs = nuevos([r for r in registros if bien_formada(r)], ya)
     ids = {sha(s.canon(r)) for r in rs if r.get("tipo") == "respuesta"}
     return [r for r in rs if r.get("tipo") != "verificacion" or r.get("respuesta_sha256") in ids]
 

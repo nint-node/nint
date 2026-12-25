@@ -128,7 +128,7 @@ class Papel(Base):
         import datetime as dt, nint_sorteo as s
         self.assertEqual(self.firma(), "enviado"); self.assertEqual(self.asigna(), 1)
         que = P.datos_papel(self.o, self.pub["b"])
-        r = firmar(self.k["a"], {"tipo": "respuesta", "clave_publica": self.pub["a"], "partido": True, "pesos_sha256": que["pesos_sha256"],
+        r = firmar(self.k["a"], {"tipo": "respuesta", "clave_publica": self.pub["a"], "partido": True, "modelo": "m", "prompt": "p", "respuesta": "r", "tokens": ["r"], "clase_hw": "x", "pesos_sha256": que["pesos_sha256"],
                                  "hora": dt.datetime.fromtimestamp(time.time() + 5, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
         self.assertEqual(self.b.registros(json.dumps(r).encode())[1]["guardados"], 1)
         w = pr.pesos(r, pr.validos(s.leer([self.t / "buzon" / "publico"]), "def", self.nodos, self.pub["prestado"]))
