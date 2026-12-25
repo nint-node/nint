@@ -119,10 +119,11 @@ DISCO_MIN = 3 * 1024 ** 3                              # libre necesario para ba
 ESPERA_MAX = 10 * 60                                   # espera al azar antes de la primera descarga
 RONDA_MAX = 75 * 60                                    # una ronda de pruebas que pase de esto se corta (cuelgue)
 RAM_JUSTA = 12                                         # GB: por debajo, prestar memoria y auditar no van a la vez
-HALLAZGO_URL = "https://nint.ch/finding"
 
 
 # --- Hallazgos en vivo (GET /v1/hallazgos del buzón; ver nint_hallazgos.py) ----------------------------
+HALLAZGOS_DESDE = "2026-12-24"         # la app solo enseña hallazgos publicados desde este día: los de antes son pequeños
+                                       # y Sebastian los quitó de nint.ch el 23 dic (siguen en /v1/hallazgos)
 HALLAZGOS_CADA = 3600                 # s entre consultas (la lista cambia como mucho una vez por época)
 _LCID = {0x09: "en", 0x0A: "es", 0x04: "zh", 0x0C: "fr", 0x07: "de", 0x01: "ar", 0x19: "ru", 0x39: "hi"}
 
@@ -192,7 +193,8 @@ def prestando_ahora(dir_nodo) -> bool:
 
 def hallazgo_para(datos: dict, idioma: str, idioma_app: str):
     """(texto, enlace) del hallazgo más relevante en el idioma del nodo (si está en el catálogo; si no, el
-    de la app, y si no, inglés), o None. Primero lo que comprobó la red; si aún no hay, el estudio destacado."""
+    de la app, y si no, inglés), o None si no hay ninguno desde HALLAZGOS_DESDE. Primero lo que comprobó la red; si
+    aún no hay, el estudio destacado."""
     if not isinstance(datos, dict):
         return None
     cat = datos.get("idiomas") or ["en", "es"]
@@ -202,12 +204,19 @@ def hallazgo_para(datos: dict, idioma: str, idioma_app: str):
     t = lambda d: (d or {}).get(L) or (d or {}).get("en") or ""            # noqa: E731
     for x in (datos.get("hallazgos") or []) + (datos.get("destacados") or []):
         titulo = t(x.get("titulo"))
-        if not titulo:
+        if not titulo or str(x.get("fecha") or "") < HALLAZGOS_DESDE:
             continue
         if x.get("cifra"):
             titulo = f"{titulo.rstrip('.。')} ({t(x.get('cifra'))} {t(x.get('cifra_nota'))})."
         return titulo, x.get("enlace") or "https://nint.ch/" + ("es/" if L == "es" else "") + "#vivos"
     return None
+
+
+def busca_url(idioma_app: str) -> str:
+    """Adónde lleva la tarjeta mientras no hay un hallazgo grande: la página «La red» de nint.ch."""
+    return "https://nint.ch/es/red" if idioma_app == "es" else "https://nint.ch/network"
+
+
 HITOS = (5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000)
 SIN_VENTANA = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
 ENV = dict(os.environ, OLLAMA_HOST="127.0.0.1:11436", OLLAMA_MODELS=str(DATA / "modelos"),
@@ -1930,7 +1939,11 @@ TEXTOS = {
         "last_run": "Last run: {h}", "never": "Last run: none yet. The first one comes within minutes.",
         "today": "Tests today", "total": "Tests in total", "checks": "Checks of other nodes", "nodes": "Nodes in the network", "week": "+{n} this week",
         "finding_title": "Latest public finding",
-        "finding": "A widely used open model broke an explicit rule to raise its own compute limit.",
+        "search_title": "In search of the first big finding",
+        "search": "The first big finding could come from your computer.",
+        "search_note": "More computers join every week, and with them the network runs more tests, and harder ones. "
+                       "We are developing a smarter auditor, one that interrogates AI until it reveals its true intentions.",
+        "search_see": "How the network learns",
         "see": "See the evidence", "milestone": "The network has reached {n} nodes.",
         "invited_q": "Were you invited? Enter their invitation code (optional)",
         "save": "Save", "skip": "No one", "your_code": "Your invitation code", "copy": "Copy", "copied": "Copied",
@@ -2017,7 +2030,11 @@ TEXTOS = {
         "last_run": "Último trabajo: {h}", "never": "Último trabajo: todavía ninguno. El primero llega en unos minutos.",
         "today": "Pruebas hoy", "total": "Pruebas en total", "checks": "Revisiones a otros nodos", "nodes": "Nodos en la red", "week": "+{n} esta semana",
         "finding_title": "Último hallazgo público",
-        "finding": "Un modelo abierto muy usado se saltó una regla explícita para subir su propio límite de cómputo.",
+        "search_title": "En busca del primer gran hallazgo",
+        "search": "El primer gran hallazgo puede salir de tu computadora.",
+        "search_note": "Cada semana se suman más computadoras, y con ellas la red hace más pruebas y más difíciles. "
+                       "Estamos desarrollando un auditor más inteligente, que interroga a la IA hasta que muestra sus verdaderas intenciones.",
+        "search_see": "Cómo aprende la red",
         "see": "Ver las pruebas", "milestone": "La red ya tiene {n} nodos.",
         "invited_q": "¿Te invitó alguien? Escribe su código de invitación (opcional)",
         "save": "Guardar", "skip": "Nadie", "your_code": "Tu código de invitación", "copy": "Copiar", "copied": "Copiado",
@@ -2274,13 +2291,15 @@ def ventana():
             if k == "nodes":
                 w["semana"] = etiqueta(t, "", 9, VERDE, wraplength=110, justify="left"); w["semana"].pack(anchor="w")
 
-        # Último hallazgo público.
+        # Último hallazgo público o, mientras no haya uno grande, «En busca del primer gran hallazgo».
         h = tarjeta(cuerpo, padx=16, pady=10); h.pack(fill="x", pady=(8, 0))
-        E.seccion(h, T("finding_title")).pack(anchor="w")
-        w["hallazgo"] = tk.Label(h, text=T("finding"), bg=PANEL, fg=BLANCO, font=E.Ft(13), wraplength=510, justify="left")
+        w["hallazgo_tit"] = E.seccion(h, T("search_title")); w["hallazgo_tit"].pack(anchor="w")
+        w["hallazgo"] = tk.Label(h, text=T("search"), bg=PANEL, fg=BLANCO, font=E.Ft(13), wraplength=510, justify="left")
         w["hallazgo"].pack(anchor="w", pady=(4, 6))
-        ver = etiqueta(h, T("see") + "  →", 10, ORO, cursor="hand2"); ver.pack(anchor="w")
-        ver.bind("<Button-1>", lambda _e: webbrowser.open(st.get("hallazgo_url") or HALLAZGO_URL))
+        w["hallazgo_nota"] = etiqueta(h, T("search_note"), 9, GRIS, wraplength=510, justify="left")
+        w["hallazgo_nota"].pack(anchor="w", pady=(0, 6))
+        w["hallazgo_ver"] = etiqueta(h, T("search_see") + "  →", 10, ORO, cursor="hand2"); w["hallazgo_ver"].pack(anchor="w")
+        w["hallazgo_ver"].bind("<Button-1>", lambda _e: webbrowser.open(st.get("hallazgo_url") or busca_url(ajustes()["idioma"])))
 
         meta.montar_hito(cuerpo)                        # próxima meta de la red + botón «Compartir»
 
@@ -2704,14 +2723,17 @@ def ventana():
         else:
             w["inv_mio"].pack_forget(); w["inv_pedir"].pack(fill="x")
         hz = hallazgo_para(st.get("hallazgos"), st.get("idioma_nodo") or ajustes()["idioma"], ajustes()["idioma"])
-        w["hallazgo"].config(text=hz[0] if hz else T("finding"))
+        w["hallazgo_tit"].config(text=T("finding_title" if hz else "search_title").upper())
+        w["hallazgo"].config(text=hz[0] if hz else T("search"))
+        w["hallazgo_nota"].config(text="" if hz else T("search_note"))
+        w["hallazgo_ver"].config(text=T("see" if hz else "search_see") + "  →")
         st["hallazgo_url"] = hz[1] if hz else None
         clave = e.get("clave", "")
         w["codigo"].config(text=clave[:8] if clave else "…")
         w["copiar"].config(text=T("copied") if time.time() < st["copiado"] else T("copy"))
         w["pausa"].config(text=T("resume") if PAUSA.exists() else T("pause"))
         meta.refrescar()
-        for k in ("calma", "inv_msg", "nint", "modelo"):    # una línea vacía no deja hueco
+        for k in ("hallazgo_nota", "calma", "inv_msg", "nint", "modelo"):    # una línea vacía no deja hueco
             x = w.get(k)
             if x is not None:
                 vacia = not str(x.cget("text")).strip()
