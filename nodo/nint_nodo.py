@@ -1088,10 +1088,18 @@ class Nodo:
         """En trabajo continuo, se acabó el tiempo de este ciclo (el siguiente sigue donde quedó)."""
         return self.hasta is not None and time.time() >= self.hasta
 
-    def generar_propias(self, clave, modelos, cuantas: int, ov: str, clase: str) -> int:
+    def generar_propias(self, clave, modelos, cuantas: int, ov: str, clase: str, solo_pruebas: bool = False) -> int:
+        """solo_pruebas: solo las pruebas del generador de la época (pagadas y cortas), sin lotes; sin generador, nada."""
         hechas = 0
         orden = self.orden_casos()
         self._listos = {m["nombre"]: m for m in modelos}   # p. ej. el modelo de Sam en un lote en vivo (nint_lotes)
+        if solo_pruebas:
+            if not self.generador():
+                return 0
+            for m in modelos:
+                if not m.get("solo_lotes"):
+                    hechas += self._generar_modelo(clave, m, cuantas, orden, clase)
+            return hechas
         # 24 dic: primero las pruebas del generador de TODOS los modelos (pagadas y cortas: 12 del 1,5B ≈ 2-3 min en un Mac
         # Intel) y después los lotes con "prioridad" (un diálogo del 4B en ese Mac tarda 4-24 min). Antes el lote prioritario
         # iba delante y un nodo lento llegaba a las pruebas pagadas una época de cada 5-7.
@@ -1638,14 +1646,20 @@ class Nodo:
             self.hasta = time.time() + segundos if continuo else None
             self.hasta_lotes = (time.time() + float(self.cfg.get("fraccion_lotes", 0.6)) * segundos
                                 if continuo else None)
-            # 24 dic: en un nodo lento, la ronda de revisiones del principio con tope de tiempo (un cuarto del ciclo): dos
-            # revisiones del 4B se comían el ciclo entero antes de las pruebas pagadas. Lo que quede se revisa al final.
+            # 25 dic: lo primero del ciclo, las pruebas pagadas de la época (unos minutos), en todos los nodos con generador:
+            # en un Mac rápido, la ronda de revisiones del principio (verificar_por_ciclo 10, revisiones de lote del modelo
+            # que razona de ~5 min) se comía el ciclo entero y la época salía a 0.
+            if continuo:
+                resumen["generadas"] = self.generar_propias(clave, modelos, 10**6, ov, clase, solo_pruebas=True)
+            # La ronda de revisiones del principio, con tope de tiempo (un cuarto del ciclo) en todos los nodos con
+            # generador (antes solo en los lentos). Lo pendiente se sigue revisando al final (fraccion_lotes).
             hasta = self.hasta
-            if hasta is not None and self.es_lento(clave):
+            if hasta is not None and self.generador():
                 self.hasta = min(hasta, time.time() + int(self.cfg.get("segundos_revision_inicial", segundos // 4)))
             resumen["verificadas"] = self.verificar_ajenas(clave, modelos, int(self.cfg.get("verificar_por_ciclo", 2)), ov, clase)
             self.hasta = hasta
-            resumen["generadas"] = self.generar_propias(clave, modelos, 10**6 if continuo else int(self.cfg.get("por_ciclo", 2)), ov, clase)
+            resumen["generadas"] = resumen.get("generadas", 0) + self.generar_propias(
+                clave, modelos, 10**6 if continuo else int(self.cfg.get("por_ciclo", 2)), ov, clase)
             if continuo and not self.sin_tiempo() and self.hasta_lotes is not None:
                 # 25 dic: los lotes pararon en su parte del ciclo: primero las pendientes de la red (las que deciden un pago
                 # o un hallazgo); acabadas, se vuelve a los lotes con el resto del ciclo (ningún equipo parado).
