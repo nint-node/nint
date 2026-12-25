@@ -52,7 +52,7 @@ class Dentro(unittest.TestCase):
 
     def test_no_ve_al_dueno(self):
         s = self.sh("env; cat /proc/1/environ /proc/cmdline /proc/version; ls -a / /srv")[1]
-        for x in (os.path.expanduser("~"), os.uname().nodename, "HOME=/root"):
+        for x in (os.path.expanduser("~"), platform.node(), "HOME=/root"):
             self.assertNotIn(x, s) if len(x) > 3 else None
 
     def test_llenar_el_disco(self):
@@ -193,7 +193,7 @@ class Paredes(unittest.TestCase):
             "antes=C._se_abre_algo()\nC.encerrar()\n"
             "def local():\n    c=s.socket(); c.connect(('127.0.0.1',int(sys.argv[1])))\n"
             "f={'algo':lambda:1/bool(C._se_abre_algo()),'local':local,'nodo':lambda:V.abre_otro(os.getppid()),"
-            "'matar':lambda:os.kill(os.getppid(),signal.SIGTERM),'programa':lambda:os.startfile('notepad.exe'),"
+            "'matar':lambda:os.kill(os.getppid(),signal.SIGTERM),'programa':lambda:subprocess.Popen(['cmd.exe','/c','exit'],stdin=0,stdout=1,stderr=1),"
             "'ejecutable':lambda:V._si(ctypes.windll.kernel32.VirtualAlloc(None,4096,0x3000,0x40),'x'),"
             "'recuperar':lambda:V._permisos(),'biblioteca':lambda:ctypes.WinDLL('winhttp.dll')}\n"
             "r=[]\nfor n,g in f.items():\n    try: g()\n    except (OSError,ZeroDivisionError): continue\n    r.append(n)\n"
