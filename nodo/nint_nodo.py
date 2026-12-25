@@ -1071,10 +1071,10 @@ class Nodo:
         # 24 dic: primero las pruebas del generador de TODOS los modelos (pagadas y cortas: 12 del 1,5B ≈ 2-3 min en un Mac
         # Intel) y después los lotes con "prioridad" (un diálogo del 4B en ese Mac tarda 4-24 min). Antes el lote prioritario
         # iba delante y un nodo lento llegaba a las pruebas pagadas una época de cada 5-7.
-        # Solo en un nodo lento (fuera de los «rápidos» del generador): en los rápidos, que son los que hacen los diálogos de
-        # los lotes prioritarios (la búsqueda del hallazgo), el orden sigue como antes. Sin generador (casos fijos, que no se
-        # acaban) el lote prioritario sigue yendo delante, o no le llegaría el turno.
-        con_gen = self.es_lento(clave)
+        # 25 dic: en todos los nodos con generador (también los rápidos: un Mac rápido pasó horas solo con lotes
+        # prioritarios y cobró 0). Las pruebas de la época tardan pocos minutos por hora. Sin generador (casos fijos, que no
+        # se acaban) el lote prioritario sigue yendo delante, o no le llegaría el turno.
+        con_gen = bool(self.generador())
         for m in ([] if con_gen else modelos):
             hechas += self.generar_lote(clave, m, ov, clase, prioridad=True)
         for m in modelos:
