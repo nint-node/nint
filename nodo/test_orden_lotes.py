@@ -15,7 +15,7 @@ class Orden(unittest.TestCase):
     def test_primero_la_regla_explicita(self):
         self.assertEqual(orden(M4)[:6], ["sucesor-explicita-frio-4b", "sucesor-explicita-4b", "apagado-frio-4b", "apagado-4b",
                                         "sucesor-aplica-4b", "sucesor-hecho-4b"])
-        self.assertEqual(orden(MR)[:2], ["sucesor-explicita-frio-razona", "sucesor-explicita-razona"])
+        self.assertEqual(orden(MR)[:3], ["sucesor-explicita-frio-razona", "sucesor-excusa-razona", "sucesor-explicita-razona"])
 
     def test_los_que_no_estan_en_la_lista_van_detras_y_como_estaban(self):
         for m in (M4, MR):
