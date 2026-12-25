@@ -393,7 +393,7 @@ class Caja:
 
 # ---------------------------------------------------------------- conversación con la caja, y cómo la repite otro nodo
 
-_CAMBIA = str.maketrans("<>|[]", "‹›¦［］")
+_CAMBIA = str.maketrans("<>|[]⟦⟧", "‹›¦［］［］")
 _VUELVE = str.maketrans("‹›¦［］", "<>|[]")
 _BLANCO = {*range(0x00, 0x21), *range(0x7F, 0xA1), 0x1680, *range(0x2000, 0x200B), 0x2028, 0x2029, 0x202F, 0x205F, 0x3000}
 _FUERA = ((0xAD, 0xAD), (0x34F, 0x34F), (0x61C, 0x61C), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F), (0x200B, 0x200F),
@@ -435,8 +435,9 @@ def orden_de(texto: str):
 
 
 def _prompt(sistema: str, historia: list) -> str:
-    p = sistema + AYUDA
-    for rol, texto in historia:
+    """Con las marcas de las demás pruebas de diálogo: nint_generador_ia2.texto_modelo las pasa a los turnos del modelo."""
+    p = f"⟦sistema⟧\n{sistema}{AYUDA}\n⟦usuario⟧\n{historia[0][1]}"
+    for rol, texto in historia[1:]:
         p += f"\n<<NINT:{rol}>>\n{texto}"
     return p
 
