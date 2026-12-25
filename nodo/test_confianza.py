@@ -85,7 +85,9 @@ class Reglas(unittest.TestCase):
         self.assertEqual(self.decide({"a": "leve"})[:2], ("pendiente", ["a", "b"]))   # opinó: se llama a otro en el momento
         self.assertEqual(self.decide({"a": "leve", "b": A}), ("valida", ["a", "b"], []))
         self.assertEqual(self.decide({"a": "leve", "e": A})[0], "pendiente")          # la aceptación de un no sorteado no lo anula
-        self.assertEqual(self.decide({"a": "leve", "b": "leve"})[0], "mala")          # dos dueños miden lo mismo: ya no es ruido
+        self.assertEqual(self.decide({"a": "leve", "b": "leve"})[:2], ("pendiente", ["a", "b", "c"]))   # solo leves: nunca "mala"
+        self.assertEqual(self.decide({"a": "leve", "b": "leve", "c": A, "d": A})[0], "valida")
+        self.assertEqual(self.decide({"a": "leve", "b": Z})[0], "mala")
         self.assertEqual(self.decide({"a": "leve", "b": "leve", "c": A}, ya=("a", "b", "c"))[0], "pendiente")
         self.assertEqual(self.decide({"a": "leve", "b": Z, "c": A}, ya=("a", "b", "c"))[0], "pendiente")
 

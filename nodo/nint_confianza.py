@@ -104,7 +104,8 @@ def decidir(vs: list, ya: list, epoca: int, entro: int, sortear) -> tuple:
     """ya: claves sorteadas hasta ahora; sortear(ya) da la siguiente (o None). El sorteo de cada una queda fijado cuando sale.
     -> ("valida" | "mala" | "pendiente", todas las sorteadas, quienes rechazan).
     "leve" (red.json "improbable_cruzado_no_opina"): rechazo de otra clase por una distancia que puede ser ruido del equipo. Quien
-    lo da opinó, pero no decide, salvo que haya más sorteados con rechazo leve que con aceptación."""
+    lo da opinó, pero no decide, salvo que haya más sorteados con rechazo leve que con aceptación:
+    entonces la respuesta sigue esperando (sin ningún rechazo fuerte nunca es "mala")."""
     voto, ya = {}, list(ya)
     for v in vs:
         k, x = v["clave_publica"], v.get("resultado")
@@ -115,7 +116,7 @@ def decidir(vs: list, ya: list, epoca: int, entro: int, sortear) -> tuple:
         contra = [k for k in ya if voto.get(k) in (("Z", "L") if leves > si else ("Z",))]
         if si > len(contra):
             return "valida", ya, []
-        if len(contra) >= si + 2:
+        if len(contra) >= si + 2 and "Z" in map(voto.get, contra):   # solo con leves no se anula: se llama a otro
             return "mala", ya, contra
         # uno; otro por cada TURNO épocas de espera; y otro por cada uno que opinó sin que baste
         if len(ya) >= 1 + max(0, epoca - entro) // TURNO + sum(k in voto for k in ya):
