@@ -800,7 +800,7 @@ def segundos_ciclo(cfg: dict) -> int:
     return int(cfg.get("segundos_ciclo", 900 if sys.platform == "darwin" else 1080))
 
 
-TURNO_MAC = 1200      # launchd lanza el ciclo cada 1200 s; si el anterior sigue en marcha, ese turno se pierde
+TURNO_MAC = 1200      # un ciclo cada 1200 s contados desde que empezó el anterior (Mac 0.7.13; antes launchd contaba desde que acababa)
 MARGEN_FINAL = 60     # para sincronizar al acabar
 
 
@@ -838,6 +838,7 @@ def limite_turno(cfg: dict, ahora_s: float) -> float | None:
 class Nodo:
     def __init__(self, config_path: Path):
         self.cfg = json.loads(config_path.read_text(encoding="utf-8"))
+        self.config_path = Path(config_path).resolve()
         base = config_path.parent
         self.dir = (base / self.cfg.get("dir", ".")).resolve()
         self.nombre = self.cfg["nodo"]
@@ -1680,6 +1681,31 @@ class Nodo:
         self.guardar_estado()
         resumen["motor_firmado"] = hechas
 
+    def subir_ya(self) -> bool:
+        """25 dic: el guion del ciclo sube todo al acabar; una época se cerró 95 s antes de que llegaran las 24 pruebas
+        pagadas de un Mac, que cobró 0 esa hora. Se suben en cuanto están hechas, con la misma orden que usa el guion. Solo
+        si junto a nodo.json está el fichero «url» (Mac y Linux) o NINT_URL; nunca con NINT_SOLO_BAJAR. Si falla, no pasa
+        nada: el guion vuelve a subir al acabar. Aquí no se está escribiendo nada a la vez (el ciclo espera)."""
+        if os.environ.get("NINT_SOLO_BAJAR") or self.cfg.get("subir_pronto") is False:
+            return False
+        cp = getattr(self, "config_path", None)
+        if cp is None:
+            return False
+        f = cp.parent / "url"
+        try:
+            url = f.read_text(encoding="utf-8").strip() if f.exists() else os.environ.get("NINT_URL", "").strip()
+        except OSError:
+            return False
+        enlace = Path(__file__).resolve().parent / "nint_enlace.py"
+        if not url.startswith("https://") or not enlace.exists():
+            return False
+        import subprocess
+        try:
+            return subprocess.run([sys.executable, str(enlace), "--config", str(cp), "--url", url, "sincronizar"],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180).returncode == 0
+        except Exception:
+            return False
+
     def ciclo(self) -> dict:
         self.dir.mkdir(parents=True, exist_ok=True)
         if (self.dir / "trasladado.json").exists():    # el nodo funciona ahora en otro equipo (nint_copia)
@@ -1724,6 +1750,8 @@ class Nodo:
             # que razona de ~5 min) se comía el ciclo entero y la época salía a 0.
             if continuo:
                 resumen["generadas"] = self.generar_propias(clave, modelos, 10**6, ov, clase, solo_pruebas=True)
+                if resumen["generadas"]:
+                    resumen["subidas_pronto"] = self.subir_ya()
             # La ronda de revisiones del principio, con tope de tiempo (un cuarto del ciclo) en todos los nodos con
             # generador (antes solo en los lentos). Lo pendiente se sigue revisando al final (fraccion_lotes).
             hasta = self.hasta
