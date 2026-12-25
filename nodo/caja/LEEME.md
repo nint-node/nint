@@ -14,6 +14,7 @@ Los dos ficheros construidos no están en el repositorio. Sus huellas están en 
 
 - **Medida** (4 núcleos de servidor, modo intérprete): unos 5 millones de instrucciones por segundo; una orden normal gasta de 1 a 7 millones (0,2 a 1,5 s). Una orden se corta a los 10 segundos de dentro (200 millones, unos 40 s). Memoria: 100 MB, con un pico de 230 al abrir.
 - **Windows**: la máquina funciona y da lo mismo, pero falta el encierro del proceso, así que `disponible()` dice que no.
+- **Mac**: el encierro no deja abrir ficheros, conexiones ni programas, pero macOS no aplica el tope de memoria del proceso. La de la máquina es fija.
 - **Sin red, sin Python ni compilador dentro**: solo la consola y los programas de busybox.
 
 Licencias: el código de esta carpeta es Apache 2.0. `arranque.bin.z` contiene Linux 6.8 y busybox 1.36.1 (GPL-2.0) y musl 1.2.4 (MIT);

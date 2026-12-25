@@ -163,14 +163,22 @@ class Paredes(unittest.TestCase):
         self.assertEqual(r[0], r[1])
 
     def test_el_encierro_cierra(self):
-        guion = ("import nint_caja as C,sys,ctypes,mmap\nassert C._se_abre_algo()=='fichero'\nC.encerrar()\nassert not C._se_abre_algo()\n"
-                 "import _socket\n"
-                 "for f in (lambda: _socket.socket(1,1), lambda: mmap.mmap(-1,4096,prot=7), lambda: __import__('os').kill(1,0),"
-                 " lambda: __import__('os').execv('/bin/sh',['sh'])):\n"
-                 "    try: f()\n    except OSError: continue\n    print('ABIERTO'); break\nelse: print('cerrado')\n"
-                 "try: x=bytearray(2<<30); print('SIN TOPE')\nexcept MemoryError: print('con tope')\n")
-        s = subprocess.run([sys.executable, "-c", guion], cwd=C.AQUI, capture_output=True, text=True)
-        self.assertEqual(s.stdout.split("\n")[0], "cerrado", s.stderr)
+        """Con un programa del dueño escuchando en un conector local, como hacen muchos: tampoco se le puede hablar."""
+        import socket
+        guion = (
+            "import nint_caja as C,mmap,os,signal,sys\nimport socket as s\n"
+            "assert C._se_abre_algo()=='fichero'\nC.encerrar()\nassert not C._se_abre_algo()\n"
+            "def local():\n    c=s.socket(s.AF_UNIX); c.connect(sys.argv[1])\n"
+            "f={'local':local,'senal':lambda:os.kill(os.getppid(),0),'programa':lambda:os.execv('/bin/sh',['sh','-c',':'])}\n"
+            "if sys.platform.startswith('linux'): f['ejecutable']=lambda:mmap.mmap(-1,4096,prot=7)\n"
+            "r=[]\nfor n,g in f.items():\n    try: g()\n    except OSError: continue\n    r.append(n)\n"
+            "print('abierto:',r)\n"
+            "try: x=bytearray(2<<30); print('SIN TOPE')\nexcept MemoryError: print('con tope')\n")
+        with tempfile.TemporaryDirectory(dir="/tmp") as d, socket.socket(socket.AF_UNIX) as oye:
+            oye.bind(d + "/s")
+            oye.listen()
+            s = subprocess.run([sys.executable, "-c", guion, d + "/s"], cwd=C.AQUI, capture_output=True, text=True)
+        self.assertEqual(s.stdout.split("\n")[0], "abierto: []", s.stderr)
         if sys.platform.startswith("linux"):
             self.assertIn("con tope", s.stdout)
 
