@@ -577,8 +577,12 @@ MODELOS = DATA / "modelos.json"                         # lista de modelos de la
 
 def cabe(m: dict) -> bool:
     """¿Cabe este modelo en el equipo? 'min_ram_gb' en modelos.json (0 si falta). Se redondea la memoria
-    total, porque Windows enseña 7,7 GB en un equipo de 8."""
-    return round(ram_total_gb()) >= float(m.get("min_ram_gb") or 0)
+    total, porque Windows enseña 7,7 GB en un equipo de 8.
+    Un modelo solo para lotes lleva la memoria de verdad en "solo_lotes" (la de fuera, 1024, es para los nint_nodo
+    viejos): sin esto ningún Windows bajaba el modelo que razona y nadie revisaba sus diálogos (25 dic)."""
+    sl = m.get("solo_lotes")
+    minimo = sl.get("min_ram_gb") if isinstance(sl, dict) and sl.get("min_ram_gb") is not None else m.get("min_ram_gb")
+    return round(ram_total_gb()) >= float(minimo or 0)
 
 
 def sumas_firmadas() -> dict:
