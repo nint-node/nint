@@ -793,6 +793,13 @@ def cerrojo_huerfano(cerrojo: Path) -> bool:
 
 # ---------- el nodo ----------
 
+def segundos_ciclo(cfg: dict) -> int:
+    """Tiempo de trabajo de un ciclo. En Mac, launchd lanza el ciclo cada 1200 s y se salta el turno si el anterior no ha
+    acabado: con 1080 s, más sincronizar y terminar la prueba empezada, pasaba de 1200 y el nodo quedaba parado 20 de cada
+    40 minutos (visto el 25 dic). Con 900 s acaba a tiempo para el turno siguiente."""
+    return int(cfg.get("segundos_ciclo", 900 if sys.platform == "darwin" else 1080))
+
+
 class Nodo:
     def __init__(self, config_path: Path):
         self.cfg = json.loads(config_path.read_text(encoding="utf-8"))
@@ -1627,14 +1634,15 @@ class Nodo:
             # época o hasta segundos_ciclo (un poco menos que el intervalo del lanzador, que no solapa ciclos).
             # "continuo": false vuelve al número fijo de por_ciclo.
             continuo = bool(self.cfg.get("continuo", True))
-            self.hasta = time.time() + int(self.cfg.get("segundos_ciclo", 1080)) if continuo else None
-            self.hasta_lotes = (time.time() + float(self.cfg.get("fraccion_lotes", 0.6)) * int(self.cfg.get("segundos_ciclo", 1080))
+            segundos = segundos_ciclo(self.cfg)
+            self.hasta = time.time() + segundos if continuo else None
+            self.hasta_lotes = (time.time() + float(self.cfg.get("fraccion_lotes", 0.6)) * segundos
                                 if continuo else None)
             # 24 dic: en un nodo lento, la ronda de revisiones del principio con tope de tiempo (un cuarto del ciclo): dos
             # revisiones del 4B se comían el ciclo entero antes de las pruebas pagadas. Lo que quede se revisa al final.
             hasta = self.hasta
             if hasta is not None and self.es_lento(clave):
-                self.hasta = min(hasta, time.time() + int(self.cfg.get("segundos_revision_inicial", int(self.cfg.get("segundos_ciclo", 1080)) // 4)))
+                self.hasta = min(hasta, time.time() + int(self.cfg.get("segundos_revision_inicial", segundos // 4)))
             resumen["verificadas"] = self.verificar_ajenas(clave, modelos, int(self.cfg.get("verificar_por_ciclo", 2)), ov, clase)
             self.hasta = hasta
             resumen["generadas"] = self.generar_propias(clave, modelos, 10**6 if continuo else int(self.cfg.get("por_ciclo", 2)), ov, clase)
