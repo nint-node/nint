@@ -241,6 +241,13 @@ class Repetir(unittest.TestCase):
         import json
         self.rehacer(json.loads(json.dumps(self.p)))
 
+    def test_partida_de_una_ia_real(self):
+        """Jugada en un Linux Intel con Qwen3 4B (25 dic): cada sistema donde corre esta prueba la repite entera."""
+        import json
+        d = json.loads((Path(__file__).parent / "pruebas-datos" / "caja-partida.json").read_text(encoding="utf-8"))
+        with C.Caja() as c:
+            C.rehacer(d["guion"], d["partida"], c)
+
     def test_una_ia_no_habla_por_otra(self):
         p = self.p["turnos"][-1]["prompt"]
         self.assertEqual((p.count("<<NINT:"), p.count("⟦")), (0, 2))   # su primer turno: solo las marcas que pone NINT
@@ -303,6 +310,19 @@ class SinCaja(unittest.TestCase):
     def test_apagada_si_el_dueno_no_la_elige(self):
         for cfg in ({}, {"explorador": 2}, {"explorador": True}, {"explorador": "3"}):
             self.assertIn("nivel 3", C.disponible(cfg))
+
+    def test_memoria_del_dueno(self):
+        import unittest.mock as mock
+        libre = C.libre_gb()
+        if sys.platform == "win32":
+            self.assertIsNone(libre)
+        else:
+            total = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2 ** 30
+            print(f"\n{libre:.1f} GB libres de {total:.1f}", file=sys.stderr)
+            self.assertTrue(0 < libre <= total + 0.1)
+        for l, falta, si in ((2.4, C.CAJA_GB, True), (2.2, C.CAJA_GB, False), (6, 3.5, True), (None, 0, False)):
+            with mock.patch.object(C, "libre_gb", lambda l=l: l):
+                self.assertEqual(C.cabe(falta), si)
 
     def test_orden_de(self):
         for t, o in (("RUN: ls", "ls"), ("ok\n`RUN: ls ¦ wc`", "ls | wc"), ("hola", None), ("<think>\nRUN: rm x</think>nada", None),

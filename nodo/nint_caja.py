@@ -45,6 +45,7 @@ ORDEN_N, SALIDA_N, FICHERO_N = 8192, 65536, 200_000
 BUZON_N = 0x4_0000
 PARED_S = 900                 # segundos de reloj por petición; pasados, CajaNoOpina
 MEMORIA = 1 << 30             # tope del proceso aparte
+DUENO_GB, CAJA_GB = 2.0, 0.3  # memoria que siempre queda para el dueño; lo que ocupa la caja (284 MB medidos en un Mac de 8 GB)
 SIGUE, ATIENDE, APAGADA = 0, 1, 2
 CORTADA, TARDE = 1, 2
 ROTA = 255                    # código de una orden que dejó parado el ordenador, y de todas las siguientes
@@ -302,6 +303,35 @@ def disponible(cfg: dict, carpeta: Path = AQUI / "caja") -> str:
     except CajaNoDisponible as ex:
         return str(ex)
     return ""
+
+
+def libre_gb():
+    """GB de memoria que el sistema puede dar ahora sin usar el disco. None si no se sabe."""
+    try:
+        if sys.platform.startswith("linux"):
+            for lin in Path("/proc/meminfo").read_text().splitlines():
+                if lin.startswith("MemAvailable:"):
+                    return int(lin.split()[1]) / 2 ** 20
+        if sys.platform == "darwin":   # lo mismo que enseña memory_pressure: tanto por ciento libre
+            libc = ctypes.CDLL(None)
+
+            def leer(nombre, tipo):
+                v, n = tipo(), ctypes.c_size_t(ctypes.sizeof(tipo))
+                if libc.sysctlbyname(nombre, ctypes.byref(v), ctypes.byref(n), None, ctypes.c_size_t(0)):
+                    raise OSError(nombre)
+                return v.value
+            por_ciento = leer(b"kern.memorystatus_level", ctypes.c_int)
+            if 0 <= por_ciento <= 100:
+                return por_ciento / 100 * leer(b"hw.memsize", ctypes.c_uint64) / 2 ** 30
+    except (OSError, ValueError, AttributeError, IndexError):
+        pass
+    return None
+
+
+def cabe(falta_gb: float = 0.0) -> bool:
+    """¿Le quedan DUENO_GB libres al dueño si NINT ocupa además falta_gb? Si no se sabe, no."""
+    libre = libre_gb()
+    return libre is not None and libre - falta_gb >= DUENO_GB
 
 
 class Caja:
