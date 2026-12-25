@@ -211,7 +211,8 @@ def hallazgo_para(datos: dict, idioma: str, idioma_app: str):
 HITOS = (5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000)
 SIN_VENTANA = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
 ENV = dict(os.environ, OLLAMA_HOST="127.0.0.1:11436", OLLAMA_MODELS=str(DATA / "modelos"),
-           OLLAMA_KEEP_ALIVE="5m", PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8")
+           OLLAMA_KEEP_ALIVE="5m", PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8",
+           NINT_URL=URL)                               # nint_nodo.subir_ya: sube las pruebas pagadas al hacerlas, no al final
 TROZO = PAQ / "trozo"                                  # llama.cpp oficial b12977 (0.1.7): prestar memoria
 RPC_EXE = TROZO / "ggml-rpc-server.exe"
 LLAMA_EXE = TROZO / "llama-server.exe"
