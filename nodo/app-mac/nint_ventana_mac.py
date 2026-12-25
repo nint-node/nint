@@ -1,6 +1,6 @@
 """Capa Mac de la ventana de NINT (nint_ventana.py): de dónde salen el estado y los ajustes en Mac.
 
-El trabajo lo hace el LaunchAgent org.nint.nodo con ciclo.sh cada 20 minutos; esta ventana solo lee
+El trabajo lo hace el LaunchAgent org.nint.nodo con ciclo.sh cada 30 minutos; esta ventana solo lee
 lo que deja (datos/, fundador.json) y escribe ficheros que ciclo.sh ya entiende: «pausa» y
 «solo-enchufado». Lo que pide a la red (clave, alta, invitación, nodos de la red) lo pide en un hilo,
 como mucho cada 10 minutos, y lo guarda en estado-app.json.
@@ -42,7 +42,8 @@ PY = sys.executable
 URL = next((p.read_text().strip() for p in (DATA / "url", R / "url") if p.exists()), "https://nint.ch")
 ICONO = R / "icono-ventana.png" if (R / "icono-ventana.png").exists() else None
 BATERIA_MIN = 40                                        # como ciclo.sh
-CADA = 20 * 60
+CADA = 30 * 60                                          # como ciclo.sh
+CADA_BATERIA = 38 * 60
 PRUEBA = bool(os.environ.get("NINT_DATOS"))             # carpeta de pruebas: no toca las tareas del sistema
 try:
     VERSION = plistlib.loads((R.parent / "Info.plist").read_bytes())["CFBundleShortVersionString"]
@@ -146,14 +147,16 @@ def pausado() -> bool:
 def ciclo_ya():
     """Que el ciclo corra ahora (p. ej. al llegar la llave del nodo con Copia y traspaso)."""
     if not PRUEBA:
-        (DATA / "ciclo-ya").touch()                     # ciclo.sh no espera al turno de los 20 minutos
+        (DATA / "ciclo-ya").touch()                     # ciclo.sh no espera al turno de los 30 minutos
         subprocess.run(["launchctl", "kickstart", f"gui/{os.getuid()}/org.nint.nodo"], capture_output=True, timeout=10)
 
 
-def turno() -> str | None:
-    """Hora (UTC) a la que empezó el último ciclo: el siguiente toca CADA segundos después (ciclo.sh)."""
+def turno(en_bat: bool = False) -> str | None:
+    """Hora (UTC) a la que empezó el último ciclo: el siguiente toca CADA segundos después (ciclo.sh).
+    Con batería se cuenta desde más tarde, porque el turno es más largo."""
     try:
-        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int((DATA / "ciclo-inicio").read_text())))
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int((DATA / "ciclo-inicio").read_text())
+                                                              + (CADA_BATERIA - CADA if en_bat else 0)))
     except (OSError, ValueError, OverflowError):
         return None
 
@@ -292,7 +295,7 @@ def leer_estado() -> dict:
     red = e.get("red_nodos")
     if not isinstance(red, int):
         red = (len(pares) + (1 if e.get("alta") == "approved" else 0)) if pares or e.get("alta") == "approved" else None
-    d = dict(e, fase=fase, ultimo_ciclo=ultimo, turno=turno(),
+    d = dict(e, fase=fase, ultimo_ciclo=ultimo, turno=turno(en_bat),
              pruebas_hoy=_contar(DATOS / "propios", f"{hoy}.jsonl"), pruebas_total=_contar(DATOS / "propios"),
              revisiones=_contar(DATOS / "verificaciones"), nodos_red=red,
              fundador=leer_json(DATA / "fundador.json", {}) or e.get("fundador"))

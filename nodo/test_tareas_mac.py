@@ -103,22 +103,30 @@ class Tareas(unittest.TestCase):
 
 
 class Turno(unittest.TestCase):
-    """Un ciclo cada 20 minutos contados de principio a principio, con launchd preguntando cada minuto."""
+    """Un ciclo cada 30 minutos (38 con batería) contados de principio a principio, con launchd preguntando cada minuto."""
     def setUp(self):
         self.d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, self.d, True)
         g = (AQUI / "app-mac/ciclo.sh").read_text(encoding="utf-8")
         self.guion = f'DATA="{self.d}"\n' + g[g.index("# 0. Turno"):g.index("# 0a. ")] + "\necho TRABAJA\n"
 
+        (self.d / "pmset").write_text("#!/bin/bash\ncat \"${0%/*}/corriente\"\n"); (self.d / "pmset").chmod(0o755)
+        (self.d / "corriente").write_text("Now drawing from 'AC Power'\n")
+
     def toca(self, hace=None):
         if hace is not None:
             (self.d / "ciclo-inicio").write_text(f"{int(time.time()) - hace}\n")
-        return "TRABAJA" in subprocess.run(["bash", "-uc", self.guion], capture_output=True, text=True, timeout=10, check=True).stdout
+        return "TRABAJA" in subprocess.run(["bash", "-uc", self.guion], capture_output=True, text=True, timeout=10, check=True,
+                                          env={**os.environ, "PATH": f"{self.d}:{os.environ['PATH']}"}).stdout
 
-    def test_cada_20_minutos(self):
+    def test_con_bateria_va_al_ritmo_de_antes(self):
+        (self.d / "corriente").write_text("Now drawing from 'Battery Power'\n")
+        self.assertFalse(self.toca(hace=1900)); self.assertTrue(self.toca(hace=2281))
+
+    def test_cada_30_minutos(self):
         self.assertTrue(self.toca())                           # la primera vez
         self.assertFalse(self.toca())
-        self.assertFalse(self.toca(hace=1100))                 # el ciclo acabó a los 18 minutos: espera 2, no 20
-        self.assertTrue(self.toca(hace=1201))
+        self.assertFalse(self.toca(hace=1100))                 # el ciclo acabó a los 18 minutos: descansa 12, no 20
+        self.assertFalse(self.toca(hace=1700)); self.assertTrue(self.toca(hace=1801))
         self.assertFalse(self.toca())                          # el turno se cuenta otra vez desde aquí
 
     def test_pedido_desde_la_ventana(self):
