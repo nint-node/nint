@@ -343,6 +343,14 @@ class SinCaja(unittest.TestCase):
         for cfg in ({}, {"explorador": 2}, {"explorador": True}, {"explorador": "3"}):
             self.assertIn("nivel 3", C.disponible(cfg))
 
+    def test_en_windows_solo_hace_falta_su_pieza_al_abrirla(self):
+        guion = ("import sys,ctypes,hashlib,json,os,platform,re,struct,subprocess,threading,time,zlib,pathlib\n"
+                 "sys.platform='win32'\nsys.modules['nint_caja_win']=sys.modules['wasmtime']=None\n"
+                 "import nint_caja as C\nassert C.WIN and C.orden_de('RUN: ls')=='ls' and C.para_ia('a')=='a'\n"
+                 "try: C.Caja()\nexcept C.CajaNoDisponible: print('bien')\n")
+        s = subprocess.run([sys.executable, "-c", guion], cwd=C.AQUI, capture_output=True, text=True)
+        self.assertEqual(s.stdout.strip(), "bien", s.stderr)
+
     def test_memoria_del_dueno(self):
         import unittest.mock as mock
         libre = C.libre_gb()

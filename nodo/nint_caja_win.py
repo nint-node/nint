@@ -12,6 +12,8 @@ from ctypes import wintypes as W
 import msvcrt
 import os
 import subprocess
+import threading
+import time
 
 _k = ctypes.WinDLL("kernel32", use_last_error=True)
 _a = ctypes.WinDLL("advapi32", use_last_error=True)
@@ -133,20 +135,25 @@ class Proceso:
 
     def __init__(self, proceso, trabajo, stdin, stdout):
         self._p, self._t, self.stdin, self.stdout = proceso, trabajo, stdin, stdout
+        self._cerrojo = threading.Lock()   # el reloj de Caja llama a kill desde otro hilo: nunca sobre un asa ya cerrada
 
     def poll(self):
-        return None if self._p and _k.WaitForSingleObject(self._p, 0) == 258 else 0
+        with self._cerrojo:
+            return None if self._p and _k.WaitForSingleObject(self._p, 0) == 258 else 0
 
     def kill(self):
-        if self._p:
-            _k.TerminateProcess(self._p, 1)
+        with self._cerrojo:
+            if self._p:
+                _k.TerminateProcess(self._p, 1)
 
     def wait(self):
-        if self._p:
-            _k.WaitForSingleObject(self._p, 0xFFFFFFFF)
-            p, t, self._p, self._t = self._p, self._t, None, None
-            _k.CloseHandle(p)
-            _k.CloseHandle(t)
+        while self.poll() is None:   # sin retener el cerrojo, para que kill pueda entrar
+            time.sleep(0.01)
+        with self._cerrojo:
+            for h in (self._p, self._t):
+                if h:
+                    _k.CloseHandle(h)
+            self._p = self._t = None
 
 
 def lanzar(orden: list, entorno: dict, memoria: int) -> Proceso:

@@ -31,11 +31,7 @@ import threading
 import time
 import zlib
 
-WIN = sys.platform == "win32"
-if WIN:
-    import winreg
-
-    import nint_caja_win
+WIN = sys.platform == "win32"   # nint_caja_win se carga solo al abrir la caja: quien solo compara textos no lo necesita
 AQUI = Path(__file__).resolve().parent
 WASMTIME = "51.0.0"
 HUELLAS = {   # las de caja/maquina/construir.sh
@@ -220,11 +216,13 @@ def _se_abre_algo() -> str:
     def proceso():
         if not WIN:
             raise OSError   # Linux y Mac: test_caja, con una señal
+        import nint_caja_win
         nint_caja_win.abre_otro(os.getppid())
 
     def registro():
         if not WIN:
             raise OSError
+        import winreg
         winreg.CloseKey(winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Software"))
     for f in (fichero, carpeta, escribir, red, conectar, programa, proceso, registro):
         try:
@@ -239,6 +237,9 @@ def encerrar():
     """Encierra ESTE proceso para siempre."""
     import socket  # noqa: F401  (cargado antes: después no se puede abrir ni un módulo)
     if WIN:
+        import winreg  # noqa: F401  (cargado antes, como socket)
+
+        import nint_caja_win
         try:
             nint_caja_win.soltar()   # el tope de memoria ya lo puso quien lo lanzó
         except OSError as ex:
@@ -317,6 +318,8 @@ def disponible(cfg: dict, carpeta: Path = AQUI / "caja") -> str:
         return "el dueño no ha elegido el nivel 3 del Modo explorador"
     if not WIN and sys.platform != "darwin" and not sys.platform.startswith("linux"):
         return "en este sistema no hay encierro"
+    if WIN and not (AQUI / "nint_caja_win.py").exists():
+        return "falta nint_caja_win.py"
     try:
         import wasmtime  # noqa: F401
         from importlib.metadata import PackageNotFoundError, version
@@ -387,8 +390,9 @@ class Caja:
                  str(Path(carpeta).resolve())]
         if WIN:
             try:
+                import nint_caja_win
                 self.p = nint_caja_win.lanzar(orden, env, MEMORIA)
-            except OSError as ex:
+            except (OSError, ImportError) as ex:
                 raise CajaNoDisponible(f"este Windows no deja lanzar el proceso aparte: {ex}")
         else:
             self.p = subprocess.Popen(orden, cwd="/", stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
