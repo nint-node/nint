@@ -46,9 +46,15 @@ class Orden(unittest.TestCase):
 
 class TopeRevisionInicial(unittest.TestCase):
     lento = True
+    gen = {1: ({}, "f")}
 
-    def test_rapido_sin_tope(self):
+    def test_rapido_tambien_con_tope(self):
+        # 25 dic: un Mac rápido (verificar_por_ciclo 10, revisiones de ~5 min) pasaba el ciclo entero revisando: tope en todos
         self.lento = False
+        self.test_tope_un_cuarto_del_ciclo()
+
+    def test_sin_generador_sin_tope(self):
+        self.gen = None
         self.test_tope_un_cuarto_del_ciclo(esperado=1000)
 
     def test_tope_un_cuarto_del_ciclo(self, esperado=250):
@@ -71,11 +77,13 @@ class TopeRevisionInicial(unittest.TestCase):
                 return 0
             n.verificar_ajenas = ver
             n.es_lento = lambda clave: self.lento
-            n.generar_propias = lambda *a: topes.append(("gen", round(n.hasta - time.time()))) or 0
+            n.generador = lambda: self.gen
+            n.generar_propias = lambda *a, solo_pruebas=False: topes.append(("pruebas" if solo_pruebas else "gen", round(n.hasta - time.time()))) or 0
             with mock.patch.object(nn, "cargar_clave", return_value=None), mock.patch.object(nn, "clase_hardware", return_value="c"):
                 r = n.ciclo()
             self.assertNotIn("error", r)
-            self.assertEqual(topes[0], (2, esperado))     # revisión inicial: 1000/4 en un nodo lento
+            self.assertEqual(topes.pop(0), ("pruebas", 1000))   # lo primero, las pruebas pagadas de la época
+            self.assertEqual(topes[0], (2, esperado))     # revisión inicial: 1000/4 con generador
             self.assertEqual(topes[1], ("gen", 1000))     # las pruebas tienen el ciclo entero
             self.assertEqual(topes[2], (10 ** 6, 1000, "pend"))   # lotes parados al 60 %: primero las pendientes de la red
             self.assertEqual(topes[3][0], "gen")          # acabadas, vuelve a los lotes (ningún equipo parado)
