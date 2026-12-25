@@ -146,14 +146,22 @@ def pausado() -> bool:
 def ciclo_ya():
     """Que el ciclo corra ahora (p. ej. al llegar la llave del nodo con Copia y traspaso)."""
     if not PRUEBA:
+        (DATA / "ciclo-ya").touch()                     # ciclo.sh no espera al turno de los 20 minutos
         subprocess.run(["launchctl", "kickstart", f"gui/{os.getuid()}/org.nint.nodo"], capture_output=True, timeout=10)
+
+
+def turno() -> str | None:
+    """Hora (UTC) a la que empezó el último ciclo: el siguiente toca CADA segundos después (ciclo.sh)."""
+    try:
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int((DATA / "ciclo-inicio").read_text())))
+    except (OSError, ValueError, OverflowError):
+        return None
 
 
 def alternar_pausa():
     if PAUSA.exists():
         PAUSA.unlink(missing_ok=True)
-        if not PRUEBA:                                  # que trabaje ya, sin esperar al siguiente ciclo
-            subprocess.run(["launchctl", "kickstart", f"gui/{os.getuid()}/org.nint.nodo"], capture_output=True, timeout=10)
+        ciclo_ya()                                      # que trabaje ya, sin esperar al siguiente ciclo
     else:
         DATA.mkdir(parents=True, exist_ok=True)
         PAUSA.write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
@@ -284,7 +292,7 @@ def leer_estado() -> dict:
     red = e.get("red_nodos")
     if not isinstance(red, int):
         red = (len(pares) + (1 if e.get("alta") == "approved" else 0)) if pares or e.get("alta") == "approved" else None
-    d = dict(e, fase=fase, ultimo_ciclo=ultimo,
+    d = dict(e, fase=fase, ultimo_ciclo=ultimo, turno=turno(),
              pruebas_hoy=_contar(DATOS / "propios", f"{hoy}.jsonl"), pruebas_total=_contar(DATOS / "propios"),
              revisiones=_contar(DATOS / "verificaciones"), nodos_red=red,
              fundador=leer_json(DATA / "fundador.json", {}) or e.get("fundador"))

@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -76,6 +77,60 @@ class Tareas(unittest.TestCase):
         self.assertFalse([x for x in self.abrir(NINT_DESDE_CICLO="1") if "org.nint.nodo" in x])
         self.assertTrue([x for x in self.abrir() if x.startswith("bootout") and x.endswith("org.nint.nodo")])
         self.assertFalse([x for x in self.abrir() if x.startswith("bootout")])
+
+    def test_la_tarea_pregunta_cada_minuto_y_abrir_pide_el_turno(self):
+        self.abrir()
+        self.assertIn("<integer>60</integer>", (self.t / "casa/Library/LaunchAgents/org.nint.nodo.plist").read_text())
+        self.assertTrue((self.t / "datos/ciclo-ya").exists())
+
+    def test_tras_actualizarse_sola_el_ciclo_recarga_su_tarea_al_acabar(self):
+        self.abrir(); p = self.t / "casa/Library/LaunchAgents/org.nint.nodo.plist"; p.write_text("vieja")
+        self.abrir(NINT_DESDE_CICLO="1")
+        marca = self.t / "datos/recargar-nodo"; self.assertTrue(marca.exists())
+        g = (AQUI / "app-mac/ciclo.sh").read_text(encoding="utf-8"); g = g[g.index("# 8. La app"):]
+        env = {**os.environ, "PATH": f"{self.t}/bin:{os.environ['PATH']}", "HOME": str(self.t / "casa"), "EST": str(self.est), "LENTA": "2"}
+        (self.est / "log").write_text("")
+        subprocess.run(["bash", "-c", f'DATA="{self.t}/datos"; PY="{sys.executable}"\n' + g], env=env, timeout=30, check=True)
+        for _ in range(100):
+            if not marca.exists():
+                break
+            time.sleep(0.1)
+        self.assertFalse(marca.exists())
+        self.assertEqual(self.cargadas(), set(TAREAS))
+        log = (self.est / "log").read_text().splitlines()
+        self.assertEqual(sum(x.startswith("bootout") for x in log), 1, log)
+        self.assertFalse([x for x in log if "org.nint.motor" in x], log)
+
+
+class Turno(unittest.TestCase):
+    """Un ciclo cada 20 minutos contados de principio a principio, con launchd preguntando cada minuto."""
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, self.d, True)
+        g = (AQUI / "app-mac/ciclo.sh").read_text(encoding="utf-8")
+        self.guion = f'DATA="{self.d}"\n' + g[g.index("# 0. Turno"):g.index("# 0a. ")] + "\necho TRABAJA\n"
+
+    def toca(self, hace=None):
+        if hace is not None:
+            (self.d / "ciclo-inicio").write_text(f"{int(time.time()) - hace}\n")
+        return "TRABAJA" in subprocess.run(["bash", "-uc", self.guion], capture_output=True, text=True, timeout=10, check=True).stdout
+
+    def test_cada_20_minutos(self):
+        self.assertTrue(self.toca())                           # la primera vez
+        self.assertFalse(self.toca())
+        self.assertFalse(self.toca(hace=1100))                 # el ciclo acabó a los 18 minutos: espera 2, no 20
+        self.assertTrue(self.toca(hace=1201))
+        self.assertFalse(self.toca())                          # el turno se cuenta otra vez desde aquí
+
+    def test_pedido_desde_la_ventana(self):
+        self.assertTrue(self.toca())
+        (self.d / "ciclo-ya").touch()
+        self.assertTrue(self.toca()); self.assertFalse((self.d / "ciclo-ya").exists())
+        self.assertFalse(self.toca())
+
+    def test_reloj_atrasado_o_fichero_roto(self):
+        self.assertTrue(self.toca(hace=-5000))
+        for x in ("", "abc", "-5", "12 34"):
+            (self.d / "ciclo-inicio").write_text(x); self.assertTrue(self.toca(), x)
 
 
 if __name__ == "__main__":

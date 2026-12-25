@@ -963,7 +963,7 @@ def ventana(P):
             w["chip"].config(text="●  " + ct, estilo=E.estilo_chip(PANEL, cc))
         sub = T("sub_" + fase)
         if fase == "waiting":
-            ult = a_local(e.get("ultimo_ciclo"))
+            ult = a_local(e.get("turno") or e.get("ultimo_ciclo"))   # en Mac el turno va de principio a principio
             if conf_si("trabajo_maximo"):
                 ult = None                              # una ronda tras otra: no hay 20 minutos que contar
             faltan = int(((ult + dt.timedelta(seconds=P.CADA)) - dt.datetime.now().astimezone()).total_seconds() // 60) if ult else -1
