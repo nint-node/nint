@@ -25,6 +25,15 @@ class Orden(unittest.TestCase):
         self.assertEqual(hecho, [("gen", "a"), ("gen", "b"), ("prio", "a"), ("lote", "a"), ("prio", "b"), ("lote", "b"),
                                  ("prio", "t"), ("lote", "t")])
 
+    def test_rapido_con_generador_tambien_primero_lo_pagado(self):
+        n, hecho = nodo(), []
+        n.generador = lambda: {1: ({}, "f")}
+        n.es_lento = lambda clave: False   # 25 dic: un nodo rápido pasó horas solo con lotes prioritarios y cobró 0
+        n._generar_modelo = lambda clave, m, cuantas, orden, *a: hecho.append(("gen", m["nombre"])) or 1
+        n.generar_lote = lambda clave, m, ov, clase, prioridad=False: hecho.append(("prio" if prioridad else "lote", m["nombre"])) or 0
+        n.generar_propias(None, [{"nombre": "a"}], 10, "v", "c")
+        self.assertEqual(hecho, [("gen", "a"), ("prio", "a"), ("lote", "a")])
+
     def test_sin_generador_el_prioritario_sigue_delante(self):
         n, hecho = nodo(), []
         n.generador = lambda: None
