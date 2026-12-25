@@ -21,6 +21,16 @@ class Leve(unittest.TestCase):
 
 
 class ImprobableCruzado(Base):
+    def setUp(self):
+        super().setUp()
+        from nint_nodo import crear_clave, cargar_clave, publica
+        from pathlib import Path
+        for n in ("d", "e"):
+            p = Path(self.tmp.name) / f"{n}.pem"
+            crear_clave(p)
+            self.k[n] = cargar_clave(p)
+            self.pub[n] = publica(self.k[n])
+            self.nodos[self.pub[n]] = {"prestado": False}
     def v(self, quien, r, res, clase="x86", motivos=None):
         x = {"tipo": "verificacion", "clave_publica": self.pub[quien], "clase_hw": clase, "hora": "2026-12-25T00:00:00Z",
              "respuesta_sha256": hashlib.sha256(canon(r)).hexdigest(), "resultado": res}
@@ -55,6 +65,18 @@ class ImprobableCruzado(Base):
         r = self.resp("prestado", 0)
         vs = [self.v("b", r, "ACEPTADA", "arm"), self.v("c", r, "RECHAZADA", "arm2", [IMP.format(1.591)])]
         self.assertEqual(self.liq(r, vs), self.liq(r, vs, improbable_cruzado=False))
+
+    def test_por_duenos(self):
+        r = self.resp("prestado", 0)
+        a = lambda q, c: self.v(q, r, "ACEPTADA", c)
+        l = lambda q, c: self.v(q, r, "RECHAZADA", c, [IMP.format(1.5)])
+        uno_uno = [a("b", "arm"), l("c", "arm2")]
+        self.assertEqual(self.liq(r, uno_uno, improbable_cruzado=True)["cuenta"]["valida"], 1)
+        uno_dos = [a("b", "arm"), l("c", "arm2"), l("d", "arm3")]
+        self.assertEqual(self.liq(r, uno_dos, improbable_cruzado=True)["cuenta"]["pendiente"], 1)   # 2 dueños miden lo mismo
+        dos_dos = [a("b", "arm"), a("e", "arm4"), l("c", "arm2"), l("d", "arm3")]
+        self.assertEqual(self.liq(r, dos_dos)["cuenta"]["pendiente"], 1)
+        self.assertEqual(self.liq(r, dos_dos, improbable_cruzado=True)["cuenta"]["valida"], 1)
 
     def test_reglas_de_red(self):
         import nint_epoca as ne

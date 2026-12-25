@@ -227,6 +227,8 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
     «improbable para el modelo» con distancia <= IMPROBABLE_CRUZADO no cuenta como voto (ni a favor ni en contra): entre
     equipos distintos esa distancia es ruido del hardware (dos Windows midieron 0,40 lo que un Linux midió 1,59, y en una
     misma máquina el fin de turno varió de 0,02 a 1,44 según la caché). Decide la clase del autor o los demás votos.
+    Solo si esos rechazos vienen de tantos dueños como las aceptaciones o menos: varios equipos independientes que miden
+    lo mismo ya no son ruido (1 contra 1 y 2 contra 2 no votan; 1 aceptación contra 2 rechazos leves sí).
     Solo reglas v0.4.2; los de su misma clase siguen contando igual."""
     origen = dict(origen or {})
     v043 = min_clase >= 2
@@ -284,8 +286,11 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
         misma = [v for v in vs if clase_base(v.get("clase_hw")) == clase]
         if not v043:   # v0.4.2: solo cuenta quien puede correr el modelo; misma clase = misma clase_hw exacta
             vs = [v for v in vs if v.get("clave_publica") in cap[r["modelo"]]]
-            if improbable_cruzado:
-                vs = [v for v in vs if v.get("clase_hw") == r.get("clase_hw") or not improbable_leve(v)]
+            if improbable_cruzado:   # solo si los leves no vienen de más dueños que las aceptaciones (revisión de seguridad)
+                leve = [v for v in vs if v.get("clase_hw") != r.get("clase_hw") and improbable_leve(v)]
+                si_d = {dueno(v["clave_publica"]) for v in vs if v["resultado"] == "ACEPTADA"}
+                if len({dueno(v["clave_publica"]) for v in leve}) <= len(si_d):
+                    vs = [v for v in vs if not any(v is x for x in leve)]
             misma = [v for v in vs if v.get("clase_hw") == r.get("clase_hw")]
         if muestra and not v043:
             no_misma = {dueno(v["clave_publica"]) for v in misma if v["resultado"] == "RECHAZADA"}
