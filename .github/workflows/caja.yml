@@ -1,0 +1,42 @@
+# La caja (nodo/caja): se construye desde cero, tiene que dar los ficheros de siempre, y sus pruebas pasan en cada sistema.
+# No publica nada.
+name: caja
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [".github/workflows/caja.yml", "nodo/caja/**", "nodo/nint_caja.py", "nodo/test_caja.py"]
+permissions:
+  contents: read
+jobs:
+  construir:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q --require-hashes --only-binary=:all: -r nodo/caja/requisitos.txt
+      - run: rustup toolchain install 1.100.1 --profile minimal -t wasm32-unknown-unknown && rustup default 1.100.1
+      - run: sudo apt-get update -qq && sudo -E env "PATH=$PATH" "HOME=$HOME" nodo/caja/maquina/construir.sh /tmp/caja
+      - name: Mismos ficheros que los fijados en nint_caja.py
+        run: cp /tmp/caja/salida/* nodo/caja/ && cd nodo && python -c "import nint_caja as C; [C._comprobado(n, C.AQUI/'caja') for n in C.HUELLAS]"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: caja, path: /tmp/caja/salida, retention-days: 7}
+  probar:
+    needs: construir
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q --require-hashes --only-binary=:all: -r nodo/caja/requisitos.txt
+      - uses: actions/download-artifact@v4
+        with: {name: caja, path: nodo/caja}
+      - run: python -X utf8 -m unittest -v test_caja
+        working-directory: nodo
