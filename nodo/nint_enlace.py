@@ -421,7 +421,11 @@ def main():
         if ultima is not None:
             ids = json.loads(pedir(f"{url}/v1/epocas/{ultima}/pendientes.json"))
             if isinstance(ids, list) and all(isinstance(x, str) and len(x) == 64 for x in ids):
-                (d / "pendientes-red.json").write_text(json.dumps({"epoca": ultima, "ids": ids}))
+                dato = {"epoca": ultima, "ids": ids}
+                if "revisores.json" in lista[str(ultima)]:   # con "confianza": solo las que el sorteo le dio a este nodo
+                    rev = json.loads(pedir(f"{url}/v1/epocas/{ultima}/revisores.json"))
+                    dato.update(ids=sorted(r for r, ks in rev.items() if r in set(ids) and mia in ks), sorteadas=True)
+                (d / "pendientes-red.json").write_text(json.dumps(dato))
     except Exception:
         pass
     # Escaladas abiertas (para votar en el ciclo del nodo) y votos firmados pendientes de subir.
