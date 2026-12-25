@@ -208,8 +208,9 @@ def soltar():
         _nivel(t, "S-1-16-0")
     finally:
         _k.CloseHandle(t)
-    # sin memoria ejecutable nueva; sin llamadas de ventanas; ninguna biblioteca que no sea de Microsoft
-    for politica, valor in ((2, 1), (4, 1), (8, 1)):
+    # Sin memoria ejecutable nueva; ninguna biblioteca que no sea de Microsoft. Cerrar también las llamadas de ventanas (política 4) no
+    # se puede: ctypes carga user32. De eso protegen el trabajo (sin tocar lo de otros procesos) y el último nivel de integridad.
+    for politica, valor in ((2, 1), (8, 1)):
         v = W.DWORD(valor)
         _si(_k.SetProcessMitigationPolicy(politica, ctypes.byref(v), 4), f"política {politica}")
     _si(_a.RevertToSelf(), "RevertToSelf")
