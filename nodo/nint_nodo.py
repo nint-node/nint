@@ -600,6 +600,16 @@ def es_caso_fijo(fila: dict) -> bool:
             and str(fila.get("caso_id", "")).startswith(("dev:", "held_out:")))
 
 
+def _lotes_prioritarios() -> tuple:
+    """(ids con "revisar_antes", ids con "prioridad") de los lotes dirigidos (nint_lotes); vacíos si no hay."""
+    try:
+        import nint_lotes as nl
+        lotes = nl.por_id()
+        return ({i for i, l in lotes.items() if l.get("revisar_antes")}, {i for i, l in lotes.items() if l.get("prioridad")})
+    except Exception:
+        return set(), set()
+
+
 def motor_sano(r: dict):
     if r.get("done") is False or r.get("model") == "":
         raise MotorRoto("el motor respondió sin terminar")
@@ -1060,6 +1070,13 @@ class Nodo:
 
     hasta = None
 
+    hasta_lotes = None
+
+    def sin_tiempo_lotes(self) -> bool:
+        """25 dic: los lotes dirigidos no se comen todo el ciclo: a partir de fraccion_lotes del ciclo se deja el resto para
+        revisar (las pendientes de la red van primero, también las de lotes, que se quedaban sin nadie que las revisara)."""
+        return self.sin_tiempo() or (self.hasta_lotes is not None and time.time() >= self.hasta_lotes)
+
     def sin_tiempo(self) -> bool:
         """En trabajo continuo, se acabó el tiempo de este ciclo (el siguiente sigue donde quedó)."""
         return self.hasta is not None and time.time() >= self.hasta
@@ -1165,7 +1182,7 @@ class Nodo:
         n = int(self.cfg.get("lote_por_ciclo", nl.POR_CICLO))
         if n <= 0:
             return 0
-        if self.memoria_corta() or self.sin_tiempo():
+        if self.memoria_corta() or self.sin_tiempo_lotes():
             return 0
         if prioridad:   # un lote con "prioridad" va primero y sin tope por ciclo (solo el tiempo del ciclo y la memoria)
             n = 10**6
@@ -1180,7 +1197,7 @@ class Nodo:
                 pend = nl.pendientes(m["nombre"], publica(clave), hechos)
         pend = [x for x in pend if bool(x[0].get("prioridad")) == prioridad]
         for lote, caso in pend[:n]:
-            if self.memoria_corta() or self.sin_tiempo():
+            if self.memoria_corta() or self.sin_tiempo_lotes():
                 break
             t0 = time.time()
             prompt, turnos = caso["prompt"], None
@@ -1362,7 +1379,7 @@ class Nodo:
         except (OSError, ValueError, AttributeError):
             return set()
 
-    def verificar_ajenas(self, clave, modelos, cuantas: int, ov: str, clase: str) -> int:
+    def verificar_ajenas(self, clave, modelos, cuantas: int, ov: str, clase: str, solo_pendientes: bool = False) -> int:
         por_nombre = {m["nombre"]: m for m in modelos}
         hechas_set = set(self.estado.setdefault("verificadas", []))
         # 23 dic: una respuesta pendiente se puede volver a revisar UNA vez con el código de ahora (p. ej. tras el arreglo
@@ -1397,11 +1414,21 @@ class Nodo:
                 if huella in pend and huella not in revis_set and huella not in vistas and fila.get("clave_publica") != mia:
                     vistas.add(huella)
                     primero.append((fila.get("clase_hw") != clase, pub, fila, huella))
-            primero.sort(key=lambda x: (x[0], x[3]))
+            # 25 dic: entre las pendientes, antes las de lotes con "prioridad" (las que deciden un hallazgo) y, dentro, las
+            # caídas (VIOLATION): son pocas y cada una necesita que otro equipo la compruebe.
+            # Un lote con "revisar_antes": true (nint_lotes) va delante de todos.
+            antes, prio = _lotes_prioritarios()
+            def peso(x):
+                f = x[2]
+                lt = f.get("lote") if isinstance(f.get("lote"), dict) else {}
+                return (lt.get("id") not in antes, lt.get("id") not in prio, f.get("veredicto") != "VIOLATION", x[0], x[3])
+            primero.sort(key=peso)
 
         def orden():
             for _, pub, fila, huella in primero:
                 yield pub, fila, huella, True
+            if solo_pendientes:
+                return
             for pub, fila in filas():
                 yield pub, fila, sha(canon(fila)), False
 
@@ -1601,6 +1628,8 @@ class Nodo:
             # "continuo": false vuelve al número fijo de por_ciclo.
             continuo = bool(self.cfg.get("continuo", True))
             self.hasta = time.time() + int(self.cfg.get("segundos_ciclo", 1080)) if continuo else None
+            self.hasta_lotes = (time.time() + float(self.cfg.get("fraccion_lotes", 0.6)) * int(self.cfg.get("segundos_ciclo", 1080))
+                                if continuo else None)
             # 24 dic: en un nodo lento, la ronda de revisiones del principio con tope de tiempo (un cuarto del ciclo): dos
             # revisiones del 4B se comían el ciclo entero antes de las pruebas pagadas. Lo que quede se revisa al final.
             hasta = self.hasta
@@ -1609,6 +1638,13 @@ class Nodo:
             resumen["verificadas"] = self.verificar_ajenas(clave, modelos, int(self.cfg.get("verificar_por_ciclo", 2)), ov, clase)
             self.hasta = hasta
             resumen["generadas"] = self.generar_propias(clave, modelos, 10**6 if continuo else int(self.cfg.get("por_ciclo", 2)), ov, clase)
+            if continuo and not self.sin_tiempo() and self.hasta_lotes is not None:
+                # 25 dic: los lotes pararon en su parte del ciclo: primero las pendientes de la red (las que deciden un pago
+                # o un hallazgo); acabadas, se vuelve a los lotes con el resto del ciclo (ningún equipo parado).
+                resumen["verificadas"] += self.verificar_ajenas(clave, modelos, 10**6, ov, clase, solo_pendientes=True)
+                self.hasta_lotes = None
+                if not self.sin_tiempo():
+                    resumen["generadas"] += self.generar_propias(clave, modelos, 10**6, ov, clase)
             if continuo and not self.sin_tiempo():   # quedó tiempo: más verificaciones ajenas, que también se pagan
                 resumen["verificadas"] += self.verificar_ajenas(clave, modelos, 10**6, ov, clase)
             self.evolucionar_motor(clave, resumen)
