@@ -166,3 +166,10 @@ for x in d.get("votaciones") or []:
 p.write_text(json.dumps(vistas[-200:]))
 ' "$DATA" "$IDI" || true
 fi
+
+# 7. «Trabajo máximo» (Ajustes; "trabajo_maximo" en nodo.json): una ronda tras otra, sin esperar al turno de los 20
+# minutos. Empieza este mismo guion desde el principio, así que la pausa, la batería y las versiones nuevas se miran en
+# cada ronda. Una ronda de menos de 5 minutos (sin red, sin trabajo) no encadena: espera su turno como siempre.
+if [ "$SECONDS" -ge "${NINT_RONDA_MIN:-300}" ] && grep -Eq '"trabajo_maximo": *true' "$DATA/nodo.json" 2>/dev/null; then
+  sleep "${NINT_RONDA_PAUSA:-60}"; exec /bin/bash "$R/ciclo.sh"
+fi

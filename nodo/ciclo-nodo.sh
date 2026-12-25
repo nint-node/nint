@@ -104,3 +104,9 @@ if [ "$(uname -s)" = Linux ] && [ -f "$DIR/nint_ventana_linux.py" ] && [ ! -f "$
    && [ -d /usr/share/applications ] && "$PY" -c 'import tkinter' 2>/dev/null; then
   "$PY" "$DIR/nint_ventana_linux.py" instalar >> "$DIR/datos/ciclo.log" 2>&1 && touch "$DIR/datos/menu-instalado"
 fi
+# «Trabajo máximo» (Ajustes; "trabajo_maximo" en nodo.json): una ronda tras otra, sin esperar al turno de los 20 minutos.
+# Empieza desde el principio (pausa, batería y código nuevo se miran en cada ronda); una ronda de menos de 5 minutos (sin
+# red, sin trabajo) no encadena.
+if [ "$SECONDS" -ge "${NINT_RONDA_MIN:-300}" ] && grep -Eq '"trabajo_maximo": *true' "$DIR/nodo.json" 2>/dev/null; then
+  sleep "${NINT_RONDA_PAUSA:-60}"; exec /bin/bash "$DIR/ciclo-nodo.sh"
+fi
