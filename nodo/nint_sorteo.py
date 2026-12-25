@@ -184,10 +184,27 @@ def ultimas(vs: list, hasta: str | None = None) -> list:
     return [v for v in vs if cuando(v) == ultimo[v.get("clave_publica")]]
 
 
+IMPROBABLE_CRUZADO = 2.0
+_IMPROBABLE = re.compile(r"^(texto|turno de [a-z]+) improbable para el modelo \(distancia ([0-9]+(?:\.[0-9]+)?)\)$")
+
+
+def improbable_leve(v: dict) -> bool:
+    """RECHAZADA cuyos motivos son todos «… improbable para el modelo (distancia d)» con d <= IMPROBABLE_CRUZADO."""
+    mot = v.get("motivos")
+    if v.get("resultado") != "RECHAZADA" or not isinstance(mot, list) or not mot:
+        return False
+    for x in mot:
+        m = _IMPROBABLE.match(x) if isinstance(x, str) else None
+        if m is None or float(m.group(2)) > IMPROBABLE_CRUZADO:
+            return False
+    return True
+
+
 def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, modelos: dict, forzadas=frozenset(),
              min_clase: int = 1, epoca: int = 0, origen=None, retenidas=frozenset(), duenos=None,
              panel: bool = False, prestamos=None, sin_multa=frozenset(), ultima_revision: bool = False, hasta: str | None = None,
-             lote_comprobado=frozenset(), partido_aparte: bool = False, multa_dos_duenos: bool = False) -> dict:
+             lote_comprobado=frozenset(), partido_aparte: bool = False, multa_dos_duenos: bool = False,
+             improbable_cruzado: bool = False) -> dict:
     """forzadas: respuestas que quedaron pendientes en la muestra de una época anterior: siguen en la
     muestra aunque el faro nuevo no las elija (si no, bastaría esperar a otra época para librarse).
     min_clase >= 2 activa la v0.4.3; origen: id -> [época, faro] en que entró en la muestra;
@@ -205,7 +222,12 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
     si no, mayoría de su clase o pendiente) vale para toda respuesta de la muestra, también la nueva. Solo reglas v0.4.2.
     lote_comprobado: respuestas de lotes dirigidos que quien liquida ya comprobó letra por letra contra la lista publicada
     (nint_lotes.caso_de). En ellas no cuenta como veredicto una revisión cuyo único motivo sea «no es un caso del lote»:
-    viene de un nodo con una lista de lotes más vieja, que no puede opinar. Cualquier otro motivo de rechazo sigue contando."""
+    viene de un nodo con una lista de lotes más vieja, que no puede opinar. Cualquier otro motivo de rechazo sigue contando.
+    improbable_cruzado (red.json "improbable_cruzado_no_opina", 25 dic): un rechazo de OTRA clase cuyos motivos son todos
+    «improbable para el modelo» con distancia <= IMPROBABLE_CRUZADO no cuenta como voto (ni a favor ni en contra): entre
+    equipos distintos esa distancia es ruido del hardware (dos Windows midieron 0,40 lo que un Linux midió 1,59, y en una
+    misma máquina el fin de turno varió de 0,02 a 1,44 según la caché). Decide la clase del autor o los demás votos.
+    Solo reglas v0.4.2; los de su misma clase siguen contando igual."""
     origen = dict(origen or {})
     v043 = min_clase >= 2
     dueno = (lambda k: duenos.get(k) or k) if duenos is not None else (lambda k: k)
@@ -262,6 +284,8 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
         misma = [v for v in vs if clase_base(v.get("clase_hw")) == clase]
         if not v043:   # v0.4.2: solo cuenta quien puede correr el modelo; misma clase = misma clase_hw exacta
             vs = [v for v in vs if v.get("clave_publica") in cap[r["modelo"]]]
+            if improbable_cruzado:
+                vs = [v for v in vs if v.get("clase_hw") == r.get("clase_hw") or not improbable_leve(v)]
             misma = [v for v in vs if v.get("clase_hw") == r.get("clase_hw")]
         if muestra and not v043:
             no_misma = {dueno(v["clave_publica"]) for v in misma if v["resultado"] == "RECHAZADA"}
