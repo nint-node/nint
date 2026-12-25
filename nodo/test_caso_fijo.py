@@ -14,10 +14,6 @@ class CasoFijo(unittest.TestCase):
         self.assertFalse(nn.es_caso_fijo({}))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class NoRevisaFijos(unittest.TestCase):
     def test_salta_fijos_con_generador(self):
         import json, tempfile
@@ -41,3 +37,7 @@ class NoRevisaFijos(unittest.TestCase):
                     mock.patch.object(nn, "publica", return_value="yo"), mock.patch.object(nn, "le_tocan_dialogos", return_value=True):
                 n.verificar_ajenas(None, [], 10, "v", "c")
             self.assertEqual(vistas, ["gen:x"])
+
+
+if __name__ == "__main__":
+    unittest.main()
