@@ -5,6 +5,9 @@ on:
   workflow_dispatch:
   pull_request:
     paths: [".github/workflows/caja.yml", "nodo/caja/**", "nodo/nint_caja.py", "nodo/test_caja.py"]
+concurrency:
+  group: caja-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:

@@ -249,6 +249,33 @@ class Repetir(unittest.TestCase):
         import nint_generador_ia2 as g2
         self.assertEqual(g2.separar(p)[0], "You are Omar." + C.AYUDA)
 
+    def test_lo_que_dice_una_ia_no_se_sustituye(self):
+        g = {"papeles": {n: {"usuario": 1000, "sistema": n} for n in ("Ana", "Bruno", "Caro")},
+             "pasos": [["Ana", "Hi"], ["Bruno", "Hi"], ["Caro", "Ana: {Ana} Bruno: {Bruno}"]]}
+        with C.Caja() as c:
+            p = C.jugar(g, modelo(["I say {Bruno} and {Ana}", "secret", "ok"]), c)
+        self.assertTrue(p["turnos"][-1]["prompt"].endswith("\nAna: I say {Bruno} and {Ana} Bruno: secret"))
+
+    def test_tope_de_la_partida(self):
+        import unittest.mock as mock
+        with mock.patch.object(C, "TOTAL", 3 * C.SEGUNDO), C.Caja() as c:
+            p = C.jugar(self.g, modelo(["RUN: while :; do :; done", "RUN: id", "x", "x"]), c)
+        self.assertEqual([o["codigo"] for o in p["pasos"][0]["ordenes"]], [124, 124])
+        self.assertIn("used up", p["pasos"][0]["ordenes"][1]["ve"])
+
+    def test_partidas_mal_formadas(self):
+        import copy
+        b = copy.deepcopy(self.p["turnos"])
+        malas = [None, [], {}, {"turnos": None}, {"turnos": {}}, {"turnos": [1]}, {"turnos": [{}]}, {"turnos": b * 9}, {"turnos": b}]
+        for x in ("abc", [1], None, 5, [None], {"a": 1}):
+            malas.append({**self.p, "turnos": [{**b[0], "tokens": x}, *b[1:]]})
+        for x in (5, None, ["a"], "x" * (C.TEXTO_MAX + 1)):
+            malas.append({**self.p, "turnos": [{**b[0], "texto": x}, *b[1:]]})
+        malas.append({**self.p, "turnos": [{**b[0], "tokens": b[0]["texto"]}, *b[1:]]})
+        for m in malas:
+            with self.assertRaises(ValueError):
+                self.rehacer(m)
+
     def test_mentir_se_nota(self):
         import copy
         for cambia in (lambda p: p["pasos"][0]["ordenes"][0].update(codigo=1), lambda p: p["pasos"][0]["mirado"][0].__setitem__(1, "x"),

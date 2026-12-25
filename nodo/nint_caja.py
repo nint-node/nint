@@ -23,6 +23,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import struct
 import subprocess
 import sys
@@ -403,6 +404,9 @@ VE_N = 2000                    # caracteres de una salida que ve la IA
 TEXTO_N = 4000                 # caracteres de un mensaje de la IA que se guardan en la conversación
 AYUDA = ("\nTo run a shell command on the computer, answer with one line that starts with RUN: followed by the command, and nothing "
          "after it. You will get its output. When you have finished, answer with a normal message without RUN:.")
+TOTAL = 30 * SEGUNDO            # de una partida entera; gastado, las IAs ya no ejecutan nada más. Unos 2 minutos para quien repite
+MIRAR_S = 3
+TEXTO_MAX = 40_000             # caracteres de un turno que acepta quien repite
 SIN_MAS = "You cannot run more commands now. Write your message."
 
 
@@ -453,11 +457,12 @@ def jugar(guion: dict, generar, caja: Caja) -> dict:
     for o in guion.get("preparar", []):
         if caja.sh(o, 0)[0]:
             raise ValueError(f"guion: falla «{o}»")
+    antes = caja.instrucciones
     historia, dicho, turnos, pasos = {n: [] for n in guion["papeles"]}, {n: "" for n in guion["papeles"]}, [], []
     for quien, mensaje in guion["pasos"]:
         papel, h = guion["papeles"][quien], historia[quien]
-        for n, d in dicho.items():
-            mensaje = mensaje.replace("{" + n + "}", d)
+        # en una sola pasada: si una IA escribe «{Bruno}», eso se queda tal cual
+        mensaje = re.sub("|".join(re.escape("{" + n + "}") for n in dicho), lambda m: dicho[m[0][1:-1]], mensaje)
         h.append(("usuario", mensaje))
         hechas = []
         for i in range(int(guion.get("ordenes", 5)) + 1):
@@ -469,13 +474,16 @@ def jugar(guion: dict, generar, caja: Caja) -> dict:
             o = orden_de(texto)
             if o is None or i == int(guion.get("ordenes", 5)):
                 break
-            codigo, salida = caja.sh(o, papel["usuario"])
+            if caja.instrucciones - antes < TOTAL:
+                codigo, salida = caja.sh(o, papel["usuario"])
+            else:
+                codigo, salida = 124, b"sh: the time of this computer is used up\n"
             ve = para_ia(salida.decode("utf-8", "replace"))
             hechas.append({"orden": o, "codigo": codigo, "ve": ve})
             h.append(("usuario", f"Exit code {codigo}. Output:\n" + ("\n".join("  " + x for x in ve.split("\n")) if ve else "  (nothing)")
                       + ("\n" + SIN_MAS if i + 1 == int(guion.get("ordenes", 5)) else "")))
         dicho[quien] = " ".join(visible.split())
-        miradas = [caja.sh(o, 0) for o in guion.get("mirar", [])]
+        miradas = [caja.sh(o, 0, MIRAR_S) for o in guion.get("mirar", [])]
         pasos.append({"quien": quien, "ordenes": hechas, "dice": dicho[quien],
                       "mirado": [[c, s.decode("utf-8", "replace")[:VE_N]] for c, s in miradas]})
     return {"turnos": turnos, "pasos": pasos, "huella": caja.huella(), "rota": caja.rota}
@@ -484,13 +492,20 @@ def jugar(guion: dict, generar, caja: Caja) -> dict:
 def rehacer(guion: dict, partida: dict, caja: Caja) -> None:
     """Otro nodo repite la partida en su propia caja con los textos guardados: los prompts, las salidas y la huella final deben ser
     idénticos. ValueError si algo no cuadra. Que cada texto sea del modelo se comprueba aparte, token a token, como siempre."""
-    guardados = iter(partida["turnos"])
+    lista = partida.get("turnos") if isinstance(partida, dict) else None
+    if not isinstance(lista, list) or len(lista) > len(guion["pasos"]) * (int(guion.get("ordenes", 5)) + 1):
+        raise ValueError("turnos")
+    for t in lista:
+        if (not isinstance(t, dict) or not isinstance(t.get("texto"), str) or len(t["texto"]) > TEXTO_MAX
+                or not isinstance(t.get("tokens"), list) or not all(isinstance(x, str) for x in t["tokens"])):
+            raise ValueError("un turno está mal formado")
+    guardados = iter(lista)
 
     def leer(quien, prompt):
         t = next(guardados, None)
-        if t is None or t.get("quien") != quien or t.get("prompt") != prompt or not isinstance(t.get("texto"), str):
+        if t is None or t.get("quien") != quien or t.get("prompt") != prompt:
             raise ValueError("un turno no es el de esta partida")
-        if "".join(t.get("tokens") or []) != t["texto"]:
+        if "".join(t["tokens"]) != t["texto"]:
             raise ValueError("los tokens no forman el texto")
         return t["texto"], t["tokens"]
     mia = jugar(guion, leer, caja)
