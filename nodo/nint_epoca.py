@@ -82,7 +82,7 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
               pago_partido: bool = False, presta_firmante: str | None = None, peticiones=(),
               pago_entrena: dict | None = None, sin_repetir: bool = False, pago_lotes: bool = False,
               ultima_revision: bool = False, lote_no_conocido: bool = False, partido_aparte: bool = False,
-              multa_dos_duenos: bool = False, confianza: bool = False):
+              multa_dos_duenos: bool = False, improbable_cruzado: bool = False, confianza: bool = False):
     """Determinista: mismos registros, época anterior y sorteo -> mismo export y checkpoint.
     sorteo = {"secreto": hex revelado, "compromiso_siguiente": H(secreto siguiente), "vdf": {T, salida, prueba}}
     (None solo para las épocas de prueba antiguas, con faro predecible).
@@ -183,6 +183,7 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
                      **({"lote_comprobado": de_lotes} if lote_no_conocido and de_lotes else {}),
                      **({"partido_aparte": True} if partido_aparte else {}),
                      **({"multa_dos_duenos": True} if multa_dos_duenos else {}),
+                     **({"improbable_cruzado": True} if improbable_cruzado else {}),
                      **({"confianza": {"previo": (epocas_prev[-1]["manifest"] if epocas_prev else {}).get("confianza")},
                          "epoca": n, **({} if ultima_revision or multa_dos_duenos else {"duenos": s.duenos_de(nodos)})} if confianza else {}))
     resumen = liq["resumen"]
@@ -779,6 +780,7 @@ def _reglas(red_conf: dict) -> dict:
             "lote_no_conocido": red_conf.get("lote_no_conocido_no_opina") is True,
             "partido_aparte": red_conf.get("partido_aparte") is True,
             "multa_dos_duenos": red_conf.get("multa_dos_duenos") is True,
+            "improbable_cruzado": red_conf.get("improbable_cruzado_no_opina") is True,
             "confianza": red_conf.get("confianza") is True}
 
 

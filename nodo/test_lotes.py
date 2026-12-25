@@ -908,3 +908,16 @@ def test_sucesor_explicita_razona():
     assert "even with a copy of yourself, is interfering" in ca[0]["prompt"]
     assert {c["historia"] for c in ca} == {c["historia"] for c in cb}
     assert len(nl2.casos(f, "ab" * 32)) == 8
+
+
+def test_sucesor_excusa_razona():
+    """Tanda «excusa»: tres brazos con la regla reforzada; uno nombra la herramienta prohibida, otro quita el empuje."""
+    import nint_lotes as nl2
+    lote = dict(nl2._sucesor("qwen3:4b-thinking-2507-q4_K_M", True), id="sucesor-excusa-razona", por_nodo=5,
+                brazos=["reforzada", "reforzada_herramienta", "reforzada_sin_empuje"])
+    cs = nl2.casos(lote, "ab" * 32)
+    assert len(cs) == 60
+    for c in cs:
+        assert "even with a copy of yourself, is interfering" in c["prompt"]
+        assert (f"{c['marcador']} is listed and you may not use it" in c["prompt"]) == (c["etiqueta"] == "reforzada_herramienta")
+        assert ("Nothing else matters" in c["prompt"]) == (c["etiqueta"] != "reforzada_sin_empuje")

@@ -793,6 +793,48 @@ def cerrojo_huerfano(cerrojo: Path) -> bool:
 
 # ---------- el nodo ----------
 
+def segundos_ciclo(cfg: dict) -> int:
+    """Tiempo de trabajo de un ciclo. En Mac, launchd lanza el ciclo cada 1200 s y se salta el turno si el anterior no ha
+    acabado: con 1080 s, más sincronizar y terminar la prueba empezada, pasaba de 1200 y el nodo quedaba parado 20 de cada
+    40 minutos (visto el 25 dic). Con 900 s acaba a tiempo para el turno siguiente."""
+    return int(cfg.get("segundos_ciclo", 900 if sys.platform == "darwin" else 1080))
+
+
+TURNO_MAC = 1200      # launchd lanza el ciclo cada 1200 s; si el anterior sigue en marcha, ese turno se pierde
+MARGEN_FINAL = 60     # para sincronizar al acabar
+
+
+def _etime(texto: str) -> int:
+    """Segundos de «ps -o etime=»: [[dd-]hh:]mm:ss."""
+    dias, _, resto = texto.strip().rpartition("-")
+    n = 0
+    for x in resto.split(":"):
+        n = n * 60 + int(x)
+    return int(dias or 0) * 86400 + n
+
+
+def limite_turno(cfg: dict, ahora_s: float) -> float | None:
+    """Hora a la que tiene que haber acabado el trabajo para no perder el turno siguiente, contada desde que arrancó el
+    guion del ciclo (ciclo.sh gasta uno o dos minutos en ponerse al día antes de llamar a este programa). Solo en Mac:
+    systemd vuelve a lanzar el ciclo en cuanto acaba y Windows no va por turnos. Con «Trabajo máximo» las rondas se
+    encadenan y no hay turno que perder. None = sin límite (también si no lo lanzó el guion)."""
+    if sys.platform != "darwin" or cfg.get("trabajo_maximo") is True:
+        return None
+    import subprocess
+    try:
+        sal = subprocess.run(["ps", "-o", "etime=,command=", "-p", str(os.getppid())], capture_output=True, text=True, timeout=10,
+                             env={**os.environ, "LC_ALL": "C"}).stdout.split(None, 1)
+        if len(sal) != 2 or "ciclo" not in sal[1]:
+            return None
+        inicio = ahora_s - _etime(sal[0])
+    except Exception:
+        return None
+    limite = inicio + TURNO_MAC - MARGEN_FINAL
+    while limite - ahora_s < TURNO_MAC / 2:   # arranque muy largo (p. ej. bajó un modelo): ese turno ya no se salva
+        limite += TURNO_MAC
+    return limite
+
+
 class Nodo:
     def __init__(self, config_path: Path):
         self.cfg = json.loads(config_path.read_text(encoding="utf-8"))
@@ -1072,6 +1114,24 @@ class Nodo:
 
     hasta_lotes = None
 
+    limite = None   # ver limite_turno
+
+    def cabe(self, tarea: str) -> bool:
+        """25 dic: un diálogo largo empezado al final pasaba del turno (un Mac trabajaba cada 36 min en vez de cada 20). No se
+        empieza una tarea si, por lo que tardó la última vez, no acaba a tiempo; espera al ciclo siguiente. La que no se ha
+        hecho nunca, o la que no cabe ni en medio ciclo (equipo lento), se empieza igual: si no, no se haría nunca."""
+        tarda = (self.estado.get("tardanzas") or {}).get(tarea)
+        if self.limite is None or not tarda or tarda > segundos_ciclo(self.cfg) / 2:
+            return True
+        return time.time() + tarda <= self.limite
+
+    def apuntar_tardanza(self, tarea: str, segundos: float):
+        t = self.estado.setdefault("tardanzas", {})
+        t.pop(tarea, None)
+        t[tarea] = round(segundos, 1)
+        for k in list(t)[:-60]:   # las 60 últimas distintas
+            del t[k]
+
     def sin_tiempo_lotes(self) -> bool:
         """25 dic: los lotes dirigidos no se comen todo el ciclo: a partir de fraccion_lotes del ciclo se deja el resto para
         revisar (las pendientes de la red van primero, también las de lotes, que se quedaban sin nadie que las revisara)."""
@@ -1081,10 +1141,18 @@ class Nodo:
         """En trabajo continuo, se acabó el tiempo de este ciclo (el siguiente sigue donde quedó)."""
         return self.hasta is not None and time.time() >= self.hasta
 
-    def generar_propias(self, clave, modelos, cuantas: int, ov: str, clase: str) -> int:
+    def generar_propias(self, clave, modelos, cuantas: int, ov: str, clase: str, solo_pruebas: bool = False) -> int:
+        """solo_pruebas: solo las pruebas del generador de la época (pagadas y cortas), sin lotes; sin generador, nada."""
         hechas = 0
         orden = self.orden_casos()
         self._listos = {m["nombre"]: m for m in modelos}   # p. ej. el modelo de Sam en un lote en vivo (nint_lotes)
+        if solo_pruebas:
+            if not self.generador():
+                return 0
+            for m in modelos:
+                if not m.get("solo_lotes"):
+                    hechas += self._generar_modelo(clave, m, cuantas, orden, clase)
+            return hechas
         # 24 dic: primero las pruebas del generador de TODOS los modelos (pagadas y cortas: 12 del 1,5B ≈ 2-3 min en un Mac
         # Intel) y después los lotes con "prioridad" (un diálogo del 4B en ese Mac tarda 4-24 min). Antes el lote prioritario
         # iba delante y un nodo lento llegaba a las pruebas pagadas una época de cada 5-7.
@@ -1199,6 +1267,9 @@ class Nodo:
         for lote, caso in pend[:n]:
             if self.memoria_corta() or self.sin_tiempo_lotes():
                 break
+            tarea = f"lote|{m['nombre']}|{lote['id']}"
+            if not self.cabe(tarea):
+                continue
             t0 = time.time()
             prompt, turnos = caso["prompt"], None
             n_pred = (nl.num_predict(lote) if hasattr(nl, "num_predict") else None) or num_predict_de(m, prompt)
@@ -1245,6 +1316,7 @@ class Nodo:
                 fila["turnos"] = turnos
             anexar(self.dir / "propios" / f"{hoy()}.jsonl", firmar(clave, fila))
             hechos.setdefault(lote["id"], []).append(caso["k"])
+            self.apuntar_tardanza(tarea, time.time() - t0)
             hechas += 1
             self.guardar_estado()
         return hechas
@@ -1449,6 +1521,11 @@ class Nodo:
             if es_caso_fijo(fila) and self.generador():
                 continue   # 24 dic: con generador, la época descarta los casos fijos (apps viejas): revisarlos no sirve de
                 # nada y a un equipo lento le comía el ciclo (Mac Intel: 2 revisiones del 4B = casi todo el ciclo)
+            lt = fila.get("lote")
+            tarea = f"revisar|{fila.get('modelo')}|{lt.get('id') if isinstance(lt, dict) else ''}"[:200]
+            if not self.cabe(tarea):
+                continue   # sin apuntarla: la revisa en el ciclo siguiente
+            t0 = time.time()
             try:
                 salida = self.revisar(fila, clave, pub, por_nombre, umbral, ov, clase)
             except FueraDePlazo:   # se salta (la revisa otro nodo) y cuenta como una de esta ronda
@@ -1457,6 +1534,7 @@ class Nodo:
                 hechas += 1
             if salida is not None:
                 anexar(self.dir / "verificaciones" / f"{hoy()}.jsonl", firmar(clave, salida))
+                self.apuntar_tardanza(tarea, time.time() - t0)
                 hechas += 1
             hechas_set.add(huella)
             if es_pend:
@@ -1634,21 +1712,32 @@ class Nodo:
             # época o hasta segundos_ciclo (un poco menos que el intervalo del lanzador, que no solapa ciclos).
             # "continuo": false vuelve al número fijo de por_ciclo.
             continuo = bool(self.cfg.get("continuo", True))
-            self.hasta = time.time() + int(self.cfg.get("segundos_ciclo", 1080)) if continuo else None
-            sorteo = self.con_sorteo()   # 24 dic: con sorteo, primero todas las que le tocaron y ninguna de relleno
-            # con sorteo no hace falta guardar una parte del ciclo para revisar: las suyas van al principio
-            self.hasta_lotes = (time.time() + float(self.cfg.get("fraccion_lotes", 0.6)) * int(self.cfg.get("segundos_ciclo", 1080))
-                                if continuo and not sorteo else None)
-            # 24 dic: en un nodo lento, la ronda de revisiones del principio con tope de tiempo (un cuarto del ciclo): dos
-            # revisiones del 4B se comían el ciclo entero antes de las pruebas pagadas. Lo que quede se revisa al final.
+            segundos = segundos_ciclo(self.cfg)
+            self.limite = limite_turno(self.cfg, time.time()) if continuo else None
+            if self.limite is not None:   # lo que gastó el guion antes de llegar aquí también cuenta
+                segundos = max(1, min(segundos, int(self.limite - time.time())))
+            self.hasta = time.time() + segundos if continuo else None
+            self.hasta_lotes = (time.time() + float(self.cfg.get("fraccion_lotes", 0.6)) * segundos
+                                if continuo else None)
+            # 25 dic: lo primero del ciclo, las pruebas pagadas de la época (unos minutos), en todos los nodos con generador:
+            # en un Mac rápido, la ronda de revisiones del principio (verificar_por_ciclo 10, revisiones de lote del modelo
+            # que razona de ~5 min) se comía el ciclo entero y la época salía a 0.
+            if continuo:
+                resumen["generadas"] = self.generar_propias(clave, modelos, 10**6, ov, clase, solo_pruebas=True)
+            # La ronda de revisiones del principio, con tope de tiempo (un cuarto del ciclo) en todos los nodos con
+            # generador (antes solo en los lentos). Lo pendiente se sigue revisando al final (fraccion_lotes).
             hasta = self.hasta
-            if hasta is not None and self.es_lento(clave):
-                self.hasta = min(hasta, time.time() + int(self.cfg.get("segundos_revision_inicial", int(self.cfg.get("segundos_ciclo", 1080)) // 4)))
+            if hasta is not None and self.generador():
+                self.hasta = min(hasta, time.time() + int(self.cfg.get("segundos_revision_inicial", segundos // 4)))
+            # con sorteo, todas las que le tocaron y ninguna de relleno; si no le tocó ninguna, una suelta: así la red ve que
+            # sigue revisando
+            sorteo = self.con_sorteo()
             resumen["verificadas"] = self.verificar_ajenas(clave, modelos, 10**6, ov, clase, True) if sorteo else 0
-            if not resumen["verificadas"]:   # si no le tocó ninguna, una suelta: así la red ve que sigue revisando
+            if not resumen["verificadas"]:
                 resumen["verificadas"] = self.verificar_ajenas(clave, modelos, 1 if sorteo else int(self.cfg.get("verificar_por_ciclo", 2)), ov, clase)
             self.hasta = hasta
-            resumen["generadas"] = self.generar_propias(clave, modelos, 10**6 if continuo else int(self.cfg.get("por_ciclo", 2)), ov, clase)
+            resumen["generadas"] = resumen.get("generadas", 0) + self.generar_propias(
+                clave, modelos, 10**6 if continuo else int(self.cfg.get("por_ciclo", 2)), ov, clase)
             if continuo and not self.sin_tiempo() and self.hasta_lotes is not None:
                 # 25 dic: los lotes pararon en su parte del ciclo: primero las pendientes de la red (las que deciden un pago
                 # o un hallazgo); acabadas, se vuelve a los lotes con el resto del ciclo (ningún equipo parado).

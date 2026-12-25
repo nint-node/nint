@@ -102,7 +102,7 @@ if [ -z "${NINT_SIN_PROGRAMAR:-}" ]; then
   if [ -f "$R/motor_local" ]; then
     launchctl bootout "$U/org.nint.motor" 2>/dev/null; rm -f "$LA/org.nint.motor.plist"
   else
-  cat > "$LA/org.nint.motor.plist" <<P
+  cat > "$DATA/org.nint.motor.plist.nuevo" <<P
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -120,7 +120,7 @@ if [ -z "${NINT_SIN_PROGRAMAR:-}" ]; then
 </dict></plist>
 P
   fi
-  cat > "$LA/org.nint.nodo.plist" <<P
+  cat > "$DATA/org.nint.nodo.plist.nuevo" <<P
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -133,7 +133,7 @@ P
 </dict></plist>
 P
   # Consulta de la orden de préstamo cada minuto (0.5.1): casi nada de trabajo si la orden no cambia.
-  cat > "$LA/org.nint.presta-vigia.plist" <<P
+  cat > "$DATA/org.nint.presta-vigia.plist.nuevo" <<P
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -146,8 +146,7 @@ P
 </dict></plist>
 P
   # Firmante del comité cada 4 minutos (0.7.1), aparte del ciclo; si la llave no está en el comité no hace nada.
-  FP="$LA/org.nint.firmante.plist"; FN="$DATA/org.nint.firmante.plist.nuevo"
-  cat > "$FN" <<P
+  cat > "$DATA/org.nint.firmante.plist.nuevo" <<P
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -159,13 +158,32 @@ P
   <key>StandardErrorPath</key><string>$DATA/datos/firmante-tarea.log</string>
 </dict></plist>
 P
-  # Si ya está puesta igual, no se recarga: cortaría una firma a medias.
-  if cmp -s "$FN" "$FP" && launchctl print "$U/org.nint.firmante" >/dev/null 2>&1; then rm -f "$FN"
-  else mv "$FN" "$FP"; launchctl bootout "$U/org.nint.firmante" 2>/dev/null; launchctl bootstrap "$U" "$FP"; fi
-  for l in motor nodo presta-vigia; do [ -f "$LA/org.nint.$l.plist" ] || continue
-    # Desde la actualización automática, la tarea del ciclo es la que está corriendo: no se recarga.
-    [ "$l" = nodo ] && [ -n "${NINT_DESDE_CICLO:-}" ] && continue
-    launchctl bootout "$U/org.nint.$l" 2>/dev/null; launchctl bootstrap "$U" "$LA/org.nint.$l.plist"; done
+  # Una tarea que ya está puesta igual no se recarga: cortaría lo que esté haciendo (una firma, una auditoría, el
+  # modelo cargado) cada vez que se abre la ventana. launchctl bootout vuelve antes de que la tarea vieja termine de
+  # cerrarse y entonces bootstrap falla: se espera a que desaparezca y se reintenta (visto el 24 dic: el motor se
+  # quedó sin su tarea al reabrirse la ventana tras actualizar).
+  cargada() { launchctl print "$U/org.nint.$1" >/dev/null 2>&1; }
+  poner_tarea() {
+    local l="$1" n="$DATA/org.nint.$1.plist.nuevo" p="$LA/org.nint.$1.plist" i igual=""
+    [ -f "$n" ] || return 0
+    cmp -s "$n" "$p" && igual=1
+    mv -f "$n" "$p"
+    # Desde la actualización automática, la tarea del ciclo es la que está corriendo: si cambió, se recarga al
+    # abrir la app la próxima vez.
+    if [ "$l" = nodo ] && [ -n "${NINT_DESDE_CICLO:-}" ]; then [ -n "$igual" ] || touch "$DATA/recargar-nodo"; return 0; fi
+    if [ -n "$igual" ] && cargada "$l" && ! { [ "$l" = nodo ] && [ -f "$DATA/recargar-nodo" ]; }; then return 0; fi
+    launchctl bootout "$U/org.nint.$l" 2>/dev/null
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do cargada "$l" || break; sleep 1; done
+    # Motor que lanzó ciclo.sh por su cuenta porque faltaba la tarea: ocuparía el puerto de la tarea nueva.
+    [ "$l" = motor ] && pkill -U "$(id -u)" -f "^$R/motor/ollama serve" 2>/dev/null
+    for i in 1 2 3 4 5; do launchctl bootstrap "$U" "$p" 2>/dev/null; cargada "$l" && break; sleep 1; done
+    if cargada "$l"; then [ "$l" = nodo ] && rm -f "$DATA/recargar-nodo"
+    else echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) no se pudo cargar la tarea org.nint.$l" >> "$DATA/datos/ciclo.log"; fi
+    return 0
+  }
+  for l in firmante motor nodo presta-vigia; do poner_tarea "$l"; done
+  # Al abrir la app, el ciclo empieza ya si no hay uno en marcha (sin -k: si lo hay, no se corta).
+  [ -n "${NINT_DESDE_CICLO:-}" ] || launchctl kickstart "$U/org.nint.nodo" >/dev/null 2>&1
 fi
 # Votaciones abiertas: elegir una, votar Sí o No; o que vote quien te invitó (tu voto directo cuenta primero).
 votar() {

@@ -67,7 +67,8 @@ class Reglas(unittest.TestCase):
 
     def decide(self, votos, epoca=1, ya=()):
         cola = [k for k in "abcdef" if k not in ya]
-        return nc.decidir([{"clave_publica": k, "resultado": r} for k, r in votos.items()], list(ya), epoca, 1,
+        return nc.decidir([{"clave_publica": k, **({"resultado": "RECHAZADA", "leve": True} if r == "leve" else {"resultado": r})}
+                           for k, r in votos.items()], list(ya), epoca, 1,
                           lambda y: next((k for k in cola if k not in y), None))
 
     def test_una_basta_y_solo_se_repite_si_no_hay_acuerdo(self):
@@ -78,6 +79,15 @@ class Reglas(unittest.TestCase):
         self.assertEqual(self.decide({"a": "RECHAZADA", "b": "ACEPTADA"})[:2], ("pendiente", ["a", "b", "c"]))
         self.assertEqual(self.decide({"a": "RECHAZADA", "b": "ACEPTADA", "c": "ACEPTADA"})[0], "valida")
         self.assertEqual(self.decide({"a": "DISPUTA"})[:2], ("pendiente", ["a", "b"]))
+
+    def test_un_rechazo_leve_de_otra_clase_llama_a_otro_y_una_aceptacion_basta(self):
+        A, Z = "ACEPTADA", "RECHAZADA"
+        self.assertEqual(self.decide({"a": "leve"})[:2], ("pendiente", ["a", "b"]))   # opinó: se llama a otro en el momento
+        self.assertEqual(self.decide({"a": "leve", "b": A}), ("valida", ["a", "b"], []))
+        self.assertEqual(self.decide({"a": "leve", "e": A})[0], "pendiente")          # la aceptación de un no sorteado no lo anula
+        self.assertEqual(self.decide({"a": "leve", "b": "leve"})[0], "mala")          # dos dueños miden lo mismo: ya no es ruido
+        self.assertEqual(self.decide({"a": "leve", "b": "leve", "c": A}, ya=("a", "b", "c"))[0], "pendiente")
+        self.assertEqual(self.decide({"a": "leve", "b": Z, "c": A}, ya=("a", "b", "c"))[0], "pendiente")
 
     def test_quien_no_fue_sorteado_no_decide(self):
         self.assertEqual(self.decide({"e": "ACEPTADA", "f": "ACEPTADA"}), ("pendiente", ["a"], []))
@@ -268,7 +278,8 @@ class Nodo(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             self.assertFalse(self.nodo(Path(t), False).con_sorteo())
 
-    def test_en_un_nodo_lento_las_que_no_cupieron_van_al_final(self):
+    def test_primero_lo_pagado_y_las_sorteadas_con_tope(self):
+        """25 dic (PR 180): las pruebas pagadas van antes; lo sorteado que no cupo en el tope se hace antes de volver a los lotes."""
         from unittest import mock
         import time
         import test_primero_lo_pagado as tp
@@ -281,11 +292,13 @@ class Nodo(unittest.TestCase):
             for f in ("usar_ollama_propio", "preparar_motor", "evolucionar_motor", "guardar_estado"):
                 setattr(n, f, lambda *a: None)
             n.modelos_listos, n.votar_escaladas, n.es_lento = (lambda: []), (lambda *a: 0), (lambda clave: True)
-            n.verificar_ajenas = lambda c, m, cuantas, ov, cl, solo=False: pasos.append((cuantas, solo, round(n.hasta - time.time()))) or 0
-            n.generar_propias = lambda *a: pasos.append(("gen", round(n.hasta - time.time()), n.hasta_lotes)) or 0
+            n.verificar_ajenas = lambda c, m, cuantas, ov, cl, solo_pendientes=False: pasos.append((cuantas, solo_pendientes, round(n.hasta - time.time()))) or 0
+            n.generador = lambda: object()
+            n.generar_propias = lambda *a, solo_pruebas=False: pasos.append(("pagadas" if solo_pruebas else "gen", round(n.hasta - time.time()))) or 0
             with mock.patch.object(nn, "cargar_clave", return_value=None), mock.patch.object(nn, "clase_hardware", return_value="c"):
                 self.assertNotIn("error", n.ciclo())
-        self.assertEqual(pasos, [(10**6, True, 250), (1, False, 250), ("gen", 1000, None), (10**6, True, 1000)])   # sin tope para los lotes
+        self.assertEqual(pasos, [("pagadas", 1000), (10**6, True, 250), (1, False, 250), ("gen", 1000), (10**6, True, 1000),
+                                 ("gen", 1000), (10**6, True, 1000)])
 
 
 if __name__ == "__main__":

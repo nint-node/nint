@@ -102,14 +102,17 @@ def otro_revisor(rid: str, faro: str, ya: list, autor: str, capaces, estado: dic
 
 def decidir(vs: list, ya: list, epoca: int, entro: int, sortear) -> tuple:
     """ya: claves sorteadas hasta ahora; sortear(ya) da la siguiente (o None). El sorteo de cada una queda fijado cuando sale.
-    -> ("valida" | "mala" | "pendiente", todas las sorteadas, quienes rechazan)."""
+    -> ("valida" | "mala" | "pendiente", todas las sorteadas, quienes rechazan).
+    "leve" (red.json "improbable_cruzado_no_opina"): rechazo de otra clase por una distancia que puede ser ruido del equipo. Quien
+    lo da opinó, pero no decide, salvo que haya más sorteados con rechazo leve que con aceptación."""
     voto, ya = {}, list(ya)
     for v in vs:
         k, x = v["clave_publica"], v.get("resultado")
         # el mismo nodo con dos resultados distintos a la vez: cuenta el peor
-        voto[k] = max(voto.get(k, "A"), {"ACEPTADA": "A", "RECHAZADA": "Z"}.get(x, "D"))
+        voto[k] = max(voto.get(k, "A"), "L" if v.get("leve") else {"ACEPTADA": "A", "RECHAZADA": "Z"}.get(x, "D"))
     while True:
-        si, contra = sum(voto.get(k) == "A" for k in ya), [k for k in ya if voto.get(k) == "Z"]
+        si, leves = sum(voto.get(k) == "A" for k in ya), sum(voto.get(k) == "L" for k in ya)
+        contra = [k for k in ya if voto.get(k) in (("Z", "L") if leves > si else ("Z",))]
         if si > len(contra):
             return "valida", ya, []
         if len(contra) >= si + 2:

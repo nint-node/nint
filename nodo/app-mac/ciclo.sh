@@ -103,11 +103,18 @@ if [ -f "$DATA/datos/trasladado.json" ]; then log "este nodo funciona ahora en o
 # «Ya tengo un nodo» (0.7.2): hasta que llegue su llave por copia o código, no se trabaja ni se crea otra.
 [ -f "$DATA/datos/clave.pem" ] || { log "esperando la llave del nodo (Detalles → Copia y traspaso)"; exit 0; }
 
+# El registro del motor crece sin fin (1,25 GB visto en un Mac el 24 dic): pasados 20 MB queda solo el último MB.
+# Ollama lo tiene abierto en modo añadir, así que se vacía sin cambiar el fichero.
+ML="$DATA/datos/motor.log"
+if [ -f "$ML" ] && [ "$(wc -c < "$ML")" -gt 20000000 ]; then tail -c 1000000 "$ML" > "$ML.1"; : > "$ML"; fi
+
 # 2. Motor: si no responde, se relanza; modelo de la red descargado si falta.
 # (Variante llama.cpp: no hay Ollama; nint_nodo.py arranca llama-server y baja el modelo él mismo.)
 if [ -f "$R/motor_local" ]; then :
 elif ! curl -fsS "$OL/api/version" >/dev/null 2>&1; then
-  launchctl kickstart -k "gui/$(id -u)/org.nint.motor" 2>/dev/null || (nohup "$R/motor/ollama" serve >> "$DATA/datos/motor.log" 2>&1 &)
+  # Sin tarea cargada se vuelve a poner; solo si tampoco se puede, se lanza el motor suelto.
+  launchctl kickstart -k "gui/$(id -u)/org.nint.motor" 2>/dev/null \
+    || launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/org.nint.motor.plist" 2>/dev/null || (nohup "$R/motor/ollama" serve >> "$DATA/datos/motor.log" 2>&1 &)
   for _ in $(seq 1 30); do curl -fsS "$OL/api/version" >/dev/null 2>&1 && break; sleep 2; done
 fi
 [ -f "$R/motor_local" ] || for m in $("$PY" -c 'import json,sys; g=round(int(sys.argv[2])/1024**3); [print(x["nombre"]) for x in json.load(open(sys.argv[1]))["modelos"] if g >= float(x.get("min_ram_gb") or 0)]' "$C/modelos.json" "$(sysctl -n hw.memsize)"); do
@@ -158,4 +165,11 @@ for x in d.get("votaciones") or []:
     vistas.append(x.get("id")); (data / "abrir-votar").touch()
 p.write_text(json.dumps(vistas[-200:]))
 ' "$DATA" "$IDI" || true
+fi
+
+# 7. «Trabajo máximo» (Ajustes; "trabajo_maximo" en nodo.json): una ronda tras otra, sin esperar al turno de los 20
+# minutos. Empieza este mismo guion desde el principio, así que la pausa, la batería y las versiones nuevas se miran en
+# cada ronda. Una ronda de menos de 5 minutos (sin red, sin trabajo) no encadena: espera su turno como siempre.
+if [ "$SECONDS" -ge "${NINT_RONDA_MIN:-300}" ] && grep -Eq '"trabajo_maximo": *true' "$DATA/nodo.json" 2>/dev/null; then
+  sleep "${NINT_RONDA_PAUSA:-60}"; exec /bin/bash "$R/ciclo.sh"
 fi
