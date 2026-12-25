@@ -8,7 +8,7 @@ Tres paredes, una dentro de otra:
    no hay ninguna llamada con la que pedir un fichero, una conexión, la hora o un número al azar. Se comprueba al cargar.
    Lo ejecuta wasmtime en modo intérprete: no genera código de procesador, así que no pide permisos especiales en ningún sistema.
 3. wasmtime corre en un proceso aparte que, ya cargado, renuncia a abrir ficheros, conexiones y programas (Linux: seccomp;
-   Mac: sandbox). Si el sistema no lo permite, o al probarlo algo se abre, la caja no arranca. En Windows aún no hay: no arranca.
+   Mac: sandbox; Windows: nint_caja_win). Si el sistema no lo permite, o al probarlo algo se abre, la caja no arranca.
 
 Repetible: el reloj de dentro es el número de instrucciones. Con las mismas órdenes sale lo mismo, byte a byte, en cualquier
 equipo; así otro nodo comprueba lo que pasó (rehacer). El tiempo de fuera nunca decide un resultado: solo da CajaNoOpina.
@@ -31,6 +31,11 @@ import threading
 import time
 import zlib
 
+WIN = sys.platform == "win32"
+if WIN:
+    import winreg
+
+    import nint_caja_win
 AQUI = Path(__file__).resolve().parent
 WASMTIME = "51.0.0"
 HUELLAS = {   # las de caja/maquina/construir.sh
@@ -186,7 +191,7 @@ def _se_abre_algo() -> str:
         os.listdir("/")
 
     def escribir():
-        p = f"/tmp/nint-caja-{os.getpid()}"
+        p = os.path.join(os.environ.get("TEMP", "C:\\") if WIN else "/tmp", f"nint-caja-{os.getpid()}")
         os.close(os.open(p, os.O_WRONLY | os.O_CREAT, 0o600))
         os.unlink(p)
 
@@ -204,11 +209,24 @@ def _se_abre_algo() -> str:
                 pass   # llegó a salir
 
     def programa():
+        if WIN:
+            subprocess.Popen([sys.executable, "-c", ""], stdin=0, stdout=1, stderr=2).wait()
+            return
         p = os.fork()
         if p == 0:
             os._exit(0)
         os.waitpid(p, 0)
-    for f in (fichero, carpeta, escribir, red, conectar, programa):
+
+    def proceso():
+        if not WIN:
+            raise OSError   # Linux y Mac: test_caja, con una señal
+        nint_caja_win.abre_otro(os.getppid())
+
+    def registro():
+        if not WIN:
+            raise OSError
+        winreg.CloseKey(winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Software"))
+    for f in (fichero, carpeta, escribir, red, conectar, programa, proceso, registro):
         try:
             f()
         except OSError:
@@ -219,8 +237,21 @@ def _se_abre_algo() -> str:
 
 def encerrar():
     """Encierra ESTE proceso para siempre."""
-    import resource
     import socket  # noqa: F401  (cargado antes: después no se puede abrir ni un módulo)
+    if WIN:
+        try:
+            nint_caja_win.soltar()   # el tope de memoria ya lo puso quien lo lanzó
+        except OSError as ex:
+            raise CajaNoDisponible(f"este Windows no deja encerrar el proceso: {ex}")
+    else:
+        _encerrar_unix()
+    abierto = _se_abre_algo()
+    if abierto:
+        raise CajaNoDisponible(f"el encierro deja pasar: {abierto}")
+
+
+def _encerrar_unix():
+    import resource
     for que, n in ((resource.RLIMIT_CORE, 0), (resource.RLIMIT_FSIZE, 0), (resource.RLIMIT_AS, MEMORIA)):
         try:
             duro = resource.getrlimit(que)[1]
@@ -234,10 +265,7 @@ def encerrar():
     elif sys.platform == "darwin":
         _seatbelt()
     else:
-        raise CajaNoDisponible("en este sistema aún no hay encierro")
-    abierto = _se_abre_algo()
-    if abierto:
-        raise CajaNoDisponible(f"el encierro deja pasar: {abierto}")
+        raise CajaNoDisponible("en este sistema no hay encierro")
 
 
 def _exacto(f, n: int) -> bytes:
@@ -252,7 +280,8 @@ def _proceso_aparte(carpeta: str):
     instrucciones) + datos. Tipo 0: la huella de toda la memoria."""
     ent, sal = sys.stdin.buffer, sys.stdout.buffer
     try:
-        os.nice(10)
+        if not WIN:
+            os.nice(10)
         m = Motor(_comprobado("maquina.wasm", Path(carpeta)), zlib.decompress(_comprobado("arranque.bin.z", Path(carpeta))))
         encerrar()
         aviso = b""
@@ -286,8 +315,8 @@ def disponible(cfg: dict, carpeta: Path = AQUI / "caja") -> str:
     """'' si este nodo puede abrir la caja; si no, por qué. No la abre."""
     if type(cfg.get("explorador")) is not int or cfg["explorador"] < NIVEL:
         return "el dueño no ha elegido el nivel 3 del Modo explorador"
-    if sys.platform != "darwin" and not sys.platform.startswith("linux"):
-        return "en este sistema aún no hay encierro"
+    if not WIN and sys.platform != "darwin" and not sys.platform.startswith("linux"):
+        return "en este sistema no hay encierro"
     try:
         import wasmtime  # noqa: F401
         from importlib.metadata import PackageNotFoundError, version
@@ -312,6 +341,12 @@ def libre_gb():
             for lin in Path("/proc/meminfo").read_text().splitlines():
                 if lin.startswith("MemAvailable:"):
                     return int(lin.split()[1]) / 2 ** 20
+        if WIN:
+            class Estado(ctypes.Structure):   # MEMORYSTATUSEX
+                _fields_ = [("largo", ctypes.c_ulong), ("carga", ctypes.c_ulong)] + [(n, ctypes.c_ulonglong) for n in ("t", "a", "tp", "ap", "tv", "av", "ae")]
+            e = Estado(largo=ctypes.sizeof(Estado))
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(e)) and e.t:
+                return e.a / 2 ** 30
         if sys.platform == "darwin":   # lo mismo que enseña memory_pressure: tanto por ciento libre
             libc = ctypes.CDLL(None)
 
@@ -340,15 +375,24 @@ class Caja:
     def __init__(self, carpeta: Path = AQUI / "caja", pared: float = PARED_S):
         self.registro, self.rota, self.pared, self.instrucciones = [], False, pared, 0
         # sin variables del dueño; -I: no lee módulos de la carpeta actual ni de PYTHONPATH
-        env = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "SYSTEMROOT")}
+        env = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "SYSTEMROOT", "TEMP")}
         extra = ["-X", "utf8"]
         rutas = json.dumps([p for p in sys.path if p])
         guion = ("import sys,json;sys.path[:0]=[p for p in json.loads(sys.argv[1]) if p not in sys.path];"
                  "import nint_caja;nint_caja._proceso_aparte(sys.argv[2])")
         if str(AQUI) not in sys.path:
             rutas = json.dumps([str(AQUI), *json.loads(rutas)])
-        self.p = subprocess.Popen([sys.executable, "-I", *extra, "-c", guion, rutas, str(Path(carpeta).resolve())], cwd="/",
-                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, close_fds=True)
+        # en Windows, el de un entorno virtual solo lanza el de verdad, y aquí no puede lanzar nada
+        orden = [getattr(sys, "_base_executable", None) or sys.executable if WIN else sys.executable, "-I", *extra, "-c", guion, rutas,
+                 str(Path(carpeta).resolve())]
+        if WIN:
+            try:
+                self.p = nint_caja_win.lanzar(orden, env, MEMORIA)
+            except OSError as ex:
+                raise CajaNoDisponible(f"este Windows no deja lanzar el proceso aparte: {ex}")
+        else:
+            self.p = subprocess.Popen(orden, cwd="/", stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
+                                      close_fds=True)
         try:
             n, = struct.unpack("<I", self._leer(4))
             aviso = self._leer(min(n, 4096)).decode("utf-8", "replace")

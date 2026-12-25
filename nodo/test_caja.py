@@ -162,6 +162,7 @@ class Paredes(unittest.TestCase):
             r.append((m.pedir(1, 1000, 5, 0, b"ls -lR /srv /etc | sha256sum; ps; echo 'scale=30;4*a(1)' | bc -l"), m.memoria()))
         self.assertEqual(r[0], r[1])
 
+    @unittest.skipIf(C.WIN, "Windows tiene la suya")
     def test_el_encierro_cierra(self):
         """Con un programa del dueño escuchando en un conector local, como hacen muchos: tampoco se le puede hablar."""
         import socket
@@ -181,6 +182,37 @@ class Paredes(unittest.TestCase):
         self.assertEqual(s.stdout.split("\n")[0], "abierto: []", s.stderr)
         if sys.platform.startswith("linux"):
             self.assertIn("con tope", s.stdout)
+
+    @unittest.skipUnless(C.WIN, "solo Windows")
+    def test_el_encierro_cierra_en_windows(self):
+        import socket
+        import nint_caja_win as V
+        guion = (
+            "import sys;sys.path[:0]=[p for p in sys.argv[2:] if p]\n"
+            "import nint_caja as C,nint_caja_win as V,ctypes,mmap,os,signal,socket as s,subprocess,winreg\n"
+            "antes=C._se_abre_algo()\nC.encerrar()\n"
+            "def local():\n    c=s.socket(); c.connect(('127.0.0.1',int(sys.argv[1])))\n"
+            "f={'algo':lambda:1/bool(C._se_abre_algo()),'local':local,'nodo':lambda:V.abre_otro(os.getppid()),"
+            "'matar':lambda:os.kill(os.getppid(),signal.SIGTERM),'programa':lambda:os.startfile('notepad.exe'),"
+            "'ejecutable':lambda:V._si(ctypes.windll.kernel32.VirtualAlloc(None,4096,0x3000,0x40),'x'),"
+            "'recuperar':lambda:V._permisos(),'biblioteca':lambda:ctypes.WinDLL('winhttp.dll')}\n"
+            "r=[]\nfor n,g in f.items():\n    try: g()\n    except (OSError,ZeroDivisionError): continue\n    r.append(n)\n"
+            "try: x=bytearray(2<<30); t='SIN TOPE'\nexcept MemoryError: t='con tope'\n"
+            "sys.stdout.write(repr((antes,r,t))); sys.stdout.flush()\n")
+        with socket.socket() as oye:
+            oye.bind(("127.0.0.1", 0))
+            oye.listen()
+            p = V.lanzar([sys._base_executable, "-I", "-c", guion, str(oye.getsockname()[1]), str(C.AQUI), *sys.path],
+                         {k: v for k, v in os.environ.items() if k in ("SYSTEMROOT", "TEMP")}, C.MEMORIA)
+            s = p.stdout.read().decode()
+            p.wait()
+        self.assertEqual(s, "('fichero', [], 'con tope')")
+
+    @unittest.skipUnless(C.WIN, "solo Windows")
+    def test_un_proceso_normal_no_vale_en_windows(self):
+        s = subprocess.run([sys.executable, "-c", "import nint_caja as C\ntry: C.encerrar()\nexcept C.CajaNoDisponible as e: print(e)"],
+                           cwd=C.AQUI, capture_output=True, text=True)
+        self.assertIn("deja pasar", s.stdout, s.stderr)
 
     def test_piezas_cambiadas(self):
         with tempfile.TemporaryDirectory() as d:
@@ -314,12 +346,9 @@ class SinCaja(unittest.TestCase):
     def test_memoria_del_dueno(self):
         import unittest.mock as mock
         libre = C.libre_gb()
-        if sys.platform == "win32":
-            self.assertIsNone(libre)
-        else:
-            total = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2 ** 30
-            print(f"\n{libre:.1f} GB libres de {total:.1f}", file=sys.stderr)
-            self.assertTrue(0 < libre <= total + 0.1)
+        total = 64 if C.WIN else os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2 ** 30
+        print(f"\n{libre:.1f} GB libres de {total:.1f}", file=sys.stderr)
+        self.assertTrue(0 < libre <= total + 0.1)
         for l, falta, si in ((2.4, C.CAJA_GB, True), (2.2, C.CAJA_GB, False), (6, 3.5, True), (None, 0, False)):
             with mock.patch.object(C, "libre_gb", lambda l=l: l):
                 self.assertEqual(C.cabe(falta), si)
