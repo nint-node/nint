@@ -78,6 +78,7 @@ class TopeRevisionInicial(unittest.TestCase):
             self.assertEqual(topes[0], (2, esperado))     # revisión inicial: 1000/4 en un nodo lento
             self.assertEqual(topes[1], ("gen", 1000))     # las pruebas tienen el ciclo entero
             self.assertEqual(topes[2][0], 10 ** 6)        # lo que quede, más revisiones
+            self.assertEqual(round(n.hasta_lotes - n.hasta + 1000), 600)   # lotes hasta el 60 % del ciclo
 
 
 class EsLento(unittest.TestCase):
@@ -95,3 +96,15 @@ class EsLento(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TiempoParaRevisar(unittest.TestCase):
+    def test_lotes_paran_en_su_fraccion(self):
+        n = nodo()
+        n.hasta = time.time() + 100
+        n.hasta_lotes = time.time() - 1
+        self.assertTrue(n.sin_tiempo_lotes())
+        self.assertFalse(n.sin_tiempo())   # queda ciclo para revisar
+        self.assertEqual(n.generar_lote(None, {"nombre": "a"}, "v", "c", prioridad=True), 0)
+        n.hasta_lotes = None
+        self.assertFalse(n.sin_tiempo_lotes())

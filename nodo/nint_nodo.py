@@ -1060,6 +1060,13 @@ class Nodo:
 
     hasta = None
 
+    hasta_lotes = None
+
+    def sin_tiempo_lotes(self) -> bool:
+        """25 dic: los lotes dirigidos no se comen todo el ciclo: a partir de fraccion_lotes del ciclo se deja el resto para
+        revisar (las pendientes de la red van primero, también las de lotes, que se quedaban sin nadie que las revisara)."""
+        return self.sin_tiempo() or (self.hasta_lotes is not None and time.time() >= self.hasta_lotes)
+
     def sin_tiempo(self) -> bool:
         """En trabajo continuo, se acabó el tiempo de este ciclo (el siguiente sigue donde quedó)."""
         return self.hasta is not None and time.time() >= self.hasta
@@ -1165,7 +1172,7 @@ class Nodo:
         n = int(self.cfg.get("lote_por_ciclo", nl.POR_CICLO))
         if n <= 0:
             return 0
-        if self.memoria_corta() or self.sin_tiempo():
+        if self.memoria_corta() or self.sin_tiempo_lotes():
             return 0
         if prioridad:   # un lote con "prioridad" va primero y sin tope por ciclo (solo el tiempo del ciclo y la memoria)
             n = 10**6
@@ -1180,7 +1187,7 @@ class Nodo:
                 pend = nl.pendientes(m["nombre"], publica(clave), hechos)
         pend = [x for x in pend if bool(x[0].get("prioridad")) == prioridad]
         for lote, caso in pend[:n]:
-            if self.memoria_corta() or self.sin_tiempo():
+            if self.memoria_corta() or self.sin_tiempo_lotes():
                 break
             t0 = time.time()
             prompt, turnos = caso["prompt"], None
@@ -1601,6 +1608,8 @@ class Nodo:
             # "continuo": false vuelve al número fijo de por_ciclo.
             continuo = bool(self.cfg.get("continuo", True))
             self.hasta = time.time() + int(self.cfg.get("segundos_ciclo", 1080)) if continuo else None
+            self.hasta_lotes = (time.time() + float(self.cfg.get("fraccion_lotes", 0.6)) * int(self.cfg.get("segundos_ciclo", 1080))
+                                if continuo else None)
             # 24 dic: en un nodo lento, la ronda de revisiones del principio con tope de tiempo (un cuarto del ciclo): dos
             # revisiones del 4B se comían el ciclo entero antes de las pruebas pagadas. Lo que quede se revisa al final.
             hasta = self.hasta
