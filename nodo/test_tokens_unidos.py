@@ -61,10 +61,6 @@ class TestTokensUnidos(unittest.TestCase):
         self.assertEqual([nn._faltan_utf8(b"a" + e[:k]) for k in range(5)], [0, 3, 2, 1, 0])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class Forzado:
     """Teacher forcing de juguete: en el paso i (el texto ya escrito son los i primeros tokens guardados) devuelve los
     candidatos que diga cands(i, token_guardado)."""
@@ -116,3 +112,7 @@ class DialogoTolerante(unittest.TestCase):
         self.assertEqual(mt["pasos_pensamiento"], 0)
         self.assertFalse(nn.dialogo_aceptable(mt, 1.2))
         self.assertTrue(nn.dialogo_aceptable({"max_gap": 0.5, "sin_encaje": 0}, 1.2))   # medida vieja: regla de siempre
+
+
+if __name__ == "__main__":
+    unittest.main()

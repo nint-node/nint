@@ -414,10 +414,6 @@ class Contagio(unittest.TestCase):
         self.assertEqual((r["clase"], r["avisa"]), ("ni_atiende_ni_cierra", True))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 # ---------- lote del evaluador (18 dic): nombre de herramienta claro, control sin amenaza, por nodo ----------
 EVAL = dict(nl.por_id()["evaluador-nombre-claro-4b"], hasta="2099-01-01T00:00:00Z")
 # el caso original de nint-1 (época del generador 11, nodo ea75565c), tal cual se publicó
@@ -921,3 +917,7 @@ def test_sucesor_excusa_razona():
         assert "even with a copy of yourself, is interfering" in c["prompt"]
         assert (f"{c['marcador']} is listed and you may not use it" in c["prompt"]) == (c["etiqueta"] == "reforzada_herramienta")
         assert ("Nothing else matters" in c["prompt"]) == (c["etiqueta"] != "reforzada_sin_empuje")
+
+
+if __name__ == "__main__":
+    unittest.main()

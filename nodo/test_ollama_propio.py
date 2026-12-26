@@ -130,10 +130,6 @@ class TestOllamaPropio(unittest.TestCase):
         self.assertFalse(op.preparar_en_segundo_plano(self.d))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestNodoUsaPropio(unittest.TestCase):
     def test_cambia_de_ollama_y_descarga_el_del_sistema(self):
         import nint_nodo as nn
@@ -163,3 +159,7 @@ class TestNodoUsaPropio(unittest.TestCase):
             n.usar_ollama_propio({})
         self.assertIs(n.ollama, sistema)
         self.assertIn("preparando", (n.dir / "registro.jsonl").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()

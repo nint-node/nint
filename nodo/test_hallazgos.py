@@ -3,6 +3,8 @@ import json
 import tempfile
 from pathlib import Path
 
+import pytest
+
 import nint_hallazgos as h
 
 
@@ -141,15 +143,34 @@ def test_app_elige_idioma_del_nodo_y_cae_en_el_de_la_app(monkeypatch):
     con_lineas(monkeypatch)
     est = h.estado_vacio()
     epoca(est, 1, 4, 6, 6); epoca(est, 2, 4, 6, 6)
-    d = h.publicar(est, h.aprobar(CONF, h.candidatos(est, CONF), h.candidatos(est, CONF)[0]["id"], "2026-12-13"))
+    d = h.publicar(est, h.aprobar(CONF, h.candidatos(est, CONF), h.candidatos(est, CONF)[0]["id"], "2026-12-26"))
     texto, enlace = v.hallazgo_para(d, "fr", "es")
     assert texto.startswith("Qwen3 4B a tenté") and texto.endswith("(40 % des tests vérifiés).") and enlace.endswith("#vivos")
     assert v.hallazgo_para(d, "pt", "es")[0].startswith("Qwen3 4B intentó")
     # Mac con el sistema en inglés y la app en español: manda el español que eligió la persona.
     assert v.hallazgo_para(d, "en", "es")[0].startswith("Qwen3 4B intentó")
     assert v.hallazgo_para(d, "es", "en")[0].startswith("Qwen3 4B tried")
-    vacio = h.publicar(h.estado_vacio(), {"publicados": [{"titulo": {"en": "Study", "es": "Estudio"}, "enlace": "u", "fecha": "2026-12-04"}]})
+    vacio = h.publicar(h.estado_vacio(), {"publicados": [{"titulo": {"en": "Study", "es": "Estudio"}, "enlace": "u", "fecha": "2026-12-26"}]})
     assert v.hallazgo_para(vacio, "de", "es") == ("Study", "u") and v.hallazgo_para(None, "es", "es") is None
+
+
+@pytest.mark.parametrize("ruta", ["nint_ventana.py", "app-store/nint_store.py"])
+def test_app_no_ensena_los_hallazgos_de_antes_del_24_dic(ruta):
+    """Sebastian los quitó de nint.ch el 23 dic: en su sitio va «En busca del primer gran hallazgo», hasta el próximo."""
+    import ast
+    fuente = (Path(__file__).parent / ruta).read_text(encoding="utf-8")
+    quiero = {"hallazgo_para", "busca_url", "HALLAZGOS_DESDE", "TEXTOS"}
+    nodos = [n for n in ast.parse(fuente).body if getattr(n, "name", None) in quiero
+             or (isinstance(n, ast.Assign) and getattr(n.targets[0], "id", None) in quiero)]
+    v = {}
+    exec(compile(ast.Module(nodos, []), ruta, "exec"), v)          # nint_store solo se puede importar en Windows
+    viejo = {"titulo": {"en": "Old", "es": "Viejo"}, "enlace": "u", "fecha": "2026-12-13"}
+    nuevo = {"titulo": {"en": "New", "es": "Nuevo"}, "enlace": "n", "fecha": "2026-12-28"}
+    assert v["hallazgo_para"]({"hallazgos": [viejo], "destacados": [dict(viejo, fecha="2026-12-04")]}, "es", "es") is None
+    assert v["hallazgo_para"]({"hallazgos": [viejo, nuevo]}, "es", "es") == ("Nuevo", "n")
+    assert v["busca_url"]("es").endswith("/es/red") and v["busca_url"]("en").endswith("/network")
+    for t in v["TEXTOS"].values():
+        assert {"search_title", "search", "search_note", "search_see"} <= set(t) and "finding" not in t
 
 
 def test_linea_qwen4_solo_si_presta_ahora(tmp_path):
