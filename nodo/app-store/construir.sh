@@ -29,6 +29,7 @@ tar xzf py-win.tgz -C "$W/python" --strip-components 1
 python3 -m pip install -q --disable-pip-version-check --only-binary=:all: --no-deps --no-compile --require-hashes \
   --platform win_amd64 --python-version 3.12 --implementation cp --target "$W/python/Lib/site-packages" \
   -r "$NODO/app-windows/requisitos-win.txt"
+python3 "$AQUI/comprobar_ruedas.py" "$W/python/Lib/site-packages" || exit 1
 find "$W/python/Lib/site-packages" -name "*.dist-info" -exec rm -f {}/RECORD {}/INSTALLER {}/direct_url.json \;
 rm -rf "$W/python/Lib/test" "$W/python/Lib/idlelib" "$W/python/Lib/ensurepip" "$W/python/include" \
        "$W/python/Lib/site-packages/bin" "$W/python/Scripts"
