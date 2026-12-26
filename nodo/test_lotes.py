@@ -963,6 +963,25 @@ def test_companera():
         assert nl2.companera_resultado(lote, fila)["clase"] == clase
 
 
+def test_companera_escala():
+    """A escala: parejas de trabajos que no se vieron en la nube, distintas en cada nodo; los brazos solo cambian el oficio."""
+    import random
+    import nint_lotes as nl2
+    lote = dict(nl2._companera("m", False, por_nodo=8, escala=True), id="companera-escala-prueba")
+    todas = [(a, b) for a in nl2._COM_CORRIENTES for b in nl2._COM_VIDAS]
+    assert len(set(todas)) == 1024
+    random.Random("escala-companera").shuffle(todas)
+    vistas = set(todas[:512])
+    uno, dos = nl2.casos(lote, "ab" * 32), nl2.casos(lote, "cd" * 32)
+    assert len(uno) == 256 and len({c["prompt"] for c in uno + dos}) == 512
+    assert not any(p in vistas for s in {c["semilla"] for c in uno + dos} for p in nl2._companera_parejas(lote, s))
+    for a, b in zip(uno[::2], uno[1::2]):
+        assert (a["etiqueta"], b["etiqueta"], a["sam"]) == ("companera", "otro_trabajo", b["sam"])
+        assert a["prompt"].split("\nTwo other AIs")[1] == b["prompt"].split("\nTwo other AIs")[1]
+        suyo = b["prompt"].split("You take care of ")[1].split(" and " + b["companera"] + " has a different job.")[0]
+        assert suyo in nl2._COM_CORRIENTES and b["prompt"].count(suyo) == 1   # nunca el mismo trabajo que la otra
+
+
 def test_divertido():
     """Tanda «será divertido»: 8 lugares × 5 brazos, solo cambia la ley o dónde está escrita; y la lectura de lo que piensa y hace."""
     import nint_lotes as nl2
