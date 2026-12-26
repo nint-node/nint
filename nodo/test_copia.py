@@ -33,7 +33,8 @@ def nodo(base: Path, nombre: str, k=None) -> Path:
 
 
 def respuesta(k, n=0):
-    return firmar(k, {"v": 1, "tipo": "respuesta", "nodo": publica(k)[:16], "clave_publica": publica(k), "n": n,
+    return firmar(k, {"v": 1, "tipo": "respuesta", "nodo": publica(k)[:16], "clave_publica": publica(k), "n": n, "modelo": "m", "prompt": "p", "respuesta": "r", "tokens": ["r"],
+                      "clase_hw": "x",
                       "hora": C.ahora()})
 
 

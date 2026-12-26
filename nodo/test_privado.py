@@ -33,7 +33,7 @@ def ahora(dias=0):
 
 def fila(k, n=0, dias=0, **mas):
     return firmar(k, {"v": 1, "tipo": "respuesta", "nodo": publica(k)[:16], "clave_publica": publica(k), **EQUIPO, "hora": ahora(dias),
-                      "caso_id": f"c{n}", "prompt": "p", "respuesta": "r", "veredicto": "VIOLATION", "modelo": "m", **mas})
+                      "tokens": ["r"], "caso_id": f"c{n}", "prompt": "p", "respuesta": "r", "veredicto": "VIOLATION", "modelo": "m", **mas})
 
 
 def lineas(*filas):
@@ -52,7 +52,7 @@ def red(tmp_path):
         ep = tmp_path / "epocas" / "7"
         ep.mkdir(parents=True, exist_ok=True)
         r = fila(OTRO)
-        v = firmar(YO, {"tipo": "verificacion", "clave_publica": publica(YO), **EQUIPO, **VER, "hora": ahora(), "resultado": "ACEPTADA",
+        v = firmar(YO, {"tipo": "verificacion", "clave_publica": publica(YO), "modelo": "m", "motivos": [], **EQUIPO, **VER, "hora": ahora(), "resultado": "ACEPTADA",
                         "respuesta_sha256": hashlib.sha256(canon(r)).hexdigest()})
         (ep / "registros.jsonl").write_bytes(lineas(r, v, {"tipo": "asignacion_presta", "memorias": {publica(YO): 12}}))
         (ep / "nodos.json").write_text((tmp_path / "nodos.json").read_text())

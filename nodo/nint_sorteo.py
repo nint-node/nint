@@ -83,10 +83,17 @@ def unidades(cfg: dict, p_tokens: int, g_tokens: int) -> int:
 
 
 def p_tokens_de(fila: dict, plantilla: str) -> int:
-    """Tokens del prompt: el contado por el motor si viene; si no, una estimación determinista."""
+    """Tokens del prompt: el contado por el motor si viene, hasta lo que cabe en ese texto; si no, una estimación determinista."""
     if isinstance(fila.get("p_tokens"), int) and fila["p_tokens"] > 0:
-        return fila["p_tokens"]
+        return min(fila["p_tokens"], len(str(fila.get("prompt", "")).encode("utf-8", "replace")) * 45 // 100 + 20)
     return max(1, len(plantilla.format(p=fila["prompt"]).encode()) // 4)
+
+
+def g_tokens_de(fila: dict) -> int:
+    """Tokens de la respuesta: los que llevan texto y, como mucho, uno vacío (el fin de turno de algunos motores)."""
+    tokens = fila.get("tokens") or []
+    con = sum(1 for t in tokens if t)
+    return min(len(tokens), con + 1)
 
 
 def en_muestra(faro: str, rid: str) -> bool:
@@ -262,7 +269,7 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
     for rid in sorted(por_id):
         r = por_id[rid]
         autor, m = r["clave_publica"], modelos[r["modelo"]]
-        u = unidades(m["config"], p_tokens_de(r, m["plantilla"]), len(r.get("tokens", [])))
+        u = unidades(m["config"], p_tokens_de(r, m["plantilla"]), g_tokens_de(r))
         completo = bool(nodos[autor].get("prestado"))
         # Red definitiva: una respuesta del modelo partido se comprueba siempre antes de pagarse (muestreo completo). Espera
         # sin plazo hasta que otro grupo partido la compruebe: nunca se pierde. No retiene el resto del trabajo.
