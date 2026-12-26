@@ -1,7 +1,7 @@
 #!/bin/bash
 # NINT.app: lo que pasa al abrir la app. La primera vez prepara el nodo (clave propia que no sale de
 # este equipo, alta en la red) y deja dos tareas en segundo plano: el motor del modelo y el ciclo del
-# nodo cada 20 minutos. Las siguientes veces solo enseña el estado. No pide contraseñas ni datos.
+# nodo cada 30 minutos. Las siguientes veces solo enseña el estado. No pide contraseñas ni datos.
 set -u
 APP="$(cd "$(dirname "$0")/../.." && pwd)"
 R="$APP/Contents/Resources"
@@ -120,13 +120,14 @@ if [ -z "${NINT_SIN_PROGRAMAR:-}" ]; then
 </dict></plist>
 P
   fi
+  # Cada minuto pregunta si toca; ciclo.sh decide (un ciclo cada 30 minutos, de principio a principio).
   cat > "$DATA/org.nint.nodo.plist.nuevo" <<P
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>org.nint.nodo</string>
   <key>ProgramArguments</key><array><string>/usr/sbin/taskpolicy</string><string>-b</string><string>/bin/bash</string><string>$R/ciclo.sh</string></array>
-  <key>StartInterval</key><integer>1200</integer><key>RunAtLoad</key><true/>
+  <key>StartInterval</key><integer>60</integer><key>RunAtLoad</key><true/>
   <key>ProcessType</key><string>Background</string><key>LowPriorityIO</key><true/><key>Nice</key><integer>10</integer>
   <key>StandardOutPath</key><string>$DATA/datos/ciclo.log</string>
   <key>StandardErrorPath</key><string>$DATA/datos/ciclo.log</string>
@@ -183,7 +184,7 @@ P
   }
   for l in firmante motor nodo presta-vigia; do poner_tarea "$l"; done
   # Al abrir la app, el ciclo empieza ya si no hay uno en marcha (sin -k: si lo hay, no se corta).
-  [ -n "${NINT_DESDE_CICLO:-}" ] || launchctl kickstart "$U/org.nint.nodo" >/dev/null 2>&1
+  [ -n "${NINT_DESDE_CICLO:-}" ] || { touch "$DATA/ciclo-ya"; launchctl kickstart "$U/org.nint.nodo" >/dev/null 2>&1; }
 fi
 # Votaciones abiertas: elegir una, votar Sí o No; o que vote quien te invitó (tu voto directo cuenta primero).
 votar() {
@@ -247,7 +248,7 @@ else
   B="$(osascript -e "button returned of (display dialog \"$MSG\" with title \"NINT\" buttons {\"Más…\", \"$PB\", \"OK\"} default button 3)" 2>/dev/null)"
   case "$B" in
     Pausar) touch "$DATA/pausa"; aviso "NINT en pausa. Abre la app y pulsa «Reanudar» cuando quieras que vuelva a trabajar." ;;
-    Reanudar) rm -f "$DATA/pausa"; aviso "NINT vuelve a trabajar (en el próximo ciclo, como mucho en 20 minutos)." ;;
+    Reanudar) rm -f "$DATA/pausa"; touch "$DATA/ciclo-ya"; aviso "NINT vuelve a trabajar (en un minuto)." ;;
   esac
   if [ "$B" = "Más…" ]; then
     SE="Trabajar también con batería (por encima del 40 %)"; [ -f "$DATA/solo-enchufado" ] || SE="Trabajar solo enchufado"

@@ -33,6 +33,7 @@ HITOS = (5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000)
 HALLAZGOS_DESDE = "2026-12-24"         # la app solo enseña hallazgos publicados desde este día: los de antes son pequeños
                                        # y Sebastian los quitó de nint.ch el 23 dic (siguen en /v1/hallazgos)
 HALLAZGOS_CADA = 3600                 # s entre consultas (la lista cambia como mucho una vez por época)
+SIN_NADIE = 60                        # s con el ratón quieto para dejar quieta la animación
 _LCID = {0x09: "en", 0x0A: "es", 0x04: "zh", 0x0C: "fr", 0x07: "de", 0x01: "ar", 0x19: "ru", 0x39: "hi"}
 
 
@@ -981,7 +982,7 @@ def ventana(P):
             w["chip"].config(text="●  " + ct, estilo=E.estilo_chip(PANEL, cc))
         sub = T("sub_" + fase)
         if fase == "waiting":
-            ult = a_local(e.get("ultimo_ciclo"))
+            ult = a_local(e.get("turno") or e.get("ultimo_ciclo"))   # en Mac el turno va de principio a principio
             if conf_si("trabajo_maximo"):
                 ult = None                              # una ronda tras otra: no hay 20 minutos que contar
             faltan = int(((ult + dt.timedelta(seconds=P.CADA)) - dt.datetime.now().astimezone()).total_seconds() // 60) if ult else -1
@@ -1094,7 +1095,9 @@ def ventana(P):
 
     def latido():
         """Refresco de los datos una vez por segundo; entre medias, la animación del anillo (una luz lo recorre
-        mientras trabaja, el punto respira mientras espera). Minimizada o tapada, no se dibuja nada."""
+        mientras trabaja, el punto respira mientras espera). Minimizada, o sin nadie delante (ratón quieto un
+        minuto: también con la pantalla bloqueada), la animación se queda quieta: dibujarla sin parar costaba
+        un 12 % de un procesador en un Mac M1."""
         espera = 500
         try:
             ahora = time.time()
@@ -1106,8 +1109,14 @@ def ventana(P):
             st["ult_cuadro"] = ahora
             if visible and "w" in st:
                 gira, activo = fase in GIRA, fase not in PARADAS
-                st["w"]["heroe"].animar(color_fase(fase), gira, activo, paso)
-                espera = 50 if gira else 100 if activo else 500
+                raton = r.winfo_pointerxy()
+                if raton != st.get("raton"):
+                    st["raton"], st["raton_hora"] = raton, ahora
+                quieta = ahora - st["raton_hora"] > SIN_NADIE
+                if not quieta or fase != st.get("fase_dibujada") or st["w"] is not st.get("w_dibujada"):
+                    st["w"]["heroe"].animar(color_fase(fase), gira, activo, paso)
+                    st["fase_dibujada"], st["w_dibujada"] = fase, st["w"]
+                espera = 500 if quieta or not activo else 50 if gira else 200
         except Exception as exc:                        # la ventana no se cae por un dato raro
             P.log(f"ventana: {type(exc).__name__}: {exc}")
         r.after(espera, latido)

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Un ciclo del nodo de NINT.app (cada 20 minutos, baja prioridad): pone al día el código con el
+# Un ciclo del nodo de NINT.app (cada 30 minutos de principio a principio, baja prioridad): pone al día el código con el
 # buzón (solo si cada fichero coincide con su huella), comprueba el motor y el modelo, trae lo de los
 # demás nodos, verifica y genera, y sube lo propio.
 set -u
@@ -11,7 +11,17 @@ log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
 OL="http://127.0.0.1:11435"
 export OLLAMA_HOST=127.0.0.1:11435 OLLAMA_MODELS="$DATA/modelos"
 
-# 0. Cuándo no trabaja (como en Windows): en pausa desde la app, o con batería por debajo del 40 %
+# 0. Turno: un ciclo cada 30 minutos (38 con batería, el ritmo de antes), contados de principio a principio, para que al
+# dueño le quede descanso; el que quiera más tiene «Trabajo máximo». launchd cuenta su intervalo desde que el ciclo
+# ACABA (medido en un Mac el 25 dic: 18 min de trabajo + 20 de espera = uno cada 38), así que llama cada minuto y aquí se
+# mira si ya toca. «ciclo-ya» lo dejan la ventana (al abrirla, al reanudar) y «Trabajo máximo» para no esperar el turno.
+AHORA="$(date +%s)"; ULT="$(cat "$DATA/ciclo-inicio" 2>/dev/null)"
+case "$ULT" in ''|*[!0-9]*) ULT=0 ;; esac
+CADA=1800; pmset -g batt 2>/dev/null | grep -q "'Battery Power'" && CADA=2280
+if [ ! -f "$DATA/ciclo-ya" ] && [ "$AHORA" -ge "$ULT" ] && [ $((AHORA - ULT)) -lt "$CADA" ]; then exit 0; fi
+rm -f "$DATA/ciclo-ya"; echo "$AHORA" > "$DATA/ciclo-inicio"
+
+# 0a. Cuándo no trabaja (como en Windows): en pausa desde la app, o con batería por debajo del 40 %
 # (o con batería a secas si se eligió «solo enchufado»). Se apunta y se sigue en el siguiente ciclo.
 if [ -f "$DATA/pausa" ]; then log "en pausa (desde la app): este ciclo no trabaja"; exit 0; fi
 BAT="$(pmset -g batt 2>/dev/null)"
@@ -20,7 +30,7 @@ if printf '%s' "$BAT" | grep -q "'Battery Power'"; then
   if [ -f "$DATA/solo-enchufado" ]; then log "con batería (${PCT:-?} %) y «solo enchufado»: espera a que se enchufe"; exit 0; fi
   if [ -n "$PCT" ] && [ "$PCT" -lt 40 ]; then log "con batería al $PCT %: no trabaja hasta que se enchufe o pase del 40 %"; exit 0; fi
 fi
-# 0a. Enchufado, el Mac no se duerme solo mientras NINT trabaja (la pantalla sí se apaga). Cada ciclo deja un
+# 0b. Enchufado, el Mac no se duerme solo mientras NINT trabaja (la pantalla sí se apaga). Cada ciclo deja un
 # caffeinate de 25 min en su propia sesión (si no, launchd lo corta al acabar el ciclo) y retira el del ciclo
 # anterior, solo si de verdad es un caffeinate. Con batería, con la tapa cerrada, en pausa o con
 # $DATA/dejar-dormir se duerme como siempre (lo que quede de caffeinate caduca solo en 25 min).
@@ -40,7 +50,7 @@ n = subprocess.Popen(["/usr/bin/caffeinate", "-s", "-t", "1500"], start_new_sess
 open(p, "w").write(str(n.pid))
 PYEOF
 fi
-# 0b. ¿Hay una versión nueva de la app? (como mucho una vez cada 6 horas; ver actualizar.sh)
+# 0c. ¿Hay una versión nueva de la app? (como mucho una vez cada 6 horas; ver actualizar.sh)
 [ -f "$R/actualizar.sh" ] && bash "$R/actualizar.sh"
 
 # 1. Código al día: se baja a una carpeta aparte y solo se acepta si la lista de huellas va FIRMADA con la
@@ -167,9 +177,29 @@ p.write_text(json.dumps(vistas[-200:]))
 ' "$DATA" "$IDI" || true
 fi
 
-# 7. «Trabajo máximo» (Ajustes; "trabajo_maximo" en nodo.json): una ronda tras otra, sin esperar al turno de los 20
+rm -f "$DATA/ciclo-ya"   # si la ventana lo pidió con este ciclo en marcha, ya está hecho
+
+# 7. «Trabajo máximo» (Ajustes; "trabajo_maximo" en nodo.json): una ronda tras otra, sin esperar al turno de los 30
 # minutos. Empieza este mismo guion desde el principio, así que la pausa, la batería y las versiones nuevas se miran en
 # cada ronda. Una ronda de menos de 5 minutos (sin red, sin trabajo) no encadena: espera su turno como siempre.
 if [ "$SECONDS" -ge "${NINT_RONDA_MIN:-300}" ] && grep -Eq '"trabajo_maximo": *true' "$DATA/nodo.json" 2>/dev/null; then
-  sleep "${NINT_RONDA_PAUSA:-60}"; exec /bin/bash "$R/ciclo.sh"
+  sleep "${NINT_RONDA_PAUSA:-60}"; touch "$DATA/ciclo-ya"; exec /bin/bash "$R/ciclo.sh"
+fi
+
+# 8. La app se actualizó sola y la tarea de este ciclo cambió: se recarga ahora que ha acabado, desde un proceso aparte
+# (quitar la tarea cierra este guion). Antes esperaba a que alguien abriera la ventana.
+if [ -f "$DATA/recargar-nodo" ]; then
+  "$PY" - "$DATA/recargar-nodo" "$HOME/Library/LaunchAgents/org.nint.nodo.plist" <<'PYEOF' 2>/dev/null || true
+import subprocess, sys
+subprocess.Popen(["/bin/bash", "-c", """
+u="gui/$(id -u)"; sleep 2
+launchctl bootout "$u/org.nint.nodo" 2>/dev/null
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do launchctl print "$u/org.nint.nodo" >/dev/null 2>&1 || break; sleep 1; done
+for i in 1 2 3 4 5; do
+  launchctl bootstrap "$u" "$2" 2>/dev/null
+  launchctl print "$u/org.nint.nodo" >/dev/null 2>&1 && { rm -f "$1"; break; }
+  sleep 1
+done
+""", "recargar", *sys.argv[1:]], start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+PYEOF
 fi
