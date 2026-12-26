@@ -8,7 +8,7 @@ jobs:
   tienda:
     strategy:
       fail-fast: false
-      matrix: {os: [windows-latest, windows-11-arm]}
+      matrix: {os: [windows-latest]}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -20,10 +20,12 @@ jobs:
           $p = Get-AppxPackage -Name NINT.NINT
           $p | Format-List Name,Version,PackageFamilyName,InstallLocation,SignatureKind,Status
           if (-not $p) { exit 0 }
+          python -m pip install -q --target C:\Users\Public\te typing_extensions
           @'
           import sys, traceback, asyncio
           sys.stdout = sys.stderr = open(sys.argv[1], "w", encoding="utf-8", buffering=1)
           import nint_store as S
+          sys.path.append(r'C:\Users\Public\te')
           print("version", S.VERSION, "familia", S.familia_paquete())
           for i in range(3):
               try:
@@ -33,6 +35,12 @@ jobs:
           try:
               from winrt.windows.services.store import StoreContext
               c = StoreContext.get_default(); print("en silencio:", c.can_silently_download_store_package_updates)
+          except BaseException:
+              traceback.print_exc()
+          try:
+              import importlib
+              for m in ("nint_store", "cryptography", "certifi", "winrt.windows.foundation", "winrt.windows.foundation.collections"):
+                  importlib.import_module(m); print("import", m)
           except BaseException:
               traceback.print_exc()
           print("version instalada:", S.version_instalada())
