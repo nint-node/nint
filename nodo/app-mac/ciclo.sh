@@ -31,9 +31,9 @@ if printf '%s' "$BAT" | grep -q "'Battery Power'"; then
   if [ -n "$PCT" ] && [ "$PCT" -lt 40 ]; then log "con batería al $PCT %: no trabaja hasta que se enchufe o pase del 40 %"; exit 0; fi
 fi
 # 0b. Enchufado, el Mac no se duerme solo mientras NINT trabaja (la pantalla sí se apaga). Cada ciclo deja un
-# caffeinate de 25 min en su propia sesión (si no, launchd lo corta al acabar el ciclo) y retira el del ciclo
-# anterior, solo si de verdad es un caffeinate. Con batería, con la tapa cerrada, en pausa o con
-# $DATA/dejar-dormir se duerme como siempre (lo que quede de caffeinate caduca solo en 25 min).
+# caffeinate de 45 min (más que el turno: si no, se dormiría entre dos ciclos) en su propia sesión (si no, launchd
+# lo corta al acabar el ciclo) y retira el del ciclo anterior, solo si de verdad es un caffeinate. Con batería, con
+# la tapa cerrada, en pausa o con $DATA/dejar-dormir se duerme como siempre (lo que quede de caffeinate caduca solo en 45 min).
 if printf '%s' "$BAT" | grep -q "AC Power" && [ ! -f "$DATA/dejar-dormir" ]; then
   "$PY" - "$DATA/despierto-ciclo.pid" <<'PYEOF' 2>/dev/null || true
 import os, subprocess, sys
@@ -45,7 +45,7 @@ try:
         os.kill(viejo, 15)
 except Exception:
     pass
-n = subprocess.Popen(["/usr/bin/caffeinate", "-s", "-t", "1500"], start_new_session=True,
+n = subprocess.Popen(["/usr/bin/caffeinate", "-s", "-t", "2700"], start_new_session=True,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 open(p, "w").write(str(n.pid))
 PYEOF
