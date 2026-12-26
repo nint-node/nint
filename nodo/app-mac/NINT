@@ -6,6 +6,8 @@ set -u
 APP="$(cd "$(dirname "$0")/../.." && pwd)"
 R="$APP/Contents/Resources"
 DATA="${NINT_DATOS:-$HOME/Library/Application Support/NINT}"
+export PYTHONPYCACHEPREFIX="$DATA/pycache"   # los .pyc, fuera de la app: dentro rompen el sello de su firma
+find "$APP/Contents/Resources" -type d -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null   # los que dejó la 0.7.12 o su actualizador
 URL="$(cat "$R/url")"
 case "$(uname -m)" in arm64) PY="$R/python-arm64/bin/python3" ;; *) PY="$R/python-x86_64/bin/python3" ;; esac
 aviso() { [ -n "${NINT_SIN_VENTANAS:-}" ] && { echo "$1"; return; }

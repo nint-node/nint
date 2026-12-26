@@ -73,6 +73,18 @@ class Tareas(unittest.TestCase):
         self.assertEqual(self.cargadas(), set(TAREAS))
         self.assertFalse([x for x in log if "org.nint.nodo" in x], log)      # el ciclo en marcha, ni tocarlo
 
+    def test_python_no_escribe_dentro_de_la_app(self):
+        """Un .pyc nuevo dentro de NINT.app rompe el sello de su firma (visto en un Mac el 26 dic)."""
+        app = self.t / "NINT.app"
+        ficheros = lambda: {str(p) for p in app.rglob("*")}
+        antes = ficheros()
+        viejo = app / "Contents/Resources/nodo/__pycache__"; viejo.mkdir(); (viejo / "x.pyc").touch()   # de la versión anterior
+        self.abrir()
+        self.assertEqual(ficheros(), antes); self.assertTrue((self.t / "datos/pycache").is_dir())
+        for f in ("NINT", "ciclo.sh", "vigia.sh", "firmante.sh", "actualizar.sh"):
+            g = (AQUI / "app-mac" / f).read_text(encoding="utf-8")
+            self.assertLess(g.index("export PYTHONPYCACHEPREFIX="), g.index('"$PY" '), f)
+
     def test_ciclo_cambiado_se_recarga_al_abrir(self):
         self.abrir(); p = self.t / "casa/Library/LaunchAgents/org.nint.nodo.plist"; p.write_text("vieja")
         self.assertFalse([x for x in self.abrir(NINT_DESDE_CICLO="1") if "org.nint.nodo" in x])

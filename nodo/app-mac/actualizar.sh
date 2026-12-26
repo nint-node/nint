@@ -10,6 +10,7 @@
 set -u
 R="$(cd "$(dirname "$0")" && pwd)"; APP="$(cd "$R/../.." && pwd)"
 DATA="${NINT_DATOS:-$HOME/Library/Application Support/NINT}"
+export PYTHONPYCACHEPREFIX="$DATA/pycache"   # los .pyc, fuera de la app: dentro rompen el sello de su firma
 URL="$(cat "$DATA/url" 2>/dev/null || cat "$R/url")"
 EQUIPO="8ZTUXET6Z6"; REQ="anchor apple generic and certificate leaf[subject.OU] = \"$EQUIPO\""
 log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) actualización: $*"; }
