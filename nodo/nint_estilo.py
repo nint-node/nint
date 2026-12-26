@@ -606,6 +606,7 @@ class Heroe:
         cv.tag_raise(self.item)
         self._dibujado = True
         self._luces_vistas = False
+        self._halo_visto = None
         for p in self.polvo:
             del p[5:]
         self._pintar_anillo()
@@ -653,9 +654,12 @@ class Heroe:
             nivel = int((math.sin(self.t * 2.1) + 1) / 2 * 5.99)
             lh = round(56 * k)
             img = self.E.foto(("halo", nivel, lh), lambda: luz_png(lh, ORO, 0, .10 + nivel * .07))
-            cv.itemconfigure(self.halo, image=img, state="normal"); cv.coords(self.halo, self.cx, self.cy)
-        else:
+            if (img, self.cx, self.cy) != self._halo_visto:  # tocarlo sin cambios redibuja el lienzo entero
+                cv.itemconfigure(self.halo, image=img, state="normal"); cv.coords(self.halo, self.cx, self.cy)
+                self._halo_visto = (img, self.cx, self.cy)
+        elif self._halo_visto:
             cv.itemconfigure(self.halo, state="hidden")
+            self._halo_visto = None
         # polvo: sube despacio y titila (a 10 cuadros por segundo: no hace falta más); quieto y apagado en pausa
         self._polvo_paso = getattr(self, "_polvo_paso", 0.0) + paso
         if gira and self.cuadro % 2:
