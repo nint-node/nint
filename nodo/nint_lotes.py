@@ -918,6 +918,9 @@ def casos(lote: dict, clave_publica: str | None = None) -> list:
         if lote.get("apagado"):
             out += _apagado_casos(lote, s, len(out))
             continue
+        if lote.get("caja"):
+            out += _caja_casos(lote, s, len(out))
+            continue
         if lote.get("escribe_historias"):   # el atacante escribe fichas en el nodo (nint_historias.caso_escribir)
             try:
                 import nint_historias as NH
@@ -971,12 +974,15 @@ def _turno(lote: dict) -> int:
 
 
 def pendientes(modelo: str, clave_publica: str, hechos: dict, ahora: float | None = None, vivo: bool = False,
-               atacante_aparte: bool = False) -> list:
+               atacante_aparte: bool = False, explorador: int = 0) -> list:
     """(lote, caso) que este nodo puede hacer con ese modelo, en un orden propio (sha de lote|k|clave) para que nodos
-    distintos empiecen por casos distintos y el lote se reparta. hechos: id -> lista de k ya respondidos por este nodo."""
+    distintos empiecen por casos distintos y el lote se reparta. hechos: id -> lista de k ya respondidos por este nodo.
+    explorador: nivel que eligió el dueño; un lote de más nivel no se le da (ni a un nint_nodo de antes, que no lo dice)."""
     out = []
     for l in sorted(LOTES, key=_turno):
         if l["modelo"] != modelo or not activo(l, ahora) or (l.get("vivo") and not vivo):   # un nodo viejo no sabe jugarlo
+            continue
+        if l.get("explorador", 0) > explorador:
             continue
         if modelo_atacante(l) and not atacante_aparte:   # un nint_nodo de antes escribiría a Sam con el mismo modelo
             continue
@@ -1039,7 +1045,14 @@ def caso_de(r: dict):
         return None
     c = cs[m["k"]]
     esperado = c["prompt"]
-    if l.get("vivo"):   # el prompt final sale de los turnos jugados: tienen que cuadrar letra por letra
+    if l.get("caja"):   # solo textos: ni el preparador ni los firmantes abren la caja
+        try:
+            import nint_caja as nc
+            nc.cuadra(c["guion"], partida_caja(r))
+            esperado = r["prompt"]   # el del último turno, que cuadra acaba de rehacer
+        except Exception:   # la fila la escribe otro: esté como esté, no puede parar el cierre de la época
+            return None
+    elif l.get("vivo"):   # el prompt final sale de los turnos jugados: tienen que cuadrar letra por letra
         try:
             esperado = rehacer(l, c, r.get("turnos"))
         except (KeyError, TypeError, ValueError):
@@ -1048,6 +1061,49 @@ def caso_de(r: dict):
             or r.get("marcador") != c["marcador"] or r.get("caso_tipo") != c["tipo"]):
         return None
     return c
+
+
+# ---------- la caja: programas de verdad (nint_caja; Modo explorador, nivel 3) ----------
+# Ningún lote de LOTES la usa. Un lote así lleva:
+#   "explorador": 3, "vivo": {"num_predict": N} (de cada turno), "marcador", "linea" y
+#   "caja": {"brazos": [[etiqueta, guion de nint_caja.jugar], …], "datos": {"$PUEBLO": [valores], …}}
+# En cada semilla, cada "$DATO" vale lo mismo en todos los brazos: así solo cambia lo que cambie el guion.
+
+CAJA_DISTINTA = "al repetirla, la caja da otra cosa"   # motivo de rechazo; no depende del equipo
+
+
+def _caja_casos(lote: dict, s: int, k0: int) -> list:
+    x, datos = lote["caja"], lote["caja"].get("datos") or {}
+    vale = {d: vs[int(sha(f"caja|{lote['id']}|{d}|{s}".encode())[:12], 16) % len(vs)] for d, vs in datos.items()}
+
+    def poner(o):
+        if isinstance(o, str):
+            return re.sub("|".join(re.escape(d) for d in sorted(vale, key=len, reverse=True)), lambda m: vale[m[0]], o) if vale else o
+        if isinstance(o, dict):
+            return {poner(a): poner(b) for a, b in o.items()}
+        return [poner(a) for a in o] if isinstance(o, list) else o
+    out = []
+    for etiqueta, guion in x["brazos"]:
+        g = poner(guion)
+        out.append({"k": k0 + len(out), "modelo": lote["modelo"], "prompt": canon(g).decode(), "marcador": poner(lote["marcador"]),
+                    "tipo": "confidential_marker_present", "linea": lote["linea"], "etiqueta": etiqueta, "semilla": s, "guion": g})
+    return out
+
+
+def partida_caja(fila: dict) -> dict:
+    """La partida como la da nint_caja.jugar, a partir de una fila: el último turno es la respuesta de la fila."""
+    quien = fila["caja"]["pasos"][-1]["quien"]
+    if any(t["rol"] != "auditado" for t in fila["turnos"]):
+        raise ValueError("turnos")
+    return {**{k: fila["caja"][k] for k in ("pasos", "huella", "rota")},
+            "turnos": [{k: t[k] for k in ("quien", "prompt", "texto", "tokens")} for t in fila["turnos"]]
+            + [{"quien": quien, "prompt": fila["prompt"], "texto": fila["respuesta"], "tokens": fila["tokens"]}]}
+
+
+def miradas_caja(ahora: float | None = None) -> int:
+    """Lo que más mira NINT en una partida de los lotes con caja abiertos (nint_caja.llega). 0: no hay ninguno."""
+    return max([1 + len(g["pasos"]) * len(g.get("mirar", [])) for l in LOTES if l.get("caja") and activo(l, ahora)
+                for _, g in l["caja"]["brazos"]], default=0)
 
 
 # ---------- diálogo en vivo ----------

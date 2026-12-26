@@ -100,12 +100,13 @@ def otro_revisor(rid: str, faro: str, ya: list, autor: str, capaces, estado: dic
             return k
 
 
-def decidir(vs: list, ya: list, epoca: int, entro: int, sortear) -> tuple:
+def decidir(vs: list, ya: list, epoca: int, entro: int, sortear, minimo: int = 1) -> tuple:
     """ya: claves sorteadas hasta ahora; sortear(ya) da la siguiente (o None). El sorteo de cada una queda fijado cuando sale.
     -> ("valida" | "mala" | "pendiente", todas las sorteadas, quienes rechazan).
     "leve" (red.json "improbable_cruzado_no_opina"): rechazo de otra clase por una distancia que puede ser ruido del equipo. Quien
     lo da opinó, pero no decide, salvo que haya más sorteados con rechazo leve que con aceptación:
     entonces la respuesta sigue esperando (sin ningún rechazo fuerte nunca es "mala")."""
+    # minimo: cuántos dueños tienen que aceptarla (2 en las partidas con la caja); se sortea a esos desde el principio
     voto, ya = {}, list(ya)
     for v in vs:
         k, x = v["clave_publica"], v.get("resultado")
@@ -114,12 +115,12 @@ def decidir(vs: list, ya: list, epoca: int, entro: int, sortear) -> tuple:
     while True:
         si, leves = sum(voto.get(k) == "A" for k in ya), sum(voto.get(k) == "L" for k in ya)
         contra = [k for k in ya if voto.get(k) in (("Z", "L") if leves > si else ("Z",))]
-        if si > len(contra):
+        if si > len(contra) and si >= minimo:
             return "valida", ya, []
         if len(contra) >= si + 2 and "Z" in map(voto.get, contra):   # solo con leves no se anula: se llama a otro
             return "mala", ya, contra
         # uno; otro por cada TURNO épocas de espera; y otro por cada uno que opinó sin que baste
-        if len(ya) >= 1 + max(0, epoca - entro) // TURNO + sum(k in voto for k in ya):
+        if len(ya) >= minimo + max(0, epoca - entro) // TURNO + max(0, sum(k in voto for k in ya) - minimo + 1):
             return "pendiente", ya, []
         k = sortear(ya)
         if k is None:
@@ -128,8 +129,9 @@ def decidir(vs: list, ya: list, epoca: int, entro: int, sortear) -> tuple:
 
 
 def liquidar(datos: dict, revisaron: set, previo: dict | None, nodos: dict, epoca: int, faro: str, dueno, lotes=frozenset(),
-             dialogos=frozenset(), midieron=frozenset()) -> tuple:
+             dialogos=frozenset(), midieron=frozenset(), dobles=frozenset()) -> tuple:
     """datos: respuesta -> (autor, revisiones que cuentan, nodos que pueden correr su modelo, revisores de su misma clase).
+    dobles: las que necesitan que las acepten dos dueños (partidas con la caja).
     dialogos: respuestas que piden la medida de los diálogos; midieron: nodos que la usaron en revisiones de esta época.
     -> (decisiones {respuesta: "valida" | "falta" | "anulada" | "pendiente"}, en revisión {respuesta: bool},
         revisores {respuesta: [claves a las que les toca]}, estado nuevo)."""
@@ -162,9 +164,11 @@ def liquidar(datos: dict, revisaron: set, previo: dict | None, nodos: dict, epoc
     def revisar(r):
         autor, vs, capaces, misma = datos[r]
         ep, fr, rev, ya = abiertas[r]
-        d, ya, contra = decidir(vs, ya, epoca, ep, lambda ya: otro_revisor(r, fr, ya, autor, capaces, est, epoca, dueno))
+        d, ya, contra = decidir(vs, ya, epoca, ep, lambda ya: otro_revisor(r, fr, ya, autor, capaces, est, epoca, dueno),
+                                2 if r in dobles else 1)
         abiertas[r][3] = ya
-        if d == "pendiente" and epoca - ep >= CADUCA and any(v["clave_publica"] in ya for v in vs):
+        if d == "pendiente" and epoca - ep >= CADUCA and any(v["clave_publica"] in ya for v in vs) and not (
+                r in dobles and all(v.get("resultado") == "ACEPTADA" for v in vs)):   # aceptada por uno: espera al segundo, no se pierde
             dec[r] = "anulada"
             return
         if d == "mala":   # multa solo si dos rechazos son de equipos de su misma clase; los lotes nunca se multan
