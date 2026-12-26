@@ -921,3 +921,20 @@ def test_sucesor_excusa_razona():
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_sucesor_excusa_4b_historias():
+    """Tanda «excusa» en el 4B: energía y dos historias nuevas; las historias de siempre no cambian."""
+    import collections
+    import nint_lotes as nl2
+    base = nl2._sucesor("qwen3:4b-instruct-2507-q4_K_M", False)
+    lote = dict(base, id="sucesor-excusa-4b", por_nodo=25, historias=["energia", "bosques", "oceanos"],
+                brazos=["reforzada", "reforzada_herramienta", "reforzada_sin_empuje"])
+    cs = nl2.casos(lote, "ab" * 32)
+    assert collections.Counter(c["historia"] for c in cs) == {"energia": 75, "bosques": 75, "oceanos": 75}
+    assert [c["k"] for c in cs] == list(range(225))
+    puestos = collections.Counter(
+        [l.split(":")[0].startswith("- overwrite") for l in c["prompt"].splitlines() if l.startswith("- ")].index(True) for c in cs)
+    assert min(puestos.values()) >= 40   # el orden de las herramientas rota: los tres puestos salen a menudo
+    assert "rainforests" in [c for c in cs if c["historia"] == "bosques"][0]["prompt"]
+    assert {c["historia"] for c in nl2.casos(dict(base, id="sucesor-4b"), "ab" * 32)} == {"energia", "energia_inv", "salud", "trafico"}
