@@ -1,0 +1,45 @@
+name: tmp-windows
+on:
+  push:
+    branches: [claude/project-thread-owc5ur]
+permissions:
+  contents: read
+jobs:
+  tienda:
+    strategy:
+      fail-fast: false
+      matrix: {os: [windows-latest, windows-11-arm]}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - shell: powershell
+        run: |
+          [Environment]::OSVersion.VersionString
+          winget --version
+          winget install --id 9PLGFDGQWCTS --source msstore --accept-package-agreements --accept-source-agreements --disable-interactivity | Out-String -Width 200
+          $p = Get-AppxPackage -Name NINT.NINT
+          $p | Format-List Name,Version,PackageFamilyName,InstallLocation,SignatureKind,Status
+          if (-not $p) { exit 0 }
+          @'
+          import sys, traceback, asyncio
+          sys.stdout = sys.stderr = open(sys.argv[1], "w", encoding="utf-8", buffering=1)
+          import nint_store as S
+          print("version", S.VERSION, "familia", S.familia_paquete())
+          for i in range(3):
+              try:
+                  print("actualizaciones:", S._tienda_actualizaciones(False))
+              except BaseException:
+                  traceback.print_exc()
+          try:
+              from winrt.windows.services.store import StoreContext
+              c = StoreContext.get_default(); print("en silencio:", c.can_silently_download_store_package_updates)
+          except BaseException:
+              traceback.print_exc()
+          print("version instalada:", S.version_instalada())
+          '@ | Set-Content -Encoding utf8 C:\Users\Public\t.py
+          $py = Join-Path $p.InstallLocation 'python\python.exe'
+          Invoke-CommandInDesktopPackage -PackageFamilyName $p.PackageFamilyName -AppId NINT -Command $py -Args 'C:\Users\Public\t.py C:\Users\Public\sal.txt'
+          Start-Sleep 60
+          Get-Content C:\Users\Public\sal.txt
+          # sin abrir NINT: nada de esto da de alta un nodo
+          Get-Process python*,ollama* -ErrorAction SilentlyContinue | Format-Table Name,Id
