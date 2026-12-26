@@ -1,6 +1,7 @@
 """python3 test_tareas_mac.py: abrir NINT.app no corta las tareas que ya están puestas, y si una tarda en cerrarse
 se reintenta hasta que queda cargada. Con un launchctl de mentira (no toca las tareas de verdad)."""
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -17,7 +18,7 @@ echo "$*" >> "$EST/log"
 case "$1" in
  print) l="${2##*/}"
    if [ -f "$EST/cerrando-$l" ]; then n=$(cat "$EST/cerrando-$l"); [ "$n" -le 0 ] && { rm "$EST/cerrando-$l"; exit 113; }; echo $((n-1)) > "$EST/cerrando-$l"; exit 0; fi
-   [ -f "$EST/$l" ] ;;
+   [ -f "$EST/$l" ] || exit 113; [ -f "$EST/trabaja-$l" ] && printf '\tstate = running\n\tpid = 4321\n'; exit 0 ;;
  bootout) l="${2##*/}"; [ -f "$EST/$l" ] || exit 3; rm "$EST/$l"; [ "${LENTA:-0}" = 0 ] || echo "$LENTA" > "$EST/cerrando-$l" ;;
  bootstrap) l="$(basename "$3" .plist)"; [ -f "$EST/$l" ] || [ -f "$EST/cerrando-$l" ] && exit 5; touch "$EST/$l" ;;
  kickstart) [ -f "$EST/${@: -1}" ] || [ -f "$EST/$(basename "${@: -1}")" ] ;;
@@ -72,11 +73,40 @@ class Tareas(unittest.TestCase):
         self.assertEqual(self.cargadas(), set(TAREAS))
         self.assertFalse([x for x in log if "org.nint.nodo" in x], log)      # el ciclo en marcha, ni tocarlo
 
+    def test_python_no_escribe_dentro_de_la_app(self):
+        """Un .pyc nuevo dentro de NINT.app rompe el sello de su firma: van ya hechos en el paquete, también para el ciclo
+        de una versión anterior, que usa el Python de la app nueva nada más cambiarla."""
+        app, R = self.t / "NINT.app", self.t / "NINT.app/Contents/Resources"
+        shutil.copy(AQUI / "nint_estilo.py", R); shutil.copy(AQUI / "nint_novedades.py", R)
+        g = (AQUI / "app-mac/construir.sh").read_text(encoding="utf-8")
+        g = g[g.index("PYTHONHASHSEED=0"):]; g = g[:g.index("exit 1; }") + 9]
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
+        subprocess.run(["bash", "-euc", f'APP="{app}"; R="{R}"\n' + g], env=env, check=True, timeout=60)
+        huellas = lambda: {str(p): p.read_bytes() for p in app.rglob("*") if p.is_file()}
+        antes = huellas(); self.assertTrue([p for p in antes if p.endswith(".pyc")])
+        for f in R.glob("*.py"):
+            os.utime(f)                                        # la copia puede cambiar la fecha
+        subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import nint_estilo, nint_novedades", str(R)],
+                       env=env, check=True, timeout=60)
+        self.abrir()
+        self.assertEqual(huellas(), antes)
+
     def test_ciclo_cambiado_se_recarga_al_abrir(self):
         self.abrir(); p = self.t / "casa/Library/LaunchAgents/org.nint.nodo.plist"; p.write_text("vieja")
         self.assertFalse([x for x in self.abrir(NINT_DESDE_CICLO="1") if "org.nint.nodo" in x])
         self.assertTrue([x for x in self.abrir() if x.startswith("bootout") and x.endswith("org.nint.nodo")])
         self.assertFalse([x for x in self.abrir() if x.startswith("bootout")])
+
+    def test_ciclo_cambiado_pero_trabajando_no_se_corta(self):
+        """La ventana abierta se cambia sola por la de la app nueva con el ciclo aún en marcha."""
+        self.abrir(); p = self.t / "casa/Library/LaunchAgents/org.nint.nodo.plist"; p.write_text("vieja")
+        (self.est / "trabaja-org.nint.nodo").touch()
+        for extra in ({"NINT_DESDE_CICLO": "1"}, {}):
+            self.assertFalse([x for x in self.abrir(**extra) if x.startswith(("bootout", "bootstrap"))])
+            self.assertTrue((self.t / "datos/recargar-nodo").exists())
+        (self.est / "trabaja-org.nint.nodo").unlink()
+        self.assertTrue([x for x in self.abrir() if x.startswith("bootout") and x.endswith("org.nint.nodo")])
+        self.assertFalse((self.t / "datos/recargar-nodo").exists())
 
     def test_la_tarea_pregunta_cada_minuto_y_abrir_pide_el_turno(self):
         self.abrir()
@@ -128,6 +158,11 @@ class Turno(unittest.TestCase):
         self.assertFalse(self.toca(hace=1100))                 # el ciclo acabó a los 18 minutos: descansa 12, no 20
         self.assertFalse(self.toca(hace=1700)); self.assertTrue(self.toca(hace=1801))
         self.assertFalse(self.toca())                          # el turno se cuenta otra vez desde aquí
+
+    def test_enchufado_no_se_duerme_entre_dos_ciclos(self):
+        g = (AQUI / "app-mac/ciclo.sh").read_text(encoding="utf-8")
+        despierto = int(re.search(r'caffeinate", "-s", "-t", "(\d+)"', g).group(1))
+        self.assertGreaterEqual(despierto, int(re.search(r"CADA=(\d+)", g).group(1)) + 300)
 
     def test_pedido_desde_la_ventana(self):
         self.assertTrue(self.toca())

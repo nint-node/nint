@@ -111,6 +111,13 @@ P
 IDENT="${NINT_IDENTIDAD:-Developer ID Application: Sebastian Goin (8ZTUXET6Z6)}"
 PERFIL="${NINT_PERFIL:-NINT}"
 find "$APP" -name "__pycache__" -prune -exec rm -rf {} + ; find "$APP" -name "*.pyc" -delete
+# Python ya compilado (.pyc) dentro del paquete firmado: sin ellos, la primera orden de Python los escribe dentro de
+# NINT.app y rompe el sello de la firma, y macOS puede decir que la app «está dañada» (visto el 26 dic al actualizarse
+# desde la 0.7.12, cuyo ciclo ya usa el Python de la app nueva). Con huella del fuente (no con fecha) valen siempre, así
+# que Python no los reescribe, y dos construcciones dan los mismos.
+PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 "$R/python-arm64/bin/python3" -m compileall -q -f -j 1 \
+  --invalidation-mode checked-hash -s "$APP" -p /Applications/NINT.app "$R"
+[ "$(find "$R" -name "*.py" | wc -l)" -eq "$(find "$R" -name "*.pyc" | wc -l)" ] || { echo "faltan .pyc" >&2; exit 1; }
 xattr -cr "$APP"
 # codesign no admite atributos extendidos (p. ej. los que pone iCloud Drive a todo lo de ~/Documents).
 if [ -n "$(xattr -lr "$APP" 2>/dev/null | head -1)" ]; then
