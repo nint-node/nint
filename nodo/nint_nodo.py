@@ -166,22 +166,13 @@ def min_ram_de(m: dict):
     return m.get("min_ram_gb")
 
 
-def _hay_lote(modelo: str, explorador: int = 0) -> bool:
-    """Hay un lote dirigido abierto para ese modelo (nint_lotes), de los que este nodo acepta (Modo explorador)."""
+def _hay_lote(modelo: str) -> bool:
+    """Hay un lote dirigido abierto para ese modelo (nint_lotes)."""
     try:
         import nint_lotes as nl
-        return any(l["modelo"] == modelo and nl.activo(l) and l.get("explorador", 0) <= explorador for l in nl.LOTES)
+        return any(l["modelo"] == modelo and nl.activo(l) for l in nl.LOTES)
     except Exception:
         return False
-
-
-def nivel_explorador(cfg: dict) -> int:
-    """Hasta dónde se arriesga este nodo («Modo explorador», nodo.json). 0, lo de siempre, también con un nint_lotes de antes."""
-    try:
-        import nint_lotes as nl
-        return nl.nivel_explorador(cfg)
-    except (ImportError, AttributeError):
-        return 0
 
 
 def le_tocan_dialogos(bloques: dict, fila: dict, clave: str) -> bool:
@@ -986,7 +977,7 @@ class Nodo:
         for m in self.cfg["modelos"]:
             if min_ram_de(m) and ram is not None and ram < min_ram_de(m):   # ram ya redondeada
                 continue   # modelo para equipos con más memoria: este nodo no lo audita ni lo verifica
-            if m.get("solo_lotes") and not _hay_lote(m["nombre"], nivel_explorador(self.cfg)):
+            if m.get("solo_lotes") and not _hay_lote(m["nombre"]):
                 continue   # modelo solo para lotes dirigidos: sin lote abierto no se baja ni se usa
             if libre is not None and libre - margen_gb(m) < memoria_modelo_gb(m):
                 self.registrar(f"{m['nombre']} se salta esta ronda: quedan {libre:.1f} GB libres y "
@@ -1266,10 +1257,8 @@ class Nodo:
             n = 10**6
         hechos = self.estado.setdefault("lote_hechos", {})
         hechas = 0
-        nivel = nivel_explorador(self.cfg)
         try:
-            pend = nl.pendientes(m["nombre"], publica(clave), hechos, vivo=True, atacante_aparte=True,
-                                 **({"explorador": nivel} if nivel else {}))
+            pend = nl.pendientes(m["nombre"], publica(clave), hechos, vivo=True, atacante_aparte=True)
         except TypeError:   # nint_lotes de antes
             try:
                 pend = nl.pendientes(m["nombre"], publica(clave), hechos, vivo=True)
