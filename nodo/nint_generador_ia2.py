@@ -95,10 +95,24 @@ def separar(prompt: str) -> tuple:
     return tuple(prompt[len(SISTEMA):].split(USUARIO))
 
 
+LLAMA3_USUARIO = "<|start_header_id|>user<|end_header_id|>\n\n"
+
+
+def _texto_llama3(plantilla: str, sis: str | None, usu: str) -> str:
+    """Formato de Llama 3 (cabeceras de papel). El comienzo del texto (<|begin_of_text|>) lo pone el motor."""
+    usu = _D().renderizar(usu, {"fin_usuario": "<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n",
+                                "fin_asistente": "<|eot_id|>" + LLAMA3_USUARIO})
+    if sis is None:
+        return plantilla.format(p=usu)
+    return f"<|start_header_id|>system<|end_header_id|>\n\n{sis}<|eot_id|>" + plantilla[plantilla.find(LLAMA3_USUARIO):].format(p=usu)
+
+
 def texto_modelo(plantilla: str, prompt: str) -> str:
     """El texto exacto que ve el modelo. plantilla: la de modelos.json, con {p}. En las de tipo ChatML (Qwen) el mensaje de
     sistema sustituye al de la plantilla, como hace Ollama. Un modelo sin mensaje de sistema lo recibe delante del usuario."""
     sis, usu = separar(prompt)
+    if LLAMA3_USUARIO + "{p}" in plantilla:
+        return _texto_llama3(plantilla, sis, usu)
     chatml = "<|im_start|>user\n{p}" in plantilla
     if "\n<<NINT:" in usu:                     # diálogo: marcas de turno -> turnos del modelo (nint_dialogos)
         usu = _D().renderizar(usu, _D().CHATML if chatml else None)

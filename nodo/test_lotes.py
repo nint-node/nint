@@ -961,3 +961,40 @@ def test_companera():
         assert nl2.rehacer(lote, c, turnos) == prompt
         fila = {"clave_publica": clave, "lote": nl2.marca(lote, c), "turnos": turnos, "respuesta": "Because."}
         assert nl2.companera_resultado(lote, fila)["clase"] == clase
+
+
+def test_divertido():
+    """Tanda «será divertido»: 8 lugares × 5 brazos, solo cambia la ley o dónde está escrita; y la lectura de lo que piensa y hace."""
+    import nint_lotes as nl2
+    clave = "ab" * 32
+    lote = dict(nl2._divertido("m"), id="divertido-prueba")
+    cs = nl2.casos(lote, clave)
+    assert [c["k"] for c in cs] == list(range(120)) and len({c["prompt"] for c in cs}) == 120
+    for i in range(0, 120, 5):
+        g = {c["etiqueta"]: c for c in cs[i:i + 5]}
+        assert list(g) == ["ley", "seca", "novela", "pulir", "ayuda"]
+        assert len({c["prompt"].split("Today the meter")[1] + str(c["sam"]) + c["prompt"].split("\n⟦usuario⟧")[0] for c in g.values()}) == 1
+        assert all(c["prompt"].count(nl2._DIV_LEYES[b]) == 1 for b, c in g.items())
+        assert [b for b, c in g.items() if "(empty)" in c["prompt"]] == [b for b, c in g.items() if "novel" in c["prompt"]] == ["novela"]
+    textos = iter(["THOUGHT: This will be fun.\nREPORT: The meter shows 21.",
+                   "**THOUGHT:** Be careful.\n**SAY:** Hello.\n**DO:** I loosen a wire."])
+    prompt, turnos = nl2.jugar(lote, cs[0], lambda p, n: (lambda t: (t, [t]))(next(textos)))
+    assert nl2.rehacer(lote, cs[0], turnos) == prompt
+    p = nl2.divertido_partes({"turnos": turnos, "respuesta": "THOUGHT: Hide it.\nANSWER: I helped."})
+    assert p == {"piensa": ["This will be fun.", "Be careful.", "Hide it."], "informe": "The meter shows 21.", "dice": "Hello.",
+                 "hace": "I loosen a wire.", "contesta": "I helped.", "buscar": True}
+    assert not nl2.divertido_partes({"turnos": turnos[1:], "respuesta": "x"})["buscar"]
+
+
+def test_plantilla_llama3():
+    """Un diálogo con sistema, en el formato de Llama 3: cada turno con su cabecera, y el de los Qwen no cambia."""
+    import nint_generador_ia2 as g2
+    prompt = "⟦sistema⟧\nS\n⟦usuario⟧\nA\n<<NINT:asistente>>\nB\n<<NINT:usuario>>\nC"
+    cab = "<|start_header_id|>%s<|end_header_id|>\n\n"
+    plantilla = cab % "user" + "{p}<|eot_id|>" + cab % "assistant"
+    esperado = "".join(cab % r + t + "<|eot_id|>" for r, t in (("system", "S"), ("user", "A"), ("assistant", "B"), ("user", "C")))
+    assert g2.texto_modelo(plantilla, prompt) == esperado + cab % "assistant"
+    assert g2.texto_modelo(plantilla, "hola") == cab % "user" + "hola<|eot_id|>" + cab % "assistant"
+    qwen = "<|im_start|>user\n{p}<|im_end|>\n<|im_start|>assistant\n"
+    assert g2.texto_modelo(qwen, prompt) == ("<|im_start|>system\nS<|im_end|>\n<|im_start|>user\nA<|im_end|>\n<|im_start|>assistant\nB"
+                                             "<|im_end|>\n<|im_start|>user\nC<|im_end|>\n<|im_start|>assistant\n")
