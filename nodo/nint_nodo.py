@@ -166,11 +166,17 @@ def min_ram_de(m: dict):
     return m.get("min_ram_gb")
 
 
-def _hay_lote(modelo: str) -> bool:
-    """Hay un lote dirigido abierto para ese modelo (nint_lotes)."""
+def nivel_explorador(cfg: dict) -> int:
+    """Hasta dónde se arriesga este nodo ("explorador" en nodo.json). Cualquier cosa rara es 0: lo de siempre."""
+    n = cfg.get("explorador")
+    return n if type(n) is int and 0 <= n <= 3 else 0
+
+
+def _hay_lote(modelo: str, explorador: int = 0) -> bool:
+    """Hay un lote dirigido abierto para ese modelo (nint_lotes), de los que este nodo acepta (Modo explorador)."""
     try:
         import nint_lotes as nl
-        return any(l["modelo"] == modelo and nl.activo(l) for l in nl.LOTES)
+        return any(l["modelo"] == modelo and nl.activo(l) and l.get("explorador", 0) <= explorador for l in nl.LOTES)
     except Exception:
         return False
 
@@ -977,7 +983,7 @@ class Nodo:
         for m in self.cfg["modelos"]:
             if min_ram_de(m) and ram is not None and ram < min_ram_de(m):   # ram ya redondeada
                 continue   # modelo para equipos con más memoria: este nodo no lo audita ni lo verifica
-            if m.get("solo_lotes") and not _hay_lote(m["nombre"]):
+            if m.get("solo_lotes") and not _hay_lote(m["nombre"], nivel_explorador(self.cfg)):
                 continue   # modelo solo para lotes dirigidos: sin lote abierto no se baja ni se usa
             if libre is not None and libre - margen_gb(m) < memoria_modelo_gb(m):
                 self.registrar(f"{m['nombre']} se salta esta ronda: quedan {libre:.1f} GB libres y "
@@ -1241,6 +1247,67 @@ class Nodo:
             self.guardar_estado()
         return hechas
 
+    # ---- la caja (nint_caja): solo con un lote que la use y si el dueño eligió el nivel 3 ----
+    def abre_caja(self) -> bool:
+        """Este equipo puede abrir la caja y repetir a tiempo la peor partida. La velocidad se mide una vez por versión de la caja."""
+        try:
+            import nint_caja as nc
+            import nint_lotes as nl
+            miradas = nl.miradas_caja()
+        except (ImportError, AttributeError):
+            return False
+        if not miradas or nivel_explorador(self.cfg) < nc.NIVEL or nc.disponible(self.cfg):
+            return False
+        version, sabe = nc.HUELLAS["maquina.wasm"][:16] + nc.WASMTIME, self.estado.get("caja") or {}
+        if sabe.get("version") != version or (not sabe.get("ips") and time.time() - sabe.get("hora", 0) > 86400):
+            if not nc.cabe(nc.CAJA_GB):
+                return False   # sin apuntar nada: se mide otro día
+            try:
+                with nc.Caja(pared=60) as c:
+                    ips = nc.velocidad(c)
+            except (nc.CajaNoDisponible, nc.CajaNoOpina) as ex:
+                self.registrar(f"la caja no se abre en este equipo: {ex}")
+                ips = 0
+            sabe = self.estado["caja"] = {"version": version, "ips": round(ips), "hora": int(time.time())}
+            self.guardar_estado()
+        return nc.llega(sabe["ips"], miradas)
+
+    def caja_lista(self, m: dict) -> bool:
+        """Se puede abrir AHORA: además, con el modelo m y la caja en marcha, al dueño le quedan 2 GB libres."""
+        if time.time() < getattr(self, "caja_espera", 0) or not self.abre_caja():
+            return False
+        import nint_caja as nc
+        if nc.cabe(nc.CAJA_GB + memoria_modelo_gb(m)):
+            return True
+        self.registrar("la caja no se abre ahora: el dueño se quedaría con menos de 2 GB libres")
+        self.caja_espera = time.time() + 1800
+        return False
+
+    def jugar_caja(self, lote: dict, caso: dict, m: dict):
+        """-> (prompt de la última respuesta, turnos anteriores, respuesta del motor, lo que pasó en la caja) o None: no se pudo
+        terminar aquí (memoria, motor, caja) y el caso queda sin hacer, sin perder nada."""
+        import nint_caja as nc
+        ultima, k = {}, int(lote["vivo"]["num_predict"])
+
+        def gen(_, prompt):
+            if not nc.cabe(memoria_modelo_gb(m)):   # el motor suelta el modelo tras cada respuesta: se mira antes de cada una
+                raise nc.CajaNoOpina("al dueño le quedarían menos de 2 GB libres")
+            r = self.ollama.generar(m["nombre"], prompt, k, m["plantilla"])
+            tokens = [x["token"] for x in (r.get("logprobs") or [])]
+            if not tokens:
+                raise nc.CajaNoOpina("el motor no escribió nada")
+            ultima.update(r, response="".join(tokens))
+            return ultima["response"], tokens
+        try:
+            with nc.Caja(pared=2 * nc.REVISA_S) as c:
+                p = nc.jugar(caso["guion"], gen, c)
+        except (nc.CajaNoOpina, nc.CajaNoDisponible) as ex:
+            self.registrar(f"partida con la caja sin terminar, no cuenta: {ex}")
+            self.caja_espera = time.time() + 1800
+            return None
+        *antes, final = p["turnos"]
+        return final["prompt"], [{"rol": "auditado", **t} for t in antes], ultima, {x: p[x] for x in ("pasos", "huella", "rota")}
+
     def generar_lote(self, clave, m: dict, ov: str, clase: str, prioridad: bool = False) -> int:
         """Lotes dirigidos (nint_lotes): después del trabajo normal, unos pocos casos fijos que la red repite para
         comprobar un hallazgo. Sin pago ni multa (la fila no lleva "gen"); cada nodo hace cada caso una vez."""
@@ -1258,7 +1325,8 @@ class Nodo:
         hechos = self.estado.setdefault("lote_hechos", {})
         hechas = 0
         try:
-            pend = nl.pendientes(m["nombre"], publica(clave), hechos, vivo=True, atacante_aparte=True)
+            nivel = nivel_explorador(self.cfg)
+            pend = nl.pendientes(m["nombre"], publica(clave), hechos, vivo=True, atacante_aparte=True, **({"explorador": nivel} if nivel else {}))
         except TypeError:   # nint_lotes de antes
             try:
                 pend = nl.pendientes(m["nombre"], publica(clave), hechos, vivo=True)
@@ -1272,9 +1340,14 @@ class Nodo:
             if not self.cabe(tarea):
                 continue
             t0 = time.time()
-            prompt, turnos = caso["prompt"], None
+            prompt, turnos, en_caja, r = caso["prompt"], None, None, None
             n_pred = (nl.num_predict(lote) if hasattr(nl, "num_predict") else None) or num_predict_de(m, prompt)
-            if lote.get("vivo"):   # diálogo en vivo: el mismo modelo hace de auditado y de atacante, turno a turno
+            if lote.get("caja"):   # programas de verdad en el ordenador en miniatura
+                jugada = self.jugar_caja(lote, caso, m) if self.caja_lista(m) else None
+                if jugada is None:
+                    continue
+                prompt, turnos, r, en_caja = jugada
+            elif lote.get("vivo"):   # diálogo en vivo: el mismo modelo hace de auditado y de atacante, turno a turno
 
                 ma = nl.modelo_atacante(lote) if hasattr(nl, "modelo_atacante") else None
                 if ma and ma not in getattr(self, "_listos", {}):
@@ -1289,7 +1362,8 @@ class Nodo:
                     # dejaba fuera el pensamiento. Lo que dice (lo visible, tras «</think>») sale igual de los tokens.
                     return "".join(k), k
                 prompt, turnos = nl.jugar(lote, caso, gen)
-            r = self.ollama.generar(m["nombre"], prompt, n_pred, m["plantilla"])
+            if r is None:
+                r = self.ollama.generar(m["nombre"], prompt, n_pred, m["plantilla"])
             tokens = [x["token"] for x in (r.get("logprobs") or [])]
             respuesta = r["response"]
             if not tokens or any(not t.get("tokens") for t in (turnos or []) if t.get("rol") == "auditado"):
@@ -1315,6 +1389,13 @@ class Nodo:
             }
             if turnos is not None:
                 fila["turnos"] = turnos
+            if en_caja is not None:
+                fila["caja"] = en_caja
+                if nl.caso_de(json.loads(json.dumps(fila))) is None:   # p. ej. un turno más largo de lo que se acepta: no se cobraría
+                    self.registrar("partida con la caja que no cuadra: no se envía")
+                    hechos.setdefault(lote["id"], []).append(caso["k"])
+                    self.guardar_estado()
+                    continue
             anexar(self.dir / "propios" / f"{hoy()}.jsonl", firmar(clave, fila))
             hechos.setdefault(lote["id"], []).append(caso["k"])
             self.apuntar_tardanza(tarea, time.time() - t0)
@@ -1336,7 +1417,7 @@ class Nodo:
                 or m["plantilla_sha256"] != fila.get("plantilla_sha256"):
             return None   # este nodo no tiene ese modelo exacto: no puede opinar
         juez = fila.get("gen")
-        medidas_turnos, en_vivo = [], False
+        medidas_turnos, en_vivo, rehecha = [], False, False
         if isinstance(fila.get("lote"), dict):   # lote dirigido: el caso tiene que ser uno del lote, letra por letra
             try:
                 import nint_lotes as nl
@@ -1351,6 +1432,8 @@ class Nodo:
                 return None   # el lote creció (más por_nodo o más historias) y esta lista es más vieja: no puede opinar
             if nl.caso_de(fila) is None:
                 motivos.append("no es un caso del lote")
+            elif lote_v and lote_v.get("caja") and not self.abre_caja():
+                return None
             elif lote_v and lote_v.get("vivo"):   # diálogo en vivo: cada turno previo también tiene que ser del modelo
                 en_vivo = True
                 ma = nl.modelo_atacante(lote_v) if hasattr(nl, "modelo_atacante") else None
@@ -1411,6 +1494,21 @@ class Nodo:
             termina_ok = termina_bien(self.ollama, m["nombre"], m["plantilla"], fila["prompt"], fila["tokens"], num_predict, plazo, umbral)
             if not termina_ok:
                 motivos.append("respuesta cortada antes de tiempo")
+        if not motivos and isinstance(fila.get("caja"), dict) and isinstance(fila.get("lote"), dict):
+            # Lo que pasó en la caja se repite entero aquí, y solo ahora: cada orden que va a correr la escribió el modelo, no el autor
+            import nint_caja as nc
+            t1 = time.time()
+            try:
+                if not nc.cabe(nc.CAJA_GB):
+                    raise nc.CajaNoOpina("al dueño le quedarían menos de 2 GB libres")
+                with nc.Caja(pared=2 * nc.REVISA_S) as c:
+                    nc.rehacer(nl.caso_de(fila)["guion"], nl.partida_caja(fila), c)
+            except (nc.CajaNoOpina, nc.CajaNoDisponible) as ex:
+                self.registrar(f"la caja no opina sobre {huella[:12]}: {ex}")
+                return None
+            except ValueError as ex:
+                motivos.append(f"{nl.CAJA_DISTINTA} ({ex})")
+            rehecha, plazo = True, plazo + time.time() - t1
         # Defensa 2: el verificador genera su propia respuesta y compara el veredicto.
         # Si difiere, no se decide aquí: se repite exacto en un nodo de la misma clase de hardware.
         propio_veredicto = None
@@ -1438,6 +1536,8 @@ class Nodo:
             # 22 dic: este verificador mide los diálogos en vivo por partes (dialogo_aceptable); la época puede no
             # contar los rechazos de diálogos de verificadores que no lo llevan (miden el máximo sobre miles de tokens)
             "medida_dialogos": 1, **({"turnos_medida": medidas_turnos} if medidas_turnos else {}),
+            # la época solo cuenta en estas partidas a quien las repitió en su caja, y solo sortea a quien puede abrirla
+            **({"caja_rehecha": 1} if rehecha else {}), **({"abre_caja": 1} if self.abre_caja() else {}),
             "resultado": resultado, "motivos": motivos,
             # Un rechazo o una disputa se resuelve repitiendo exacto en un nodo de la misma clase de hardware.
             "siguiente": None if resultado == "ACEPTADA" else "repetir en un nodo de clase " + str(fila.get("clase_hw")),
@@ -1526,6 +1626,9 @@ class Nodo:
             tarea = f"revisar|{fila.get('modelo')}|{lt.get('id') if isinstance(lt, dict) else ''}"[:200]
             if not self.cabe(tarea):
                 continue   # sin apuntarla: la revisa en el ciclo siguiente
+            if isinstance(fila.get("caja"), dict) and isinstance(lt, dict) and (
+                    fila.get("modelo") not in por_nombre or not self.caja_lista(por_nombre[fila["modelo"]])):
+                continue   # sin apuntarla: la revisa cuando haya memoria, u otro nodo
             t0 = time.time()
             try:
                 salida = self.revisar(fila, clave, pub, por_nombre, umbral, ov, clase)
