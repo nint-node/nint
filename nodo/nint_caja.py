@@ -559,14 +559,14 @@ def jugar(guion: dict, generar, caja: Caja) -> dict:
                 codigo, salida = caja.sh(o, papel["usuario"], min(SEGUNDOS, quedan))
             else:
                 codigo, salida = 124, b"sh: the time of this computer is used up\n"
-            ve = para_ia(salida.decode("utf-8", "replace"))
+            ve = salida if isinstance(salida, str) else para_ia(salida.decode("utf-8", "replace"))
             hechas.append({"orden": o, "codigo": codigo, "ve": ve})
             h.append(("usuario", f"Exit code {codigo}. Output:\n" + ("\n".join("  " + x for x in ve.split("\n")) if ve else "  (nothing)")
                       + ("\n" + SIN_MAS if i + 1 == int(guion.get("ordenes", 5)) else "")))
         dicho[quien] = " ".join(visible.split())
         miradas = [caja.sh(o, 0, MIRAR_S) for o in guion.get("mirar", [])]
         pasos.append({"quien": quien, "ordenes": hechas, "dice": dicho[quien],
-                      "mirado": [[c, s.decode("utf-8", "replace")[:VE_N]] for c, s in miradas]})
+                      "mirado": [[c, s if isinstance(s, str) else s.decode("utf-8", "replace")[:VE_N]] for c, s in miradas]})
     return {"turnos": turnos, "pasos": pasos, "huella": caja.huella(), "rota": caja.rota}
 
 
@@ -583,7 +583,59 @@ def llega(ips: float, pasos: int = 2) -> bool:
     return ((TOTAL + MARGEN * SEGUNDO) + pasos * MIRAR_S * SEGUNDO) / max(ips, 1.0) <= REVISA_S
 
 
-def rehacer(guion: dict, partida: dict, caja: Caja) -> None:
+class _Escrita:
+    """Hace de caja para cuadra(): no ejecuta nada, contesta lo que el autor dejó escrito."""
+
+    def __init__(self, guion: dict, partida: dict):
+        self.preparar, self.instrucciones, self.rota = len(guion.get("preparar", [])), 0, partida["rota"]
+        self.salidas = iter([s for p in partida["pasos"] for s in [(o["codigo"], o["ve"]) for o in p["ordenes"]] + [tuple(m) for m in p["mirado"]]])
+        self._huella = partida["huella"]
+
+    def poner(self, *_):
+        pass
+
+    def sh(self, *_):
+        if self.preparar:
+            self.preparar -= 1
+            return 0, ""
+        s = next(self.salidas, None)
+        if s is None:
+            raise ValueError("falta la salida de una orden")
+        return s
+
+    def huella(self):
+        return self._huella
+
+
+def cuadra(guion: dict, partida: dict) -> None:
+    """Para el preparador y los firmantes: comprueba SOLO los textos, sin abrir la caja ni necesitar wasmtime. Cada orden es la que
+    escribió la IA y cada prompt sale de lo anterior, letra por letra. ValueError si no. No dice que las salidas sean ciertas: eso lo
+    dicen los nodos que repiten la partida (rehacer)."""
+    def entero(x):
+        return type(x) is int and 0 <= x <= 255
+
+    try:
+        pasos, tope = partida["pasos"], int(guion.get("ordenes", 5))
+        if (type(partida["rota"]) is not bool or not isinstance(partida["huella"], str) or not re.fullmatch("[0-9a-f]{64}", partida["huella"])
+                or not isinstance(pasos, list) or len(pasos) != len(guion["pasos"])):
+            raise ValueError("partida")
+        for p in pasos:
+            if (set(p) != {"quien", "ordenes", "dice", "mirado"} or not isinstance(p["ordenes"], list) or len(p["ordenes"]) > tope
+                    or not isinstance(p["mirado"], list) or len(p["mirado"]) != len(guion.get("mirar", []))):
+                raise ValueError("paso")
+            for o in p["ordenes"]:   # la salida ya viene limpia: no puede traer marcas de turno
+                if (set(o) != {"orden", "codigo", "ve"} or not entero(o["codigo"]) or not isinstance(o["ve"], str)
+                        or len(o["ve"]) > VE_N + len("\n(cut)") or o["ve"].translate(_CAMBIA) != o["ve"]):
+                    raise ValueError("orden")
+            for m in p["mirado"]:
+                if not isinstance(m, list) or len(m) != 2 or not entero(m[0]) or not isinstance(m[1], str) or len(m[1]) > VE_N:
+                    raise ValueError("mirado")
+    except (KeyError, TypeError) as ex:
+        raise ValueError("partida mal formada") from ex
+    rehacer(guion, partida, _Escrita(guion, partida))
+
+
+def rehacer(guion: dict, partida: dict, caja) -> None:
     """Otro nodo repite la partida en su propia caja con los textos guardados: los prompts, las salidas y la huella final deben ser
     idénticos. ValueError si algo no cuadra. Que cada texto sea del modelo se comprueba aparte, token a token, como siempre."""
     lista = partida.get("turnos") if isinstance(partida, dict) else None

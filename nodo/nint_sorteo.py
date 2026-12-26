@@ -200,6 +200,12 @@ def improbable_leve(v: dict) -> bool:
     return True
 
 
+def _caja_distinta(v: dict) -> bool:
+    m = v.get("motivos")
+    return (v.get("caja_rehecha") == 1 and isinstance(m, list)
+            and any(isinstance(x, str) and x.startswith("al repetirla, la caja da otra cosa") for x in m))
+
+
 def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, modelos: dict, forzadas=frozenset(),
              min_clase: int = 1, epoca: int = 0, origen=None, retenidas=frozenset(), duenos=None,
              panel: bool = False, prestamos=None, sin_multa=frozenset(), ultima_revision: bool = False, hasta: str | None = None,
@@ -258,7 +264,8 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
     if confianza is not None and v043:
         raise ValueError("confianza y min_clase >= 2 no van juntas")
     credits, fines, estado, activos = {}, {}, {}, set()
-    por_confianza = {}
+    por_confianza, dobles = {}, set()
+    abren = {v["clave_publica"] for v in todas_v if v.get("abre_caja") == 1}
     for rid in sorted(por_id):
         r = por_id[rid]
         autor, m = r["clave_publica"], modelos[r["modelo"]]
@@ -285,6 +292,14 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
             # de los diálogos (nint_nodo con "medida_dialogos": 1), acepten o rechacen. Las de antes medían el máximo
             # sobre miles de tokens y rechazaban casi todo entre equipos distintos. Simétrico, para que no sirva de trampa.
             vs = [v for v in vs if v.get("medida_dialogos") == MEDIDA_DIALOGOS]
+        # Partida con la caja (nint_caja): lo que pasó dentro solo lo sabe quien la repitió. Solo aceptan esas revisiones y hacen
+        # falta DOS dueños distintos que la acepten, además del autor. Un rechazo puede llegar antes, por un turno que no es del
+        # modelo, y cuenta igual. Aquí nunca se ejecuta nada.
+        en_caja = isinstance(r.get("lote"), dict) and isinstance(r.get("caja"), dict)
+        if en_caja:
+            vs = [v for v in vs if v.get("caja_rehecha") == 1 or v.get("resultado") == "RECHAZADA"]
+            # una app vieja que no conoce el lote no opina, con el interruptor general o sin él: el cierre ya comprobó el texto
+            vs = [v for v in vs if v.get("motivos") != [NO_ES_DEL_LOTE]]
         if rid in lote_comprobado:   # antes de ultimas(), para que una revisión que no cuenta no borre una que sí
             vs = [v for v in vs if v.get("motivos") != [NO_ES_DEL_LOTE]]
         if ultima_revision:   # después del filtro de medida, para que una revisión que no cuenta no borre una que sí
@@ -301,8 +316,18 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
                     vs = [v for v in vs if not any(v is x for x in leve)]
             misma = [v for v in vs if v.get("clase_hw") == r.get("clase_hw")]
         if confianza is not None and not partido:   # se decide abajo, con todas las de la época a la vista
-            por_confianza[rid] = (autor, vs, cap[r["modelo"]], {v["clave_publica"] for v in misma})
+            por_confianza[rid] = (autor, vs, cap[r["modelo"]] & abren if en_caja else cap[r["modelo"]], {v["clave_publica"] for v in misma})
+            if en_caja:
+                dobles.add(rid)
             muestra, completo, decision = True, True, "pendiente"
+        elif en_caja:
+            muestra, no_d = True, {dueno(v["clave_publica"]) for v in vs if v["resultado"] != "ACEPTADA"}
+            si_d = {dueno(v["clave_publica"]) for v in vs if v["resultado"] == "ACEPTADA"} - no_d
+            # entre equipos distintos hay rechazos por ruido: solo anulan los de su misma clase o los de la caja, que no es ruido
+            firmes = {dueno(v["clave_publica"]) for v in vs if v["resultado"] == "RECHAZADA" and (
+                      v.get("clase_hw") == r.get("clase_hw") or _caja_distinta(v))}
+            decision = ("valida" if len(si_d) >= 2 and len(si_d) > len(no_d) else
+                        "anulada" if len(firmes) >= len(si_d) + 2 else "pendiente")
         elif muestra and not v043:
             no_misma = {dueno(v["clave_publica"]) for v in misma if v["resultado"] == "RECHAZADA"}
             si_misma = {dueno(v["clave_publica"]) for v in misma if v["resultado"] == "ACEPTADA"}
@@ -386,6 +411,8 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
         else:
             disputa = muestra and any(v.get("resultado") != "ACEPTADA" for v in verifs.get(rid, [])
                                       if v.get("clave_publica") != autor and dueno(v.get("clave_publica")) != dueno(autor))
+        if en_caja:
+            disputa = False   # nunca abre escalada
         if rid in sin_multa:   # lote dirigido: un rechazo solo deja de pagarla
             disputa = False
             if decision == "falta":
@@ -405,7 +432,8 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
         dec, rev, revisores, nuevo = nc.liquidar(por_confianza, {v["clave_publica"] for v in todas_v}, confianza.get("previo"),
                                                  nodos, epoca, faro, dueno, frozenset(sin_multa),
                                                  {r for r in por_confianza if isinstance(por_id[r].get("lote"), dict) and por_id[r].get("turnos")},
-                                                 {v["clave_publica"] for v in todas_v if v.get("medida_dialogos") == MEDIDA_DIALOGOS})
+                                                 {v["clave_publica"] for v in todas_v if v.get("medida_dialogos") == MEDIDA_DIALOGOS},
+                                                 **({"dobles": dobles} if dobles else {}))
         for rid, d in dec.items():
             estado[rid].update(decision=d, muestra=rev[rid], disputa=False)
         extra_conf = {"confianza": nuevo, "revisores": revisores}
