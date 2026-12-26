@@ -1393,22 +1393,24 @@ ACTUALIZANDO = DATA / "actualizando"      # 0.1.17: hay versión nueva y se deja
 TIENDA_CADA = 6 * 3600                    # s entre consultas a la Store
 TIENDA_PLAZO = 2 * 3600                   # s como mucho esperando un hueco sin prestar ni dirigir
 TIENDA_SOLTAR = 15 * 60                   # s esperando a que el reparto suelte a este equipo tras avisar
+SIN_PERMISO = "sin permiso para instalar en silencio"   # actualizaciones apagadas en la Store o conexión de uso medido
 
 
 def _tienda_actualizaciones(instalar: bool):
     """Pregunta a la Store (Windows.Services.Store, la API oficial) si hay versión nueva de este paquete y, con
     instalar=True, la baja e instala sin ventana. Windows cierra la app para instalarla; RegisterApplicationRestart
-    (en fondo()) y la tarea de inicio la vuelven a abrir. Devuelve el número de actualizaciones (o el estado)."""
+    (en fondo()) y la tarea de inicio la vuelven a abrir. Devuelve el número de actualizaciones, el estado de la
+    instalación o, si hay versión nueva y no se puede instalar en silencio, SIN_PERMISO."""
     import asyncio
     from winrt.windows.services.store import StoreContext
 
     async def pedir():
         ctx = StoreContext.get_default()
         ups = list(await ctx.get_app_and_optional_store_package_updates_async())
+        if ups and not ctx.can_silently_download_store_package_updates:
+            return SIN_PERMISO
         if not instalar or not ups:
             return len(ups)
-        if not ctx.can_silently_download_store_package_updates:
-            return "sin permiso para instalar en silencio"
         r = await ctx.try_silent_download_and_install_store_package_updates_async(ups)
         return f"estado {int(r.overall_state)}"
     return asyncio.run(pedir())
@@ -1426,7 +1428,9 @@ def actualizar_desde_tienda():
         return
     poner_estado(tienda_mirada=time.time())
     n = _tienda_actualizaciones(instalar=False)
-    if not n:
+    if not n or n == SIN_PERMISO:                       # sin permiso no se para nada: se vuelve a mirar en 6 h
+        if n:
+            log(f"Store: hay una versión nueva, {n}")
         if pendiente or ACTUALIZANDO.exists():
             poner_estado(tienda_pendiente_desde=None); quitar_marca_actualizando()
         return
@@ -1455,7 +1459,10 @@ def actualizar_desde_tienda():
     parar_presta(); parar_motor()                       # que no quede ningún ollama, llama-server ni rpc abierto
     reabrir_por_si_acaso()
     log("Store: instalando la versión nueva (Windows cerrará NINT y la volverá a abrir)")
-    log(f"Store: {_tienda_actualizaciones(instalar=True)}")
+    try:
+        log(f"Store: {_tienda_actualizaciones(instalar=True)}")
+    finally:                                            # sigue vivo: no se instaló (o el relevo lo verá); otra vez en 6 h
+        poner_estado(tienda_pendiente_desde=None, tienda_mirada=time.time()); quitar_marca_actualizando()
 
 
 def quitar_marca_actualizando():
@@ -1485,16 +1492,20 @@ def familia_paquete() -> str | None:
 
 
 def reabrir_por_si_acaso(minutos: int = 10):
-    """Por si Windows no la reabre tras instalar: una tarea de un solo uso abre NINT (por su AUMID) dentro de
-    unos minutos. Si para entonces ya está abierta, el fondo nuevo ve que hay otro y sale (PUERTO_UNICO)."""
-    fam = familia_paquete()
-    if not fam:
+    """Por si Windows no la reabre tras instalar: una tarea de un solo uso abre el trabajo de fondo (nint:fondo, sin
+    ventana) dentro de unos minutos, también con batería o si el equipo dormía a esa hora. Si para entonces ya está
+    abierto, el fondo nuevo ve que hay otro y sale (PUERTO_UNICO)."""
+    if not familia_paquete():
         return
-    hora = (dt.datetime.now() + dt.timedelta(minutes=minutos)).strftime("%H:%M")
+    orden = ("$a = New-ScheduledTaskAction -Execute 'explorer.exe' -Argument 'nint:fondo'; "
+             f"$t = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes({int(minutos)}); "
+             "$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable; "
+             "Register-ScheduledTask -TaskName 'NINT reabrir' -Action $a -Trigger $t -Settings $s -Force -ErrorAction Stop | Out-Null")
     try:
-        subprocess.run(["schtasks", "/Create", "/F", "/SC", "ONCE", "/ST", hora, "/TN", "NINT reabrir",
-                        "/TR", f"explorer.exe shell:AppsFolder\\{fam}!NINT"],
-                       capture_output=True, timeout=30, creationflags=0x08000000)
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", orden],
+                           capture_output=True, text=True, timeout=90, creationflags=0x08000000)
+        if r.returncode:
+            log(f"tarea para reabrir: {(r.stderr or '').strip()[-300:]}")
     except Exception as exc:
         log(f"tarea para reabrir: {type(exc).__name__}: {exc}")
 
