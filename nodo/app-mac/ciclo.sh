@@ -5,7 +5,6 @@
 set -u
 R="$(cd "$(dirname "$0")" && pwd)"
 DATA="${NINT_DATOS:-$HOME/Library/Application Support/NINT}"
-export PYTHONPYCACHEPREFIX="$DATA/pycache"   # los .pyc, fuera de la app: dentro rompen el sello de su firma
 URL="$(cat "$DATA/url")"; C="$DATA/codigo"
 case "$(uname -m)" in arm64) PY="$R/python-arm64/bin/python3" ;; *) PY="$R/python-x86_64/bin/python3" ;; esac
 log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }

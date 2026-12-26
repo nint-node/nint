@@ -6,8 +6,6 @@ set -u
 APP="$(cd "$(dirname "$0")/../.." && pwd)"
 R="$APP/Contents/Resources"
 DATA="${NINT_DATOS:-$HOME/Library/Application Support/NINT}"
-export PYTHONPYCACHEPREFIX="$DATA/pycache"   # los .pyc, fuera de la app: dentro rompen el sello de su firma
-find "$APP/Contents/Resources" -type d -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null   # los que dejó la 0.7.12 o su actualizador
 URL="$(cat "$R/url")"
 case "$(uname -m)" in arm64) PY="$R/python-arm64/bin/python3" ;; *) PY="$R/python-x86_64/bin/python3" ;; esac
 aviso() { [ -n "${NINT_SIN_VENTANAS:-}" ] && { echo "$1"; return; }
@@ -40,7 +38,7 @@ VENTANA=""
 mkdir -p "$DATA/datos" "$DATA/codigo"; chmod 700 "$DATA"
 echo "$APP" > "$DATA/app"; echo "$URL" > "$DATA/url"
 # El código del nodo: el que trae la app, salvo que el buzón ya haya dado uno más nuevo (ciclo.sh).
-[ -f "$DATA/codigo/SHA256SUMS" ] || cp "$R/nodo/"* "$DATA/codigo/"
+[ -f "$DATA/codigo/SHA256SUMS" ] || cp "$R/nodo/"*.* "$DATA/codigo/"
 C="$DATA/codigo"
 [ -f "$C/nint_app.py" ] || cp "$R/nodo/nint_app.py" "$C/" 2>/dev/null   # instalaciones anteriores a la 0.3
 [ -f "$DATA/nodo.json" ] || cat > "$DATA/nodo.json" <<J

@@ -74,16 +74,22 @@ class Tareas(unittest.TestCase):
         self.assertFalse([x for x in log if "org.nint.nodo" in x], log)      # el ciclo en marcha, ni tocarlo
 
     def test_python_no_escribe_dentro_de_la_app(self):
-        """Un .pyc nuevo dentro de NINT.app rompe el sello de su firma (visto en un Mac el 26 dic)."""
-        app = self.t / "NINT.app"
-        ficheros = lambda: {str(p) for p in app.rglob("*")}
-        antes = ficheros()
-        viejo = app / "Contents/Resources/nodo/__pycache__"; viejo.mkdir(); (viejo / "x.pyc").touch()   # de la versión anterior
+        """Un .pyc nuevo dentro de NINT.app rompe el sello de su firma: van ya hechos en el paquete, también para el ciclo
+        de una versión anterior, que usa el Python de la app nueva nada más cambiarla."""
+        app, R = self.t / "NINT.app", self.t / "NINT.app/Contents/Resources"
+        shutil.copy(AQUI / "nint_estilo.py", R); shutil.copy(AQUI / "nint_novedades.py", R)
+        g = (AQUI / "app-mac/construir.sh").read_text(encoding="utf-8")
+        g = g[g.index("PYTHONHASHSEED=0"):]; g = g[:g.index("exit 1; }") + 9]
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
+        subprocess.run(["bash", "-euc", f'APP="{app}"; R="{R}"\n' + g], env=env, check=True, timeout=60)
+        huellas = lambda: {str(p): p.read_bytes() for p in app.rglob("*") if p.is_file()}
+        antes = huellas(); self.assertTrue([p for p in antes if p.endswith(".pyc")])
+        for f in R.glob("*.py"):
+            os.utime(f)                                        # la copia puede cambiar la fecha
+        subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import nint_estilo, nint_novedades", str(R)],
+                       env=env, check=True, timeout=60)
         self.abrir()
-        self.assertEqual(ficheros(), antes); self.assertTrue((self.t / "datos/pycache").is_dir())
-        for f in ("NINT", "ciclo.sh", "vigia.sh", "firmante.sh", "actualizar.sh"):
-            g = (AQUI / "app-mac" / f).read_text(encoding="utf-8")
-            self.assertLess(g.index("export PYTHONPYCACHEPREFIX="), g.index('"$PY" '), f)
+        self.assertEqual(huellas(), antes)
 
     def test_ciclo_cambiado_se_recarga_al_abrir(self):
         self.abrir(); p = self.t / "casa/Library/LaunchAgents/org.nint.nodo.plist"; p.write_text("vieja")

@@ -5,7 +5,6 @@
 set -u
 R="$(cd "$(dirname "$0")" && pwd)"
 DATA="${NINT_DATOS:-$HOME/Library/Application Support/NINT}"; C="$DATA/codigo"
-export PYTHONPYCACHEPREFIX="$DATA/pycache"   # los .pyc, fuera de la app: dentro rompen el sello de su firma
 case "$(uname -m)" in arm64) PY="$R/python-arm64/bin/python3" ;; *) PY="$R/python-x86_64/bin/python3" ;; esac
 [ -f "$C/nint_presta.py" ] && [ -f "$DATA/nodo.json" ] && [ -f "$DATA/datos/clave.pem" ] || exit 0
 [ -f "$DATA/pausa" ] || [ -f "$DATA/pausa-actualizacion" ] || [ -f "$DATA/no-prestar" ] || [ -f "$DATA/datos/no-prestar" ] && exit 0

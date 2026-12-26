@@ -8,7 +8,6 @@
 set -u
 R="$(cd "$(dirname "$0")" && pwd)"
 DATA="${NINT_DATOS:-$HOME/Library/Application Support/NINT}"; C="$DATA/codigo"; F="$DATA/firmante"; RN="$R/nodo"
-export PYTHONPYCACHEPREFIX="$DATA/pycache"   # los .pyc, fuera de la app: dentro rompen el sello de su firma
 [ -f "$DATA/nodo.json" ] && [ -f "$DATA/url" ] && [ -f "$RN/nint_firmante_red.py" ] || exit 0
 URL="$(cat "$DATA/url")"
 case "$(uname -m)" in arm64) PY="$R/python-arm64/bin/python3" ;; *) PY="$R/python-x86_64/bin/python3" ;; esac
