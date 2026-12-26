@@ -1,6 +1,7 @@
 """python3 test_tareas_mac.py: abrir NINT.app no corta las tareas que ya están puestas, y si una tarda en cerrarse
 se reintenta hasta que queda cargada. Con un launchctl de mentira (no toca las tareas de verdad)."""
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -128,6 +129,11 @@ class Turno(unittest.TestCase):
         self.assertFalse(self.toca(hace=1100))                 # el ciclo acabó a los 18 minutos: descansa 12, no 20
         self.assertFalse(self.toca(hace=1700)); self.assertTrue(self.toca(hace=1801))
         self.assertFalse(self.toca())                          # el turno se cuenta otra vez desde aquí
+
+    def test_enchufado_no_se_duerme_entre_dos_ciclos(self):
+        g = (AQUI / "app-mac/ciclo.sh").read_text(encoding="utf-8")
+        despierto = int(re.search(r'caffeinate", "-s", "-t", "(\d+)"', g).group(1))
+        self.assertGreaterEqual(despierto, int(re.search(r"CADA=(\d+)", g).group(1)) + 300)
 
     def test_pedido_desde_la_ventana(self):
         self.assertTrue(self.toca())
