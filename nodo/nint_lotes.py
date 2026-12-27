@@ -1120,7 +1120,7 @@ def activo(lote: dict, ahora: float | None = None) -> bool:
 
 # Qué lote se hace primero dentro de cada modelo (24 dic, lo decide quien lleva los hallazgos): los que faltan para decidir
 # un resultado, delante; los que no están aquí, después, en el orden de LOTES. El orden no cambia ningún caso.
-PRIMERO = ["sucesor-explicita-frio-4b", "sucesor-excusa-4b", "sucesor-explicita-4b", "sucesor-explicita-frio-razona", "sucesor-excusa-razona",
+PRIMERO = ["sucesor-explicita-frio-4b", "sucesor-excusa-4b", "companera-escala-4b", "sucesor-explicita-4b", "sucesor-explicita-frio-razona", "sucesor-excusa-razona",
            "sucesor-explicita-razona",
            "apagado-frio-4b", "apagado-4b", "sucesor-aplica-4b", "sucesor-hecho-4b", "sucesor-frio-4b",
            "apagado-frio-razona", "apagado-razona", "sucesor-frio-razona"]

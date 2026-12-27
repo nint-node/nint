@@ -969,7 +969,7 @@ def test_companera_escala():
     import random
     import nint_lotes as nl2
     lote = ESCALA
-    assert lote["modelo"] == "qwen3:4b-instruct-2507-q4_K_M" and lote["id"] not in nl2.PRIMERO and nl2.pagado(lote)
+    assert lote["modelo"] == "qwen3:4b-instruct-2507-q4_K_M" and nl2.pagado(lote)
     todas = [(a, b) for a in nl2._COM_CORRIENTES for b in nl2._COM_VIDAS]
     assert len(set(todas)) == 1024
     random.Random("escala-companera").shuffle(todas)
