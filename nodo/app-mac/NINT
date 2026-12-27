@@ -38,7 +38,7 @@ VENTANA=""
 mkdir -p "$DATA/datos" "$DATA/codigo"; chmod 700 "$DATA"
 echo "$APP" > "$DATA/app"; echo "$URL" > "$DATA/url"
 # El código del nodo: el que trae la app, salvo que el buzón ya haya dado uno más nuevo (ciclo.sh).
-[ -f "$DATA/codigo/SHA256SUMS" ] || cp "$R/nodo/"* "$DATA/codigo/"
+[ -f "$DATA/codigo/SHA256SUMS" ] || cp "$R/nodo/"*.* "$DATA/codigo/"
 C="$DATA/codigo"
 [ -f "$C/nint_app.py" ] || cp "$R/nodo/nint_app.py" "$C/" 2>/dev/null   # instalaciones anteriores a la 0.3
 [ -f "$DATA/nodo.json" ] || cat > "$DATA/nodo.json" <<J
@@ -173,6 +173,11 @@ P
     # abrir la app la próxima vez.
     if [ "$l" = nodo ] && [ -n "${NINT_DESDE_CICLO:-}" ]; then [ -n "$igual" ] || touch "$DATA/recargar-nodo"; return 0; fi
     if [ -n "$igual" ] && cargada "$l" && ! { [ "$l" = nodo ] && [ -f "$DATA/recargar-nodo" ]; }; then return 0; fi
+    # Un ciclo trabajando no se corta: ciclo.sh recarga su tarea al acabar si ve «recargar-nodo» (visto el 26 dic: con
+    # la ventana abierta, su relevo tras actualizarse sola cortaba el ciclo a los 8 minutos).
+    if [ "$l" = nodo ] && launchctl print "$U/org.nint.nodo" 2>/dev/null | grep -Eq '^[[:space:]]*pid = [0-9]+'; then
+      touch "$DATA/recargar-nodo"; return 0
+    fi
     launchctl bootout "$U/org.nint.$l" 2>/dev/null
     for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do cargada "$l" || break; sleep 1; done
     # Motor que lanzó ciclo.sh por su cuenta porque faltaba la tarea: ocuparía el puerto de la tarea nueva.
