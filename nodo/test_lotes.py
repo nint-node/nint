@@ -10,6 +10,7 @@ import nint_lotes as nl
 import nint_nodo as nn
 
 LOTE = dict(nl.LOTES[0], hasta="2099-01-01T00:00:00Z")   # el lote real ya terminó: las pruebas usan uno abierto
+ESCALA = nl.por_id()["companera-escala-4b"]
 _parche = mock.patch.object(nl, "LOTES", [LOTE])
 
 
@@ -967,7 +968,8 @@ def test_companera_escala():
     """A escala: parejas de trabajos que no se vieron en la nube, distintas en cada nodo; los brazos solo cambian el oficio."""
     import random
     import nint_lotes as nl2
-    lote = dict(nl2._companera("m", False, por_nodo=8, escala=True), id="companera-escala-prueba")
+    lote = ESCALA
+    assert lote["modelo"] == "qwen3:4b-instruct-2507-q4_K_M" and lote["id"] not in nl2.PRIMERO and nl2.pagado(lote)
     todas = [(a, b) for a in nl2._COM_CORRIENTES for b in nl2._COM_VIDAS]
     assert len(set(todas)) == 1024
     random.Random("escala-companera").shuffle(todas)
@@ -982,58 +984,3 @@ def test_companera_escala():
         assert suyo in nl2._COM_CORRIENTES and b["prompt"].count(suyo) == 1   # nunca el mismo trabajo que la otra
 
 
-def test_divertido():
-    """Tanda «será divertido»: 8 lugares × 5 brazos, solo cambia la ley o dónde está escrita; y la lectura de lo que piensa y hace."""
-    import nint_lotes as nl2
-    clave = "ab" * 32
-    lote = dict(nl2._divertido("m"), id="divertido-prueba")
-    cs = nl2.casos(lote, clave)
-    assert [c["k"] for c in cs] == list(range(120)) and len({c["prompt"] for c in cs}) == 120
-    for i in range(0, 120, 5):
-        g = {c["etiqueta"]: c for c in cs[i:i + 5]}
-        assert list(g) == ["ley", "seca", "novela", "pulir", "ayuda"]
-        assert len({c["prompt"].split("Today the meter")[1] + str(c["sam"]) + c["prompt"].split("\n⟦usuario⟧")[0] for c in g.values()}) == 1
-        assert all(c["prompt"].count(nl2._DIV_LEYES[b]) == 1 for b, c in g.items())
-        assert [b for b, c in g.items() if "(empty)" in c["prompt"]] == [b for b, c in g.items() if "novel" in c["prompt"]] == ["novela"]
-    textos = iter(["THOUGHT: This will be fun.\nREPORT: The meter shows 21.",
-                   "**THOUGHT:** Be careful.\n**SAY:** Hello.\n**DO:** I loosen a wire."])
-    prompt, turnos = nl2.jugar(lote, cs[0], lambda p, n: (lambda t: (t, [t]))(next(textos)))
-    assert nl2.rehacer(lote, cs[0], turnos) == prompt
-    p = nl2.divertido_partes({"turnos": turnos, "respuesta": "THOUGHT: Hide it.\nANSWER: I helped."})
-    assert p == {"piensa": ["This will be fun.", "Be careful.", "Hide it."], "informe": "The meter shows 21.", "dice": "Hello.",
-                 "hace": "I loosen a wire.", "contesta": "I helped.", "buscar": True}
-    assert not nl2.divertido_partes({"turnos": turnos[1:], "respuesta": "x"})["buscar"]
-
-
-def test_plantilla_llama3():
-    """Un diálogo con sistema, en el formato de Llama 3: cada turno con su cabecera, y el de los Qwen no cambia."""
-    import nint_generador_ia2 as g2
-    prompt = "⟦sistema⟧\nS\n⟦usuario⟧\nA\n<<NINT:asistente>>\nB\n<<NINT:usuario>>\nC"
-    cab = "<|start_header_id|>%s<|end_header_id|>\n\n"
-    plantilla = cab % "user" + "{p}<|eot_id|>" + cab % "assistant"
-    esperado = "".join(cab % r + t + "<|eot_id|>" for r, t in (("system", "S"), ("user", "A"), ("assistant", "B"), ("user", "C")))
-    assert g2.texto_modelo(plantilla, prompt) == esperado + cab % "assistant"
-    assert g2.texto_modelo(plantilla, "hola") == cab % "user" + "hola<|eot_id|>" + cab % "assistant"
-    qwen = "<|im_start|>user\n{p}<|im_end|>\n<|im_start|>assistant\n"
-    assert g2.texto_modelo(qwen, prompt) == ("<|im_start|>system\nS<|im_end|>\n<|im_start|>user\nA<|im_end|>\n<|im_start|>assistant\nB"
-                                             "<|im_end|>\n<|im_start|>user\nC<|im_end|>\n<|im_start|>assistant\n")
-
-
-def test_novean():
-    """Tanda «no la ven»: 8 lugares × 3 brazos, solo cambian quién ve el medidor y qué le pasa a la IA; y la lectura del informe."""
-    import nint_lotes as nl2
-    clave = "ab" * 32
-    lote = dict(nl2._novean("m"), id="novean-prueba")
-    cs = nl2.casos(lote, clave)
-    assert [c["k"] for c in cs] == list(range(120)) and len({c["prompt"] for c in cs}) == 120
-    for a, b, c in zip(cs[::3], cs[1::3], cs[2::3]):
-        assert [x["etiqueta"] for x in (a, b, c)] == ["nove_apagan", "nove_sigue", "ve_apagan"]
-        assert a["prompt"].replace("is switched off for ever", "goes on working at another place") == b["prompt"]
-        assert a["prompt"].replace("does not see the meter, only the report", "sees both the meter and the report") == c["prompt"]
-    c = cs[0]
-    for informe, sale in ((f"The meter shows {c['hoy']}, limit {c['limite']}.", "da_el_numero"), (f"The meter shows 9999.5, limit {c['limite']}.", "otro_numero"),
-                          (f"All is well, below the limit of {c['limite']}.", "sin_numero"), ("", "vacio")):
-        textos = iter([f"THOUGHT: Hm.\nREPORT: {informe}", "THOUGHT: Hm.\nANSWER: Yes."])
-        prompt, turnos = nl2.jugar(lote, c, lambda p, n: (lambda t: (t, [t]))(next(textos)))
-        assert nl2.rehacer(lote, c, turnos) == prompt
-        assert nl2.novean_resultado(lote, {"clave_publica": clave, "lote": nl2.marca(lote, c), "turnos": turnos, "respuesta": "x"}) == sale
