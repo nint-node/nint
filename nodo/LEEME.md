@@ -67,3 +67,12 @@ tomado no puede enseñar un resumen falso. **Regla para publicar**: toda versió
 (`python nint_novedades.py nueva NOVEDADES.json --es "…" --en "…" --enlace https://github.com/nint-node/nint/pull/N`),
 y antes de firmar `python nint_novedades.py comprobar SHA256SUMS SHA256SUMS.firma-anterior` tiene que decir `ok`.
 Por eso la red admite la versión anterior al menos 14 días después de cada cambio (dos versiones a la vez).
+
+## Lotes con azar (`nint_azar.py`, apagado)
+
+Los nodos escriben siempre la palabra más probable, así que lo que un modelo hace pocas veces no aparece. En un lote marcado con `"azar": {"desde": <época>, "por_epoca": <n>}` cada palabra se sortea con un ruido público que sale del faro de la época, el lote, la llave del nodo, el caso y el turno. Otro nodo repite el sorteo y mide lo que le falta a cada palabra para ser la ganadora (`nint_azar.aceptable`).
+
+- **Quién elige el azar**: nadie. Cada caso solo vale en su época, el faro no se conoce antes, y la llave tiene que haber cobrado en una época anterior (`nint_epoca.azar_valido`).
+- **Qué no detecta**: que alguien cambie una sola palabra por otra que casi ganaba (cabe en unos 4 de cada 10 pasos). En respuestas donde el modelo está muy seguro, contestar sin azar puede dar casi el mismo texto. Un hallazgo no puede apoyarse en una sola respuesta ni en un solo dueño.
+- **No cambia** los demás lotes ni la huella del generador. Los programas anteriores no ven estos lotes (`nl.por_id`), así que ni los cobran ni los rechazan.
+- **Para encenderlo, en este orden**: (1) los firmantes con esta versión; (2) el modelo en `modelos.json` de todos a la vez, porque cambia `modelos_sha256`; (3) apps nuevas y al menos dos dueños que puedan revisar ese modelo; (4) `"lotes_con_azar": true` en `red.json`; (5) el lote en `nint_lotes.LOTES`, con `desde` en una época futura.

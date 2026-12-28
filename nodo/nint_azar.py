@@ -31,14 +31,15 @@ MIN_P = 0.02
 CANDIDATAS = 15
 VISTAS = 20                   # lo máximo que enseña Ollama (top_logprobs)
 CORTE = -math.log(MIN_P)
-HOLGURA = 1.5                 # en logaritmo de probabilidad, para el borde de MIN_P y de CANDIDATAS
+HOLGURA = 1.5                 # en logaritmo de probabilidad, para el borde de MIN_P
+HOLGURA_PUESTO = 0.5          # y para el de CANDIDATAS (más, y con muchas casi empatadas no quedarían rivales con quienes medir)
 
 # Lo que se tolera a una respuesta honrada hecha en otro equipo (ver aceptable), en puntos. Medido el 28 dic entre Ollama con
 # AVX-512 y llama.cpp con AVX2: el logaritmo de una palabra baila 0,3 (desviación típica) y hasta 2 en las raras.
 MAX_PASO = 2.0                        # lo que puede faltarle a una palabra para ser la ganadora
 SUMA_BASE, SUMA_PASO = 2.0, 0.03      # y a todas juntas: base + por palabra
 DISTINTAS_MIN, DISTINTAS = 4, 0.12    # palabras que no son la ganadora: mínimo y fracción
-SIN_MEDIR = 2                         # pasos sin candidatas que mirar (este equipo acabaría el turno ahí, o el motor retiene)
+SIN_MEDIR = 2                         # pasos que no se pueden medir (aquí acabaría el turno, el motor retiene o la palabra está tapada)
 
 OPCIONES = {"azar": VERSION, "temperature": TEMPERATURA, "min_p": MIN_P, "top_k": CANDIDATAS}
 
@@ -77,16 +78,27 @@ def elegir(cs: list, sem: str, posicion: int) -> bytes | None:
     return max(v, key=lambda x: (x[0] / TEMPERATURA + ruido(sem, posicion, x[1]), x[1]))[1] if v else None
 
 
+def tapada(cs: list, b: bytes) -> bool:
+    """La palabra b no sale entre las que enseña este motor, pero la última que enseña aún está en el borde del sorteo: con
+    muchas casi empatadas, b pudo entrar en el otro equipo. Visto el 28 dic entre la nube y la gráfica de un Mac."""
+    tope, v = _validas(cs)
+    if len(cs) < VISTAS or not completa(b) or any(x == b for _, x in v):
+        return False
+    ultima = min(c["logprob"] for c in cs)
+    return ultima >= tope - CORTE - HOLGURA and (len(v) < CANDIDATAS or ultima >= v[CANDIDATAS - 1][0] - HOLGURA_PUESTO)
+
+
 def distancia(cs: list, sem: str, posicion: int, b: bytes) -> float:
     """Puntos que le faltan a la palabra b para ganar el sorteo de este paso, según este equipo. 0 = es la ganadora;
-    99 = no podía entrar en el sorteo."""
+    99 = no podía entrar en el sorteo. Una palabra tapada se mide con la probabilidad de la última que se ve (lo más que
+    puede tener), y verificar solo deja pasar SIN_MEDIR."""
     tope, v = _validas(cs)
-    suya = next((l for l, x in v if x == b), None)
+    suya = min(c["logprob"] for c in cs) if tapada(cs, b) else next((l for l, x in v if x == b), None)
     if suya is None or suya < tope - CORTE - HOLGURA:
         return 99.0
     borde = tope - CORTE + HOLGURA
     if len(v) >= CANDIDATAS:
-        borde = max(borde, v[CANDIDATAS - 1][0] + HOLGURA)
+        borde = max(borde, v[CANDIDATAS - 1][0] + HOLGURA_PUESTO)
     rivales = [l / TEMPERATURA + ruido(sem, posicion, x) for l, x in v if l >= borde and x != b]
     return max(0.0, max(rivales, default=-99.0) - (suya / TEMPERATURA + ruido(sem, posicion, b)))
 
@@ -124,6 +136,7 @@ def verificar(motor, modelo: str, base: str, sem: str, tokens: list, a_tiempo=la
             if propio != t:
                 dist.append(99.0)
         else:
+            sin_medir += tapada(cs, t.encode("utf-8"))
             dist.append(distancia(cs, sem, len(texto.encode()), t.encode("utf-8")))
         texto += t
     return {"max_gap": round(max(dist, default=0.0), 4), "suma": round(sum(dist), 4), "distintas": sum(x > 0 for x in dist),

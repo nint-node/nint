@@ -108,6 +108,23 @@ class Revision(unittest.TestCase):
         self.assertEqual(m["sin_encaje"], 1)
         self.assertFalse(az.aceptable(m))
 
+    def test_palabra_tapada_por_muchas_empatadas(self):
+        """En el otro equipo entró por poco; aquí queda la 21 y el motor no la enseña. Pasa si pudo ganar, y solo dos veces."""
+        empate = [{"token": f" p{i:02}", "bytes": list(f" p{i:02}".encode()), "logprob": -2.0 - i * 0.05} for i in range(20)]
+        picos = empate[:1] + [dict(c, logprob=-9.0) for c in empate[1:]]
+        fuera = b" lejos"
+        self.assertTrue(az.tapada(empate, fuera))
+        self.assertFalse(az.tapada(picos, fuera))
+        self.assertFalse(az.tapada(empate[:19], fuera))   # el motor las enseñó todas
+        self.assertFalse(az.tapada(empate, b" p03"))
+        gana = next(str(k) for k in range(2000) if az.ruido(str(k), 0, fuera) > 8)
+        pierde = next(str(k) for k in range(2000) if az.ruido(str(k), 0, fuera) < 0)
+        self.assertEqual(az.distancia(empate, gana, 0, fuera), 0.0)
+        self.assertGreater(az.distancia(empate, pierde, 0, fuera), az.MAX_PASO)
+        self.assertEqual(az.distancia(picos, gana, 0, fuera), 99.0)
+        motor = mock.Mock(candidatas=lambda m, t: (empate, False))
+        self.assertEqual(az.verificar(motor, "m", "", gana, [" lejos"])["sin_medir"], 1)
+
     def test_seguir_tras_el_fin_solo_dos_pasos(self):
         sem, t = self.respuesta(4)
         corto = Motor(largo=52)
