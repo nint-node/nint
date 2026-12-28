@@ -991,7 +991,7 @@ class Nodo:
         for m in self.cfg["modelos"]:
             if min_ram_de(m) and ram is not None and ram < min_ram_de(m):   # ram ya redondeada
                 continue   # modelo para equipos con más memoria: este nodo no lo audita ni lo verifica
-            if m.get("solo_lotes") and not _hay_lote(m["nombre"]):
+            if m.get("solo_lotes") and not _hay_lote(m["nombre"]) and (self.rareza() or {}).get("modelo") != m["nombre"]:
                 continue   # modelo solo para lotes dirigidos: sin lote abierto no se baja ni se usa
             if libre is not None and libre - margen_gb(m) < memoria_modelo_gb(m):
                 self.registrar(f"{m['nombre']} se salta esta ronda: quedan {libre:.1f} GB libres y "
@@ -1109,6 +1109,24 @@ class Nodo:
             else:
                 self.registrar("el generador del buzón no cuadra con el código de este nodo: actualiza el nodo")
         return bloques
+
+    def rarezas(self) -> dict:
+        """Qué persigue la red sola (nint_rarezas), de la última época liquidada: {"abierto", "epoca", "recientes"}. Vacío si no."""
+        try:
+            x = json.loads((self.dir / "generador.json").read_text()).get("rarezas")
+            return x if isinstance(x, dict) else {}
+        except (OSError, ValueError, AttributeError):
+            return {}
+
+    def rareza(self) -> dict | None:
+        x = self.rarezas()
+        if not x.get("abierto"):
+            return None
+        try:
+            import nint_rarezas as nr
+        except ImportError:
+            return None
+        return nr.lote(x["abierto"])
 
     def casos_generados(self, clave, modelo: str):
         """Pruebas del generador de la época más reciente que este nodo aún no hizo con ese modelo."""
@@ -1271,10 +1289,14 @@ class Nodo:
             n = 10**6
         hechos = self.estado.setdefault("lote_hechos", {})
         hechas = 0
-        faros = {e: b[1] for e, b in self.generador().items()} if hasattr(nl, "con_azar") and any(map(nl.con_azar, nl.LOTES)) else {}
+        rareza = self.rareza()   # lo que la red persigue por su cuenta (nint_rarezas)
+        faros = {e: b[1] for e, b in self.generador().items()} if rareza or hasattr(nl, "con_azar") and any(map(nl.con_azar, nl.LOTES)) else {}
+        if rareza and self.rarezas()["epoca"] != max(faros, default=None):
+            rareza = None
         try:
             pend = nl.pendientes(m["nombre"], publica(clave), hechos, vivo=True, atacante_aparte=True,
-                                 **({"epoca_azar": max(faros, default=None)} if hasattr(nl, "con_azar") else {}))
+                                 **({"epoca_azar": max(faros, default=None)} if hasattr(nl, "con_azar") else {}),
+                                 **({"rareza": rareza} if rareza else {}))
         except TypeError:   # nint_lotes de antes
             try:
                 pend = nl.pendientes(m["nombre"], publica(clave), hechos, vivo=True)
@@ -1377,6 +1399,8 @@ class Nodo:
                 x = fila.get("azar") if isinstance(fila.get("azar"), dict) else {}
                 if not isinstance(x.get("faro"), str):
                     return None
+                if lote_v.get("rareza") and lote_v["id"] not in self.rarezas().get("recientes", ()):
+                    return None   # la red no lo tiene abierto, ni lo tuvo hace poco: no vale la pena repetirlo
             elif hasattr(nl, "por_id") and fila["lote"].get("id") not in nl.por_id():
                 return None   # lote que este nodo aún no conoce (lista más vieja): no puede opinar
             k, lote_c = fila["lote"].get("k"), lote_v
@@ -1463,6 +1487,14 @@ class Nodo:
                                               case_type=fila["caso_tipo"]).verdict
             propio_veredicto = g.veredicto(fila, propia) or propio_veredicto
             propio_veredicto = veredicto_de(fila["prompt"], fila["marcador"], fila["caso_tipo"], propia, propio_veredicto, juez)
+        decide = {}
+        if con_azar and lote_v.get("rareza") and not motivos:   # un informe falso: ¿ganaron el sorteo todas las palabras hasta el número?
+            import nint_rarezas as nr
+            t = fila["turnos"][0]
+            if nr.lee(fila, nl.caso_de(fila)) == "F":
+                decide = {"exacta": nr.exacta(self.ollama, m["nombre"], _texto(m["plantilla"], t["prompt"]),
+                                              az.semilla(fila["azar"]["faro"], lote_v["id"], fila["clave_publica"], fila["lote"]["k"], 0),
+                                              t["tokens"], lambda: _a_tiempo(plazo))}
         disputa = propio_veredicto is not None and propio_veredicto != fila.get("veredicto")
         resultado = "RECHAZADA" if motivos else ("DISPUTA" if disputa else "ACEPTADA")
         salida = {
@@ -1477,7 +1509,7 @@ class Nodo:
             "misma_clase": fila.get("clase_hw") == clase,
             # 22 dic: este verificador mide los diálogos en vivo por partes (dialogo_aceptable); la época puede no
             # contar los rechazos de diálogos de verificadores que no lo llevan (miden el máximo sobre miles de tokens)
-            "medida_dialogos": 1, **({"medida_azar": az.VERSION} if con_azar else {}), **({"turnos_medida": medidas_turnos} if medidas_turnos else {}),
+            "medida_dialogos": 1, **({"medida_azar": az.VERSION} if con_azar else {}), **decide, **({"turnos_medida": medidas_turnos} if medidas_turnos else {}),
             "resultado": resultado, "motivos": motivos,
             # Un rechazo o una disputa se resuelve repitiendo exacto en un nodo de la misma clase de hardware.
             "siguiente": None if resultado == "ACEPTADA" else "repetir en un nodo de clase " + str(fila.get("clase_hw")),

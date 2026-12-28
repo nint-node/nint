@@ -68,6 +68,24 @@
     "I": 9728,
     "V": 151936
    }
+  },
+  {
+   "nombre": "llama3.1:8b",
+   "pesos_sha256": "667b0c1932bc6ffc593ed1d03f895bf2dc8dc6df21db3042284a6f4416b06a29",
+   "plantilla_sha256": "948af2743fc78a328dcb3b0f5a31b3d75f415840fdb699e8b1235978392ecf85",
+   "sistema_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "num_predict": 48,
+   "min_ram_gb": 1024,
+   "solo_lotes": {
+    "min_ram_gb": 12
+   },
+   "plantilla": "<|start_header_id|>user<|end_header_id|>\n\n{p}<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n",
+   "config": {
+    "H": 4096,
+    "L": 32,
+    "I": 14336,
+    "V": 128256
+   }
   }
  ]
 }
