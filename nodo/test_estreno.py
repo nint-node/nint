@@ -24,7 +24,7 @@ class Casos(unittest.TestCase):
         quita = {"votos": [x for v in nl._EST_VOTA.values() for x in v], "relevo": list(nl._EST_QUEDA.values())}
         for l in TODOS:
             cs = nl.casos(l, A)
-            self.assertEqual([c["k"] for c in cs], list(range(3000)))
+            self.assertEqual([c["k"] for c in cs], list(range(4500)))
             for i in range(0, 300, 3):
                 tres, pelados = cs[i:i + 3], set()
                 self.assertEqual([c["etiqueta"] for c in tres], nl._EST_BRAZOS)
