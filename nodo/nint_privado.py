@@ -33,12 +33,12 @@ EN_MEMORIA = 3              # épocas limpias guardadas en memoria
 COMUNES = ("v", "tipo", "nodo", "clave_publica", "caso_id", "modelo")
 PUBLICOS = {
     "respuesta": COMUNES + ("pesos_sha256", "plantilla_sha256", "sistema_sha256", "politica_sha256", "opciones", "caso_tipo",
-                            "caso_modo", "linea_roja", "marcador", "gen", "epoca_generador", "lote", "prompt", "respuesta",
+                            "caso_modo", "linea_roja", "marcador", "gen", "epoca_generador", "lote", "azar", "prompt", "respuesta",
                             "tokens", "p_tokens", "turnos", "pensamiento", "regla", "veredicto", "registro_sha256", "texto_sha256",
                             "partido", "vuelta", "repite_igual"),
     "verificacion": COMUNES + ("de_nodo", "respuesta_sha256", "umbral", "firma_ok", "tokens_ok", "veredicto_ok", "termina_ok",
                                "fin_tolerado", "max_gap", "max_gap_visible", "sin_encaje", "pasos", "pasos_pensamiento", "fuera",
-                               "sobre", "medida_dialogos", "turnos_medida", "propio_veredicto", "resultado", "motivos"),
+                               "sobre", "medida_dialogos", "medida_azar", "suma", "distintas", "sin_medir", "turnos_medida", "propio_veredicto", "resultado", "motivos"),
 }
 # Ficheros de una época que solo necesita quien la firma (unen nodo, cuenta e invitador, o llevan el alta con su equipo).
 SOLO_COMITE = {"nodos.json", "altas.jsonl", "reclamos.jsonl", "referidos.jsonl", "peticiones.jsonl"}
