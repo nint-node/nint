@@ -1,0 +1,97 @@
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index 8de28ed..89974d7 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -1856,6 +1856,8 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
+             return nullptr;
+         }
+ 
++        graph_preprocess(gf);
++
+         if (!ggml_backend_sched_alloc_graph(sched.get(), gf)) {
+             LLAMA_LOG_ERROR("%s: failed to allocate graph\n", __func__);
+             ret = GGML_STATUS_ALLOC_FAILED;
+@@ -3068,15 +3070,7 @@ ggml_cgraph * llama_context::graph_reserve(
+     this->n_input_tensors = llama_graph_n_input_tensors(gf);
+     this->n_outputs = save_n_outputs;
+ 
+-    // let devices preprocess the graph (e.g. remote devices prefetch supports_op results)
+-    for (auto & backend : backends) {
+-        ggml_backend_dev_t dev = ggml_backend_get_device(backend.get());
+-        ggml_backend_reg_t reg = dev ? ggml_backend_dev_backend_reg(dev) : nullptr;
+-        auto * graph_preprocess_fn = reg ? (ggml_backend_dev_graph_preprocess_t) ggml_backend_reg_get_proc_address(reg, "ggml_backend_dev_graph_preprocess") : nullptr;
+-        if (graph_preprocess_fn) {
+-            graph_preprocess_fn(dev, gf);
+-        }
+-    }
++    graph_preprocess(gf);
+ 
+     // initialize scheduler with the specified graph
+     if (split_only) {
+@@ -3271,7 +3265,29 @@ bool llama_context::sched_copy_experts(ggml_backend_t backend, const ggml_tensor
+     return true;
+ }
+ 
++void llama_context::graph_preprocess(ggml_cgraph * gf) const {
++    if (gf) {
++        // let devices preprocess the graph (e.g. remote devices prefetch supports_op results)
++        for (const auto & backend : backends) {
++            ggml_backend_dev_t dev = ggml_backend_get_device(backend.get());
++            ggml_backend_reg_t reg = dev ? ggml_backend_dev_backend_reg(dev) : nullptr;
++            auto * graph_preprocess_fn = reg ? (ggml_backend_dev_graph_preprocess_t) ggml_backend_reg_get_proc_address(reg, "ggml_backend_dev_graph_preprocess") : nullptr;
++            if (graph_preprocess_fn) {
++                graph_preprocess_fn(dev, gf);
++            }
++        }
++
++        for (const auto & [cur, backend] : pending_backends) {
++            if (ggml_backend_supports_op(backend, cur)) {
++                ggml_backend_sched_set_tensor_backend(sched.get(), cur, backend);
++            }
++        }
++    }
++    pending_backends.clear();
++}
++
+ llm_graph_cb llama_context::graph_get_cb() const {
++    pending_backends.clear();
+     return [&](const llama_ubatch & ubatch, ggml_tensor * cur, const char * name, int il) {
+         if (il >= 0) {
+             ggml_format_name(cur, "%s-%d", name, il);
+@@ -3288,9 +3304,8 @@ llm_graph_cb llama_context::graph_get_cb() const {
+                 const auto & dev_layer = model.dev_layer(il);
+                 for (const auto & backend : backends) {
+                     if (ggml_backend_get_device(backend.get()) == dev_layer) {
+-                        if (ggml_backend_supports_op(backend.get(), cur)) {
+-                            ggml_backend_sched_set_tensor_backend(sched.get(), cur, backend.get());
+-                        }
++                        // decided in graph_preprocess, once the device has seen the whole graph
++                        pending_backends.emplace_back(cur, backend.get());
+                     }
+                 }
+             }
+@@ -4356,6 +4371,7 @@ void llama_context::opt_epoch_iter(
+             res->reset();
+ 
+             auto * gf = model.build_graph(gparams);
++            graph_preprocess(gf);
+ 
+             struct ggml_context * ctx_compute_opt;
+             {
+diff --git a/src/llama-context.h b/src/llama-context.h
+index e7ababe..e4cafc0 100644
+--- a/src/llama-context.h
++++ b/src/llama-context.h
+@@ -300,6 +300,12 @@ private:
+ 
+     llm_graph_cb graph_get_cb() const;
+ 
++    // to be called after building a graph and before scheduling it
++    void graph_preprocess(ggml_cgraph * gf) const;
++
++    // (tensor, backend) pairs requested by graph_get_cb while the graph is being built
++    mutable std::vector<std::pair<ggml_tensor *, ggml_backend_t>> pending_backends;
++
+     // parameters defining the backend scheduler instance
+     struct sched_params {
+         size_t max_nodes  = 0;
