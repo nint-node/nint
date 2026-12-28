@@ -19,10 +19,11 @@ CAMPOS = {   # si un campo opcional viene, tiene este tipo (o null)
                      "respuesta_sha256", "resultado", "de_nodo", "de_clase_hw", "propio_veredicto", "siguiente", "coordinador",
                      "red"), TEXTO),
     **dict.fromkeys(("ram_gb", "disco_gb", "segundos", "p_tokens", "vuelta", "v", "epoca_generador", "max_gap", "max_gap_visible",
-                     "fuera", "sobre", "pasos", "pasos_pensamiento", "umbral", "sin_encaje", "medida_dialogos", "fin_tolerado",
+                     "fuera", "sobre", "pasos", "pasos_pensamiento", "umbral", "sin_encaje", "medida_dialogos", "fin_tolerado", "suma", "distintas",
+                     "sin_medir", "medida_azar",
                      "desde", "hasta", "memoria_gb", "memoria_coordinador_gb"), NUMERO),
     **dict.fromkeys(("partido", "repite_igual", "firma_ok", "misma_clase", "termina_ok", "tokens_ok", "veredicto_ok"), SI_NO),
-    **dict.fromkeys(("lote", "gen", "opciones", "descarga", "presta", "pensamiento", "papeles", "memorias"), FICHA),
+    **dict.fromkeys(("lote", "gen", "azar", "opciones", "descarga", "presta", "pensamiento", "papeles", "memorias"), FICHA),
     **dict.fromkeys(("tokens", "turnos", "motivos", "turnos_medida", "partes_sha256"), (list,)),
 }
 MAX_NUMERO, MAX_HONDO = 2 ** 53, 12

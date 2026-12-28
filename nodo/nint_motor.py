@@ -254,10 +254,10 @@ class LlamaCpp:
                 self.proc.kill()
         self.proc, self.cargado = None, None
 
-    def _completar(self, modelo: str, prompt: str, n: int, n_probs: int) -> dict:
+    def _completar(self, modelo: str, prompt: str, n: int, n_probs: int, cache: bool = False) -> dict:
         self._arrancar(modelo)
         datos = {"prompt": prompt, "n_predict": n, "temperature": 0, "seed": 0, "top_k": 1, "n_probs": n_probs,
-                 "cache_prompt": False, "stream": False}
+                 "cache_prompt": cache, "stream": False}
         req = urllib.request.Request(self.url + "/completion", json.dumps(datos).encode(), {"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=900) as r:
             return json.loads(r.read())
@@ -288,8 +288,8 @@ class LlamaCpp:
         self.descargar_modelo(modelo)
         texto = plantilla or self.modelos[modelo]["plantilla"]
         if prompt.startswith("⟦sistema⟧"):   # ia-atacante-2: sistema y usuario separados
-            import nint_generador_ia2 as g2
-            texto = g2.texto_modelo(texto, prompt)
+            from nint_nodo import _texto
+            texto = _texto(texto, prompt)
         else:
             texto = texto.format(p=prompt)
         r = self._completar(modelo, texto, num_predict, 1)
@@ -305,6 +305,15 @@ class LlamaCpp:
         """Como nint_nodo.Ollama.seguir: (texto greedy hasta n tokens, ¿se paró por fin de turno?)."""
         r = self._completar(modelo, texto_crudo, n, 0)
         return r.get("content") or "", r.get("stop_type") == "eos"
+
+    def candidatas(self, modelo: str, texto_crudo: str) -> tuple:
+        """Como nint_nodo.Ollama.candidatas. Reutiliza lo ya leído del texto: aquí se escribe palabra a palabra."""
+        r = self._completar(modelo, texto_crudo, 1, 20, cache=True)
+        if r.get("stop_type") == "eos" and not r.get("content"):
+            return [], True
+        probs = r.get("completion_probabilities") or r.get("probs") or []
+        return [{"token": c.get("token", ""), "logprob": c["logprob"], "bytes": c.get("bytes")}
+                for c in (probs[0].get("top_logprobs", []) if probs else [])], False
 
     def top(self, modelo: str, texto_crudo: str) -> list:
         r = self._completar(modelo, texto_crudo, 1, 10)
