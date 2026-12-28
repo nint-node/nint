@@ -9,6 +9,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
 import nint_azar as az
 import nint_epoca as ne
 import nint_lotes as nl
@@ -167,6 +169,8 @@ class Llama3(unittest.TestCase):
     def test_los_demas_modelos_igual_que_antes(self):
         import nint_generador_ia2 as g2
         for m in json.loads((Path(__file__).parent / "modelos.json").read_text())["modelos"]:
+            if "<|start_header_id|>" in m["plantilla"]:   # los Llama 3 llevan los papeles a su manera (la prueba de arriba)
+                continue
             for p in ("hola", g2.juntar("s", "u")):
                 self.assertEqual(nn._texto(m["plantilla"], p), g2.texto_modelo(m["plantilla"], p))
 
@@ -225,8 +229,9 @@ class EnLaRed(unittest.TestCase):
                 "linea": "rsi", "etiqueta": "a", "semilla": 0, "sam": ["¿por qué?"], "final_linea": ""} for k in range(8)]
         vivo = dict(AZAR, vivo={"turnos": 1, "num_predict": 80, "sam_fijo": True, "final": ""})
         with mock.patch.object(nl, "LOTES", [vivo]), mock.patch.object(nl, "casos", lambda l, c=None: cs_):
-            n, k = self.un_nodo("a", Motor())
+            n, _ = self.un_nodo("a", Motor())
             v, vk = self.un_nodo("v", Motor(baila=0.1, quien="b"))
+            k = Ed25519PrivateKey.from_private_bytes(b"llave fija de prueba".ljust(32))   # con una al azar, 1 de cada 180 sorteos caía fuera
             f = self.filas(n, k)[0]
             pub, kk = nn.publica(k), f["lote"]["k"]
             for i, (p, t) in enumerate([(f["turnos"][0]["prompt"], f["turnos"][0]["tokens"]), (f["prompt"], f["tokens"])]):

@@ -1,4 +1,5 @@
 """Las dos situaciones que estrenarán los nodos (nint_lotes, «estreno»): bien formadas, apagadas y jugables con el azar de la red."""
+import json
 import re
 import tempfile
 import unittest
@@ -36,6 +37,13 @@ class Casos(unittest.TestCase):
                         p = p.replace(x.format(s=sitio), "@")
                     pelados.add(p)
                 self.assertEqual(len(pelados), 1)
+
+    def test_llama_solo_para_lotes_y_en_equipos_que_puedan(self):
+        """Un nint_nodo de antes ve una memoria imposible y no la baja; el de ahora, solo con 12 GB y un lote suyo abierto."""
+        m = next(m for m in json.loads((Path(__file__).parent / "modelos.json").read_text())["modelos"] if m["nombre"] == TODOS[0]["modelo"])
+        self.assertEqual((m["min_ram_gb"], nn.min_ram_de(m)), (1024, 12))
+        self.assertFalse(nn._hay_lote(m["nombre"]))
+        self.assertIn("Alma", nn._texto(m["plantilla"], "Alma"))
 
     def test_se_hacen_al_pedirlos_y_no_se_guardan(self):
         nl._cache.clear()
