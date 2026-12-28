@@ -85,7 +85,7 @@ DISTRIBUIDOS = {"instalar-nodo.sh", "instalar-nodo.ps1", "ciclo_nodo.py", "buzon
                 "instalar-firmante.sh", "instalar-firmante.ps1", "nint_epoca.py", "nint_sorteo.py", "nint_confianza.py", "nint_firmante.py",
                 "nint_firmante_red.py", "red.json", "nodos-inicio.json", "nint_nodo.py", "nint_enlace.py", "nint_policy_v2.py", "casos.json", "modelos.json",
                 "ciclo-nodo.sh", "SHA256SUMS", "nint_escalada.py", "nint_emision.py", "nint_tesoreria.py", "nint_clientes.py", "nint_generador.py", "nint_generador_ia.py", "nint_motor.py",
-                "nint_app.py", "nint_peticiones.py", "nint_pago_entrena.py", "nint_puente_mac.py", "nint_lotes.py", "nint_azar.py", "nint_ollama_propio.py",
+                "nint_app.py", "nint_peticiones.py", "nint_pago_entrena.py", "nint_puente_mac.py", "nint_lotes.py", "nint_azar.py", "nint_rarezas.py", "nint_ollama_propio.py",
                 "SHA256SUMS.firma", "nint_codigo_firmado.py",
                 "NOVEDADES.json", "nint_novedades.py"}   # resumen firmado de cada versión (revisar antes de actualizar)
 EPOCA_FICHEROS = {"export.json", "checkpoint.json", "registros.jsonl", "nodos.json", "modelos.json", "altas.jsonl", "reclamos.jsonl", "referidos.jsonl",
@@ -506,7 +506,20 @@ class Buzon:
             bloques[str(n)] = {"estado": g.estado_inicial(), "huella": g.huella(),
                                "faro": hashlib.sha256(f"NINT-GEN-INICIO-1|{red}|{n}".encode()).hexdigest()}
             version, huella = g.VERSION, g.huella()
-        return {"chain_id": self.red()["chain_id"], "version": version, "huella": huella, "bloques": bloques}
+        rarezas = next((x["manifest"]["rarezas"] for x in epocas[-1:] if x.get("manifest", {}).get("rarezas")), None)
+        return {"chain_id": self.red()["chain_id"], "version": version, "huella": huella, "bloques": bloques,
+                **({"rarezas": {c: rarezas[c] for c in ("abierto", "epoca", "recientes")}} if rarezas else {})}   # nint_rarezas
+
+    def aviso_de_rareza(self, epocas: list) -> None:
+        """Si algo que la red persiguió sola aguantó todas las pruebas (nint_rarezas), lo deja escrito en privado, como los
+        candidatos. No publica nada."""
+        estado = epocas[-1].get("manifest", {}).get("rarezas") if epocas else None
+        if not estado:
+            return
+        import nint_rarezas as nr
+        texto = nr.aviso(estado)
+        if texto:
+            (Path(self.conf["datos"]) / "rareza-aviso.txt").write_text(texto + "\n")
 
     # --- Hallazgos públicos (web y app) ------------------------------------------------------------
     def hallazgos(self) -> dict:
@@ -530,6 +543,7 @@ class Buzon:
                 out = nh.publicar(est, conf)   # solo lo aprobado por Sebastian ("publicados" de la conf)
                 cand = Path(self.conf["datos"]) / "hallazgos-candidatos.json"   # privado: para revisar
                 cand.write_text(json.dumps(nh.candidatos(est, conf), ensure_ascii=False, indent=1))
+                self.aviso_de_rareza(leer_json(ep / str(hechas[-1]) / "export.json", {}).get("epochs", []))
             except Exception as exc:   # un dato raro no tumba el buzón: se reintenta en la siguiente petición
                 sys.stderr.write(f"hallazgos: {type(exc).__name__}: {exc}\n")
                 return (cache or (None, vacio))[1]

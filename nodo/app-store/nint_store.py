@@ -109,7 +109,7 @@ FIRMA_CADA = 10 * 60
 RAM_MIN_NODO = 6                                        # GB: por debajo, "solo firmante" (no baja el modelo)
 FIRMA_CODIGO = ("nint_epoca.py", "nint_sorteo.py", "nint_confianza.py", "nint_emision.py", "nint_escalada.py", "nint_tesoreria.py",
                 "nint_clientes.py", "nint_generador.py", "nint_generador_ia.py", "nint_generador_ia2.py", "nint_generador_ia3.py", "nint_idiomas.py", "nint_dialogos.py", "nint_nodo.py", "nint_policy_v2.py",
-                "nint_firmante.py", "nint_firmante_red.py", "nint_pago_entrena.py", "nint_azar.py", "modelos.json")
+                "nint_firmante.py", "nint_firmante_red.py", "nint_pago_entrena.py", "nint_azar.py", "nint_rarezas.py", "modelos.json")
 CPU_MAX = 50                                           # % del procesador como máximo (todo el trabajo)
 CPU_MAX_MAXIMO = 80                                    # % con «Trabajo máximo» encendido en Ajustes
 CPU_MARGEN = 10                                        # % por encima de los hilos del motor (python, subidas, préstamo)

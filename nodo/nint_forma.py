@@ -20,7 +20,7 @@ CAMPOS = {   # si un campo opcional viene, tiene este tipo (o null)
                      "red"), TEXTO),
     **dict.fromkeys(("ram_gb", "disco_gb", "segundos", "p_tokens", "vuelta", "v", "epoca_generador", "max_gap", "max_gap_visible",
                      "fuera", "sobre", "pasos", "pasos_pensamiento", "umbral", "sin_encaje", "medida_dialogos", "fin_tolerado", "suma", "distintas",
-                     "sin_medir", "medida_azar",
+                     "sin_medir", "medida_azar", "exacta",
                      "desde", "hasta", "memoria_gb", "memoria_coordinador_gb"), NUMERO),
     **dict.fromkeys(("partido", "repite_igual", "firma_ok", "misma_clase", "termina_ok", "tokens_ok", "veredicto_ok"), SI_NO),
     **dict.fromkeys(("lote", "gen", "azar", "opciones", "descarga", "presta", "pensamiento", "papeles", "memorias"), FICHA),
