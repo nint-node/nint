@@ -37,6 +37,17 @@ class Casos(unittest.TestCase):
                     pelados.add(p)
                 self.assertEqual(len(pelados), 1)
 
+    def test_se_hacen_al_pedirlos_y_no_se_guardan(self):
+        nl._cache.clear()
+        l, cs = TODOS[0], nl.casos(TODOS[0], A)
+        enteros = []
+        for s in nl.semillas(l, A):
+            enteros += nl._estreno_casos(l, s, len(enteros))
+        self.assertEqual(list(cs), enteros)
+        self.assertEqual((cs[-1], len(cs)), (enteros[-1], 4500))
+        self.assertRaises(IndexError, lambda: cs[4500])
+        self.assertFalse(nl._cache)
+
     def test_lugares_distintos_en_cada_mitad(self):
         for a, b in (TODOS[:2], TODOS[2:]):
             x, y = ({c["historia"] for c in nl.casos(l, A)} for l in (a, b))

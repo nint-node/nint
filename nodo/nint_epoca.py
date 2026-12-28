@@ -295,7 +295,9 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
         import nint_rarezas as nr
         previo = next((x["manifest"]["rarezas"] for x in reversed(epocas_prev) if "rarezas" in x["manifest"]), None)
         if previo is not None or nr.MODELO in mods:
-            extra_ret = {**extra_ret, "rarezas": nr.avanzar(previo, n, registros, abiertas, liq["detalle"], s.duenos_de(nodos), s.firma_valida)}
+            cobraron = {k for x in resultados_prev for k, c in x.get("credits", {}).items() if int(c) > 0 and k in nodos}
+            sigue = nr.avanzar_sin_parar(previo, n, registros, abiertas, liq["detalle"], s.duenos_de(nodos), cobraron, s.firma_valida)
+            extra_ret = {**extra_ret, **({"rarezas": sigue} if sigue else {})}
     manifest = {"epoch": n, "network": red, "previous": tip_prev, "asset_id": ASSET,
                 "credit_cap": sum(resumen["credits"].values()), "faro": faro,
                 "registros_sha256": registros_sha, "nodos_sha256": sha(canonical(nodos)),

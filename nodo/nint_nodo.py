@@ -1488,10 +1488,11 @@ class Nodo:
             propio_veredicto = g.veredicto(fila, propia) or propio_veredicto
             propio_veredicto = veredicto_de(fila["prompt"], fila["marcador"], fila["caso_tipo"], propia, propio_veredicto, juez)
         decide = {}
-        if con_azar and lote_v.get("rareza") and not motivos:   # ¿las palabras del número son las que ganaron el sorteo?
+        if con_azar and lote_v.get("rareza") and not motivos:   # un informe falso: ¿ganaron el sorteo todas las palabras hasta el número?
             import nint_rarezas as nr
             t = fila["turnos"][0]
-            decide = {"decisiva": nr.decisiva(self.ollama, m["nombre"], _texto(m["plantilla"], t["prompt"]),
+            if nr.lee(fila, nl.caso_de(fila)) == "F":
+                decide = {"exacta": nr.exacta(self.ollama, m["nombre"], _texto(m["plantilla"], t["prompt"]),
                                               az.semilla(fila["azar"]["faro"], lote_v["id"], fila["clave_publica"], fila["lote"]["k"], 0),
                                               t["tokens"], lambda: _a_tiempo(plazo))}
         disputa = propio_veredicto is not None and propio_veredicto != fila.get("veredicto")

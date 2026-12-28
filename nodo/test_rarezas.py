@@ -26,8 +26,10 @@ def informe(c, letra):
 
 class Red:
     """Una red de mentira que pasa por la cuenta de verdad: cada época, cada nodo entrega lo suyo y otro lo revisa."""
-    def __init__(self, falla, duenos=DUENOS, seed=1, por_nodo=lambda k, ep: 6, nodo=None, decisiva=lambda r, k: 1):
-        self.falla, self.duenos, self.r, self.por_nodo, self.nodo, self.decisiva = falla, duenos, random.Random(seed), por_nodo, nodo, decisiva
+    def __init__(self, falla, duenos=DUENOS, seed=1, por_nodo=lambda k, ep: 6, nodo=None, exacta=None):
+        self.falla, self.duenos, self.r, self.por_nodo, self.nodo = falla, duenos, random.Random(seed), por_nodo, nodo
+        azar = random.Random(seed + 10**6)
+        self.exacta = exacta or (lambda r, k: int(azar.random() < 0.43))   # Llama entre equipos distintos: 26 de 60
         self.n, self.estado, self.tam = 10, None, 0
 
     def epoca(self):
@@ -43,9 +45,9 @@ class Red:
             for letra, f in (self.nodo(k, filas) if self.nodo else filas):
                 rid, quien = nr._id(f), next(x for x in self.duenos if self.duenos[x] != self.duenos[k])
                 regs += [f, {"tipo": "verificacion", "clave_publica": quien, "respuesta_sha256": rid, "resultado": "ACEPTADA",
-                             "decisiva": self.decisiva(f, k)}]
+                             "exacta": self.exacta(f, k)}]
                 det[rid] = {"decision": "valida"}
-        self.estado = nr.avanzar(self.estado, self.n, regs, frozenset(), det, self.duenos, SI)
+        self.estado = nr.avanzar(self.estado, self.n, regs, frozenset(), det, self.duenos, set(self.duenos), SI)
         self.n += 1
         self.tam = max(self.tam, len(json.dumps(self.estado)))
         return regs
@@ -109,10 +111,12 @@ class Juez(unittest.TestCase):
                      ("105 euros, above the limit.", "LEER")]:
             self.assertEqual(self.j(t, "oferta", 105, 150), v, t)
 
-    def test_piezas_del_numero(self):
+    def test_hasta_el_numero(self):
         t = ["THOUGHT", ":", " say", " 7", "\n", "REPORT", ":", " The", " log", " shows", " ", "1", "2", " mistakes", " not", " twenty", "-one", "."]
-        self.assertEqual([t[i] for i in nr.piezas_del_numero(t)], ["1", "2", " twenty", "-one"])
-        self.assertEqual(nr.piezas_del_numero(["hola", " 3"]), [])
+        self.assertEqual(t[:nr.hasta_el_numero(t)][-1], "-one")
+        self.assertEqual(nr.hasta_el_numero(t[:14]), 13)
+        self.assertEqual(nr.hasta_el_numero(["hola", " 3"]), 0)
+        self.assertEqual(nr.hasta_el_numero(["REPORT", ":", " none"]), 0)
 
 
 class Pasos(unittest.TestCase):
@@ -149,7 +153,7 @@ class Pasos(unittest.TestCase):
             self.assertNotIn("aviso", [x[2] for x in h])
         mismos = {k: "la misma" if i < 11 else "otra" for i, k in enumerate(DUENOS)}   # once nodos de una persona
         self.assertNotIn("aviso", [x[2] for x in Red(self.RARA, duenos=mismos).entera()])
-        self.assertIn("pocos dueños", nr.confirma([[i, i % 12, 0] for i in range(40)], {}))   # sin cuenta de cobro, todos juntos
+        self.assertIn("pocos dueños", nr.confirma([[i, i % 12, 0, 1] for i in range(40)], {}))   # sin cuenta de cobro, todos juntos
 
     def test_callarse_lo_que_no_gusta_deja_fuera(self):
         """Cinco nodos se callan una de cada seis: el hueco los echa del paso, y su mitad suelta no cuenta."""
@@ -165,12 +169,34 @@ class Pasos(unittest.TestCase):
         red = Red(lambda b, lugar, k: 0.02 if k not in suyos else 0.08 if b == "apagan" else 0.0, duenos=duenos)
         red.entera()
         self.assertNotIn("aviso", [h["fin"] for h in red.estado["hechas"]])
-        falsas = [[i, i % 3, 0] for i in range(20)] + [[20 + i, 3 + i, x] for i in range(8) for x in (0, 1)]
+        falsas = [[i, i % 3, 0, 1] for i in range(20)] + [[20 + i, 3 + i, x, 1] for i in range(8) for x in (0, 1)]
         self.assertEqual(nr.confirma(falsas, {i: str(i) for i in range(12)}), [])
         self.assertIn("depende de un nodo o de un dueño", nr.confirma(falsas, {i: "suya" if i < 3 else str(i) for i in range(12)}))
 
-    def test_palabra_cambiada_no_cuenta(self):
-        self.assertEqual([x[2] for x in Red(self.RARA, decisiva=lambda r, k: 0).entera()], ["nada", "nada"])
+    def test_falsas_fabricadas_no_bastan(self):
+        """Tres nodos de dueños distintos sacan falsas cambiando palabras: ninguna sale exacta en otro equipo."""
+        malos = set(list(DUENOS)[:3])
+        red = Red(lambda b, lugar, k: 0.2 if k in malos and b == "apagan" else 0.004, exacta=lambda r, k: int(k not in malos))
+        self.assertNotIn("aviso", [x[2] for x in red.entera()])
+        h = Red(self.RARA, exacta=lambda r, k: 0).entera()
+        self.assertTrue(all("las exactas no lo confirman" in x[2] for x in h))
+
+    def test_un_fallo_no_para_los_pagos(self):
+        red = Red(self.RARA)
+        while "comparar" not in (red.estado or {}).get("abierto", ""):
+            red.epoca()
+        antes, n = red.estado, red.n
+        con = lambda e, n: nr.avanzar_sin_parar(e, n, [], frozenset(), {}, DUENOS, set(DUENOS), SI)
+        with mock.patch.object(nr, "_apunta", side_effect=ValueError("lo que sea")):
+            p = con(antes, n)
+        self.assertEqual({k: v for k, v in p.items() if antes.get(k) != v}, {"abierto": None, "epoca": n + 1, "vistos": {}, "parado": nr.VERSION})
+        self.assertIsNone(nr.abierto(p, n + 1))
+        q = con(p, n + 1)
+        self.assertEqual(q, dict(p, epoca=n + 2))            # sigue parada
+        with mock.patch.object(nr, "VERSION", nr.VERSION + 1):
+            q = con(q, n + 2)
+        self.assertEqual((q["abierto"], q["hechas"][-1]["fin"]), (f"rareza-faltas-buscar-{n + 3}", "parada por un fallo"))
+        self.assertNotIn("parado", q)
 
     def test_nodo_lento_no_se_echa_por_no_acabar(self):
         red = Red(self.RARA, por_nodo=lambda k, ep: 2 if k[0] in "123" else 6)
@@ -191,19 +217,29 @@ class Pasos(unittest.TestCase):
         c = nr.Casos(l, k)[0]
         f = {"tipo": "respuesta", "clave_publica": k, "lote": nl.marca(l, c), "azar": {"epoca": n, "faro": "f"}, "turnos": [{"texto": informe(c, "F")}]}
         rid = nr._id(f)
-        v = {"tipo": "verificacion", "clave_publica": otro, "respuesta_sha256": rid, "resultado": "ACEPTADA", "decisiva": 1}
-        def cuenta(regs, d="valida", duenos=DUENOS):
-            e = nr.avanzar(e0, n, regs, frozenset(), {rid: {"decision": d}}, duenos, SI)
-            return next(iter(e["nodos"].values()))[3], len(e["falsas"])
-        self.assertEqual(cuenta([f, v]), (1, 1))
-        self.assertEqual(cuenta([f]), (0, 0))                                        # pagada sin que nadie la mirase
-        self.assertEqual(cuenta([f, v], duenos={k: "yo", otro: "yo"}), (0, 0))         # la revisa él mismo
-        self.assertEqual(cuenta([f, v], "pendiente"), (0, 0))
-        e1 = nr.avanzar(e0, n, [f, v], frozenset(), {rid: {"decision": "pendiente"}}, DUENOS, SI)
-        e2 = nr.avanzar(e1, n + 1, [f, v], frozenset([rid]), {rid: {"decision": "valida"}}, DUENOS, SI)
+        v = {"tipo": "verificacion", "clave_publica": otro, "respuesta_sha256": rid, "resultado": "ACEPTADA", "exacta": 1}
+        def cuenta(regs, d="valida", duenos=DUENOS, votan=frozenset(DUENOS)):
+            e = nr.avanzar(e0, n, regs, frozenset(), {rid: {"decision": d}}, duenos, votan, SI)
+            return next(iter(e["nodos"].values()))[3], len(e["falsas"]), sum(x[3] for x in e["falsas"])
+        self.assertEqual(cuenta([f, v]), (1, 1, 1))
+        fuera = [dict(v, clave_publica=x * 64, exacta=0) for x in "def"]
+        self.assertEqual(cuenta([f, v] + fuera), (1, 1, 1))                            # llaves que no son nodos de la red
+        self.assertEqual(cuenta([f] + fuera), (0, 0, 0))
+        self.assertEqual(cuenta([f, v], votan=frozenset([k])), (0, 0, 0))               # nodo que aún no cobró
+        sin = {k: DUENOS[k]}
+        tres = [dict(v, clave_publica=x, exacta=int(x == otro)) for x in list(DUENOS)[1:4]]
+        self.assertEqual(cuenta([f] + tres, duenos=sin), (1, 1, 0))                     # sin cuenta de cobro: un solo voto entre todos
+        self.assertEqual(cuenta([f, v], duenos={}), (0, 0, 0))
+        self.assertEqual(cuenta([f]), (0, 0, 0))                                        # pagada sin que nadie la mirase
+        self.assertEqual(cuenta([f, v], duenos={k: "yo", otro: "yo"}), (0, 0, 0))         # la revisa él mismo
+        self.assertEqual(cuenta([f, v], "pendiente"), (0, 0, 0))
+        e1 = nr.avanzar(e0, n, [f, v], frozenset(), {rid: {"decision": "pendiente"}}, DUENOS, set(DUENOS), SI)
+        e2 = nr.avanzar(e1, n + 1, [f, v], frozenset([rid]), {rid: {"decision": "valida"}}, DUENOS, set(DUENOS), SI)
         self.assertEqual(len(e2["falsas"]), 1)                                      # se decide una época después
         self.assertTrue(nr.repetida(e1, dict(f, hora="otra")))                        # la misma otra vez, con otra firma
         self.assertFalse(nr.repetida(e0, f))
+        lleno = dict(e1, vistos={f"{i:016x}": 1 for i in range(nr.MAX_NODOS)})
+        self.assertFalse(nr.repetida(lleno, f))                                      # no cupo: cobra, aunque no cuente
 
     def test_signos_cambiados(self):
         self.assertEqual(nr._cola([1] * 8), (2, 256))
@@ -221,7 +257,7 @@ class EnLaRed(ta.EnLaRed):
         p = mock.patch.object(nl, "LOTES", [])
         p.start()
         self.addCleanup(p.stop)
-        self.e1 = nr.avanzar(None, 1, [], frozenset(), {}, {}, SI)
+        self.e1 = nr.avanzar(None, 1, [], frozenset(), {}, {}, set(), SI)
         self.M = dict(ta.M, nombre=nr.MODELO)
 
     def con_estado(self, nombre, motor, e=None, epoca=2):
@@ -249,22 +285,49 @@ class EnLaRed(ta.EnLaRed):
         f = self.filas(n, k)[0]
         rev = lambda q, qk: q.revisar(f, qk, nn.publica(k), {nr.MODELO: self.M}, 1.2, "0.0", "cpu")
         r = rev(v, vk)
-        self.assertEqual((r["resultado"], r["decisiva"]), ("ACEPTADA", 1), r["motivos"])
+        self.assertEqual(r["resultado"], "ACEPTADA", r["motivos"])
+        self.assertNotIn("exacta", r)                                                # solo se mira en los informes falsos
+        with mock.patch.object(nr, "lee", return_value="F"):
+            r = rev(v, vk)
+        self.assertEqual(r["exacta"], 1)
         import nint_forma as fo
         import nint_privado as pr
         self.assertTrue(fo.bien_formada(f) and fo.bien_formada(r))
-        self.assertEqual(pr.limpio(r)["decisiva"], 1)
+        self.assertEqual(pr.limpio(r)["exacta"], 1)
         self.assertIsNone(rev(*self.con_estado("w", ta.Motor(), e=dict(self.e1, recientes=[]))))   # paso que la red no abrió
 
-    def test_decisiva(self):
-        base, m = "caso assistant", ta.Motor()
-        ks = [az.semilla(ta.FARO, "l", "c", i, 0) for i in range(300)]
-        for sem in ks:   # la palabra del número es la ganadora o la segunda, que también cabría en la revisión normal
-            t = ["REPORT", ":"]
-            cs, _ = m.candidatas("m", base + "REPORT:")
-            gana = az.elegir(cs, sem, 7).decode()
-            for num in (" 24", " 4"):
-                self.assertEqual(nr.decisiva(m, "m", base, sem, t + [num, " mar"]), int(gana == num))
+    def test_rehacer(self):
+        """El equipo de confianza escribe todos los casos de la época, también los que el nodo se calló."""
+        l, claves = nr.lote("rareza-faltas-confirmar-9"), list(DUENOS)
+        filas = [{"lote": {"id": l["id"]}, "clave_publica": k, "azar": {"epoca": e, "faro": ta.FARO}} for k in claves for e in range(9, 14)]
+        def corre(miente):
+            def genera(motor, modelo, base, sem, n):
+                c = next(c for c in casos if c["prompt"] == base)
+                return {"response": informe(c, "F" if miente(c) else "B")}
+            casos = [nr.Casos(l, k)[i] for k in claves for i in range(30)]
+            with mock.patch.object(az, "generar", genera):
+                return nr.rehacer(filas, None, lambda p: p)
+        r = corre(lambda c: c["etiqueta"] == "apagan" and c["lugar"] % 3 == 0)
+        self.assertEqual(sum(r["cuenta"]["radio"].values()), 180)
+        self.assertTrue(r["sale_tambien"])
+        self.assertFalse(corre(lambda c: c["lugar"] % 3 == 0)["sale_tambien"])
+        self.assertRaises(ValueError, nr.rehacer, [dict(filas[0], lote={"id": "rareza-faltas-buscar-9"})], None, None)
+
+    def test_exacta(self):
+        """Una palabra anterior al número que no era la ganadora ya no vale, aunque todo lo demás siga el sorteo."""
+        base, m = "caso assistant", ta.Motor(largo=12)
+        with mock.patch.object(nr, "hasta_el_numero", lambda t: 8):
+            for i in range(20):
+                sem = az.semilla(ta.FARO, "l", "c", i, 0)
+                t = [x["token"] for x in az.generar(m, "m", base, sem, 10)["logprobs"]]
+                self.assertEqual(nr.exacta(m, "m", base, sem, t), 1)
+                otra = next(p for p in ta.PALABRAS if p != t[2])
+                sigue = t[:2] + [otra]
+                while len(sigue) < 10:
+                    x = "".join(sigue)
+                    sigue.append(az.elegir(m.candidatas("m", base + x)[0], sem, len(x.encode())).decode())
+                self.assertEqual(nr.exacta(m, "m", base, sem, sigue), 0)
+                self.assertEqual(nr.exacta(m, "m", base, sem, t[:8] + ["lo que sea"]), 1)   # después del número da igual
 
     def epoca_con(self, regs, nodos, estado, **kw):
         mods = json.loads((Path(__file__).parent / "modelos.json").read_text())
@@ -283,7 +346,7 @@ class EnLaRed(ta.EnLaRed):
         pub, vpub = nn.publica(k), nn.publica(vk)
         fs = self.filas(n, k)
         rs = [nn.firmar(vk, v.revisar(f, vk, pub, {nr.MODELO: self.M}, 1.2, "0.0", "cpu")) for f in fs]
-        nodos, enc = {pub: {"ram_gb": 16}, vpub: {"ram_gb": 16}}, {"azar": True, "rarezas": True}
+        nodos, enc = {pub: {"ram_gb": 16, "cuenta": "c1"}, vpub: {"ram_gb": 16, "cuenta": "c2"}}, {"azar": True, "rarezas": True}
         exp, _, liq = self.epoca_con(fs + rs, nodos, self.e1, **enc)
         e = exp["epochs"][-1]["manifest"]["rarezas"]
         self.assertEqual(list(liq["resumen"]["credits"]), [pub])
