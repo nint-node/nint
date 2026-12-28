@@ -89,9 +89,16 @@ jobs:
           test -f "arreglada/${{ matrix.pieza }}"
           cp "build/bin/${{ matrix.pieza }}" "arreglada/${{ matrix.pieza }}"
           if [ "${{ runner.os }}" = macOS ]; then codesign -f -s - "arreglada/${{ matrix.pieza }}"; fi
-          ! diff -rq oficial arreglada | tee cambios.txt
-          test "$(wc -l < cambios.txt)" -eq 1
-          python -c "import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest(), sys.argv[1])" "arreglada/${{ matrix.pieza }}"
+          python - "${{ matrix.pieza }}" <<'PY'
+          import hashlib, pathlib, sys
+          def huellas(carpeta):      # los enlaces (libllama.so -> libllama.so.1.1.1) no son ficheros aparte
+              return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in pathlib.Path(carpeta).iterdir() if not p.is_symlink()}
+          a, b = huellas("oficial"), huellas("arreglada")
+          cambian = [n for n in a.keys() | b.keys() if a.get(n) != b.get(n)]
+          if cambian != [sys.argv[1]]:
+              raise SystemExit(f"cambian {cambian}")
+          print(b[sys.argv[1]], sys.argv[1])
+          PY
       - name: Mismas respuestas y menos espera
         run: python operacion/qwen4-disco/probar_espera.py oficial arreglada modelo.gguf
       - name: Registro si falla
