@@ -155,6 +155,24 @@ class Pasos(unittest.TestCase):
         self.assertNotIn("aviso", [x[2] for x in Red(self.RARA, duenos=mismos).entera()])
         self.assertIn("pocos dueños", nr.confirma([[i, i % 12, 0, 1] for i in range(40)], {}))   # sin cuenta de cobro, todos juntos
 
+    def test_nodos_sin_cuenta(self):
+        """Son un solo dueño para llegar a tres, y el aviso dice cuántas falsas vienen de ellos."""
+        falsas = [[i, i % 12, 0, 1] for i in range(40)]
+        self.assertEqual(nr.confirma(falsas, {0: "a", 1: "b"}), [])
+        self.assertEqual(nr.confirma(falsas, {0: "a"}), ["pocos dueños"])
+        suyo = [[i, 0 if i < 12 else 1 + i % 11, 0, 1] for i in range(20)]   # quitar un nodo cualquiera sigue contando, también a los suyos
+        self.assertNotIn("depende de un nodo o de un dueño", nr.confirma(suyo, {1: "a", 2: "b"}))
+        uno = [[i, 0, 0, 1] for i in range(20)] + [[20 + i, 1 + i, 0, 1] for i in range(4)]
+        self.assertIn("depende de un nodo o de un dueño", nr.confirma(uno, {1: "a", 2: "b"}))
+        con = dict(list(DUENOS.items())[:5])
+        red, av = Red(self.RARA), nr.avanzar
+        with mock.patch.object(nr, "avanzar", lambda e, n, r, a, d, _, v, s: av(e, n, r, a, d, con, v, s)):
+            red.duenos = {k: con.get(k, "nadie") for k in DUENOS}
+            red.entera()
+        h = next(h for h in red.estado["hechas"] if h["fin"] == "aviso")
+        self.assertGreater(h["pasos"][-1]["sin_cuenta"], 0)
+        self.assertIn(f"sin cuenta de cobro: {h['pasos'][-1]['sin_cuenta']}", nr.aviso(red.estado))
+
     def test_callarse_lo_que_no_gusta_deja_fuera(self):
         """Cinco nodos se callan una de cada seis: el hueco los echa del paso, y su mitad suelta no cuenta."""
         malos = set(list(DUENOS)[:5])
