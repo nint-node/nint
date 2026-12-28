@@ -35,7 +35,7 @@ HOLGURA = 1.5                 # en logaritmo de probabilidad, para el borde de M
 HOLGURA_PUESTO = 0.5          # y para el de CANDIDATAS (más, y con muchas casi empatadas no quedarían rivales con quienes medir)
 
 # Lo que se tolera a una respuesta honrada hecha en otro equipo (ver aceptable), en puntos. Medido el 28 dic entre Ollama con
-# AVX-512 y llama.cpp con AVX2: el logaritmo de una palabra baila 0,3 (desviación típica) y hasta 2 en las raras.
+# AVX-512, llama.cpp con AVX2 y la gráfica de un Mac: el logaritmo de una palabra baila 0,3 (desviación típica) y hasta 2 en las raras.
 MAX_PASO = 2.0                        # lo que puede faltarle a una palabra para ser la ganadora
 SUMA_BASE, SUMA_PASO = 2.0, 0.03      # y a todas juntas: base + por palabra
 DISTINTAS_MIN, DISTINTAS = 4, 0.12    # palabras que no son la ganadora: mínimo y fracción
