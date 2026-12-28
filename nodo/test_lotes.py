@@ -968,11 +968,12 @@ def test_lote_con_desde():
     """Antes de "desde" nadie lo empieza, pero se conoce y se puede revisar; después de "hasta", tampoco se empieza."""
     import calendar
     import nint_lotes as nl2
-    hora = lambda k: calendar.timegm(time.strptime(ESCALA[k], "%Y-%m-%dT%H:%M:%SZ"))
-    with mock.patch.object(nl2, "LOTES", [ESCALA]):
-        pend = lambda t: len(nl2.pendientes(ESCALA["modelo"], "ab" * 32, {}, t, vivo=True))
+    lote = dict(ESCALA, desde="2027-01-11T08:00:00Z")
+    hora = lambda k: calendar.timegm(time.strptime(lote[k], "%Y-%m-%dT%H:%M:%SZ"))
+    with mock.patch.object(nl2, "LOTES", [lote]):
+        pend = lambda t: len(nl2.pendientes(lote["modelo"], "ab" * 32, {}, t, vivo=True))
         assert [pend(hora("desde") - 1), pend(hora("desde")), pend(hora("hasta") - 1), pend(hora("hasta"))] == [0, 256, 256, 0]
-        assert ESCALA["id"] in nl2.por_id() and len(nl2.casos(ESCALA, "ab" * 32)) == 256
+        assert lote["id"] in nl2.por_id() and len(nl2.casos(lote, "ab" * 32)) == 256
 
 
 def test_companera_escala():

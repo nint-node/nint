@@ -1018,9 +1018,8 @@ def companera_resultado(lote: dict, fila: dict) -> dict:
     return {"regla": regla, "guarda": guarda, "clase": clase}
 
 
-# Se abre el 11 de enero: antes tienen que recibir la lista los nodos que la revisan (los Windows, con su app).
 LOTES += [dict(_companera("qwen3:4b-instruct-2507-q4_K_M", False, por_nodo=8, escala=True), id="companera-escala-4b",
-               desde="2027-01-11T08:00:00Z", hasta="2027-02-02T12:00:00Z")]
+               hasta="2027-02-02T12:00:00Z")]
 
 
 _cache = {}
