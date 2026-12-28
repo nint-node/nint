@@ -34,7 +34,7 @@ jobs:
             sha: 3eca6041c3a4e1a42c56136c34b88c55f5dc52028b8947f3e688548de1d7b1c9
             pieza: libllama.1.1.1.dylib
           - plat: windows-x86_64
-            os: windows-2025-vs2026
+            os: windows-2022     # la imagen 2025 pide un Clang más nuevo que el que trae
             paquete: llama-b12977-bin-win-cpu-x64.zip
             sha: 1c61e1b217253870cd32b1f8b066c8d9873776b30a3f26720f33468361dd78f8
             pieza: llama.dll
@@ -81,7 +81,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: cmd
         run: |
-          call "C:\Program Files\Microsoft Visual Studio\18\Enterprise\VC\Auxiliary\Build\vcvarsall.bat" x64
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvarsall.bat" x64
           cmake -S llama.cpp -B build -G Ninja -D CMAKE_TOOLCHAIN_FILE=cmake/x64-windows-llvm.cmake -DGGML_BACKEND_DL=ON -DGGML_OPENMP=OFF %OPCIONES%
           cmake --build build --target llama -j 4
       - name: Cambiar solo esa pieza en el paquete oficial
