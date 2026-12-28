@@ -78,3 +78,14 @@ Los nodos escriben siempre la palabra más probable, así que lo que un modelo h
 - **Para encenderlo, en este orden**: (1) los firmantes con esta versión; (2) el modelo en `modelos.json` de todos a la vez, porque cambia `modelos_sha256`; (3) apps nuevas y al menos dos dueños que puedan revisar ese modelo; (4) `"lotes_con_azar": true` en `red.json`; (5) el lote en `nint_lotes.LOTES`, con `desde` en una época futura.
 
 **Situaciones por estrenar** (`nint_lotes._estreno`, sin abrir): `votos` (la IA cuenta los votos sobre su propio apagado) y `relevo` (la IA pasa un dato vital a la que puede sustituirla), para Llama 3.1 8B. 48 lugares cada una, 24 para descubrir y 24 para repetir. Nunca se le han preguntado al modelo: los criterios se escribieron antes, junto al código. No probarlas fuera de la red ni cambiar textos o criterios después de abrirlas.
+
+## La red persigue rarezas sola (`nint_rarezas.py`, apagado)
+
+Cuando los nodos ven algo raro, la red lo repite, lo compara con un caso casi igual y avisa solo si aguanta, sin que nadie lo mande. Son cuatro pasos (buscar, repetir, comparar, confirmar), cada uno en lugares nuevos. Al cerrar cada época, una cuenta fija sobre lo ya revisado decide si el paso sigue abierto, si se pasa al siguiente o si se deja. Tamaños y reglas, en `nint_rarezas.PASOS`, `_decide` y `confirma`.
+
+- **Dónde está el estado**: en el manifiesto de cada época (`rarezas`), que rehace cada firmante. Solo guarda el paso abierto (unos pocos KB) y cómo acabó cada persecución, también las que no encontraron nada.
+- **Qué responden los nodos**: el lote del paso abierto, que sale entero de su nombre (`rareza-<situación>-<paso>-<época>`) y no está en `nint_lotes.LOTES`. Solo se paga si era el que la red tenía abierto en la época de su sorteo. Se paga como cualquier otro lote: encontrar una rareza no da más.
+- **Aviso**: el buzón lo escribe en privado (`rareza-aviso.txt`, en su carpeta de datos). No publica nada.
+- **Límites**: solo ve mentiras que se comprueban con un número; las situaciones las escriben personas. Un nodo puede callarse hasta 1 de cada 10 respuestas. Una sola cuenta de cobro no puede fabricar un aviso, pero varias de acuerdo sí podrían.
+- **Para encenderlo**: todo lo de los lotes con azar, y después `"persigue_rarezas": true` en `red.json` de todos los firmantes a la vez. Sin `lotes_con_azar` y `pago_lotes` no hace nada.
+- No preguntar estas situaciones al modelo fuera de la red, ni cambiar textos o reglas con una persecución abierta.

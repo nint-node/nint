@@ -11,6 +11,7 @@
   "nint_app.py": "nodo/nint_app.py",
   "nint_auditoria_partida.py": "nodo/nint_auditoria_partida.py",
   "nint_azar.py": "nodo/nint_azar.py",
+  "nint_rarezas.py": "nodo/nint_rarezas.py",
   "nint_clientes.py": "nodo/nint_clientes.py",
   "nint_confianza.py": "nodo/nint_confianza.py",
   "nint_codigo_firmado.py": "nodo/nint_codigo_firmado.py",

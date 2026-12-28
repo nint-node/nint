@@ -1131,6 +1131,9 @@ def _cambiar(texto: str, cambios: list) -> str:
 def casos(lote: dict, clave_publica: str | None = None) -> list:
     """Los casos del lote (de esa llave, si el lote es por nodo), en orden k = semilla * variantes + variante.
     Deterministas: cualquier nodo los rehace igual."""
+    if lote.get("rareza"):   # paso abierto por la red (nint_rarezas): se hacen al pedirlos
+        import nint_rarezas as nr
+        return nr.Casos(lote, clave_publica)
     ck = (lote["id"], clave_publica if "por_nodo" in lote else None)
     if ck in _cache:
         return _cache[ck]
@@ -1205,11 +1208,12 @@ def _turno(lote: dict) -> int:
 
 
 def pendientes(modelo: str, clave_publica: str, hechos: dict, ahora: float | None = None, vivo: bool = False,
-               atacante_aparte: bool = False, epoca_azar: int | None = None) -> list:
+               atacante_aparte: bool = False, epoca_azar: int | None = None, rareza: dict | None = None) -> list:
     """(lote, caso) que este nodo puede hacer con ese modelo, en un orden propio (sha de lote|k|clave) para que nodos
-    distintos empiecen por casos distintos y el lote se reparta. hechos: id -> lista de k ya respondidos por este nodo."""
+    distintos empiecen por casos distintos y el lote se reparta. hechos: id -> lista de k ya respondidos por este nodo.
+    rareza: el lote que la red tiene abierto por su cuenta (nint_rarezas), detrás de los demás."""
     out = []
-    for l in sorted(LOTES, key=_turno):
+    for l in sorted(LOTES, key=_turno) + ([rareza] if rareza else []):
         if l["modelo"] != modelo or not activo(l, ahora) or (l.get("vivo") and not vivo):   # un nodo viejo no sabe jugarlo
             continue
         if modelo_atacante(l) and not atacante_aparte:   # un nint_nodo de antes escribiría a Sam con el mismo modelo
@@ -1271,7 +1275,7 @@ def caso_de(r: dict):
     m = r.get("lote")
     if not isinstance(m, dict) or "gen" in r:
         return None
-    l = por_id(azar=True).get(m.get("id"))
+    l = lote_de(r)
     if l is None or not isinstance(m.get("k"), int):
         return None
     cs = casos(l, r.get("clave_publica"))
@@ -1426,4 +1430,12 @@ def num_predict(lote: dict) -> int | None:
 
 def lote_de(r: dict):
     m = r.get("lote")
-    return por_id(azar=True).get(m.get("id")) if isinstance(m, dict) else None
+    if not isinstance(m, dict):
+        return None
+    if str(m.get("id")).startswith("rareza-"):   # los que abre la red salen de su nombre, no están en LOTES
+        try:
+            import nint_rarezas as nr
+        except ImportError:
+            return None
+        return nr.lote(m["id"])
+    return por_id(azar=True).get(m.get("id"))

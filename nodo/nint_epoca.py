@@ -88,7 +88,7 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
               pago_entrena: dict | None = None, sin_repetir: bool = False, pago_lotes: bool = False,
               ultima_revision: bool = False, lote_no_conocido: bool = False, partido_aparte: bool = False,
               multa_dos_duenos: bool = False, improbable_cruzado: bool = False, confianza: bool = False,
-              azar: bool = False):
+              azar: bool = False, rarezas: bool = False):
     """Determinista: mismos registros, época anterior y sorteo -> mismo export y checkpoint.
     sorteo = {"secreto": hex revelado, "compromiso_siguiente": H(secreto siguiente), "vdf": {T, salida, prueba}}
     (None solo para las épocas de prueba antiguas, con faro predecible).
@@ -123,6 +123,8 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
     azar (red.json "lotes_con_azar", 28 dic): admite los lotes que se responden con el azar de la red (nint_azar): solo con
     el faro de su época, los casos que tocaban en ella y llaves que ya cobraron antes; sus revisiones cuentan solo si
     vienen de un nodo que sabe repetir el sorteo.
+    rarezas (red.json "persigue_rarezas", 28 dic; necesita "lotes_con_azar" y "pago_lotes"): la red decide sola qué repetir de lo
+    raro que vieron los nodos y con qué compararlo (nint_rarezas). Su estado va en el manifiesto; apagado, no aparece.
     pago_lotes (red.json "pago_lotes"): las respuestas a lotes dirigidos (nint_lotes.py) se pagan como una prueba, pero
     solo cuando otro nodo las verifica (siempre van a la muestra), y nunca se multan ni van a escalada."""
     retencion = retencion or {}
@@ -163,13 +165,15 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
             if all(x["pesos_sha256"] != m["pesos_sha256"] for x in mods.values()):
                 mods.setdefault(m["nombre"], m)
     gen, con_azar = None, frozenset()   # con_azar: respuestas de lotes con azar que entran en esta época
+    rarezas = rarezas and azar and pago_lotes and generador
+    persigue = _rarezas_previas(epocas_prev) if rarezas else {}   # época -> estado de nint_rarezas con el que se respondió en ella
     if generador:   # pruebas del generador de la época, no casos fijos (nint_generador.py)
         gen = bloques_generador(red, n, epocas_prev)
         if mantener:   # versión fija que se quiere mantener pero ya no venía de la época anterior: revivirla
             revivir_fija(gen, n, mantener, epocas_prev)
         if pago_lotes:   # las pendientes se comprobaron al entrar: siguen siendo de lote (nunca se multan) aunque su faro ya no se admita
             con_azar = frozenset(i for i, r in ((sha(s.canon(r)), r) for r in registros if r.get("tipo") == "respuesta" and "azar" in r)
-                                 if (i in abiertas and de_lote_con_azar(r)) or (azar and azar_valido(r, gen, resultados_prev)))
+                                 if (i in abiertas and de_lote_con_azar(r)) or (azar and azar_valido(r, gen, resultados_prev, persigue)))
         registros = [r for r in registros if r.get("tipo") != "respuesta" or sha(s.canon(r)) in abiertas
                      or respuesta_generada(r, gen) is not None
                      or (pago_lotes and de_lote_valida(r, con_azar))]   # las pendientes ya se comprobaron al entrar
@@ -287,6 +291,11 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
     liq["pendientes"] = sorted(rid for rid, e in liq["detalle"].items() if e["decision"] == "pendiente")
     if confianza:
         extra_ret = {**extra_ret, "confianza": liq["confianza"]}
+    if rarezas:   # qué persigue la red en la época siguiente: sale de lo decidido en esta (nint_rarezas)
+        import nint_rarezas as nr
+        previo = next((x["manifest"]["rarezas"] for x in reversed(epocas_prev) if "rarezas" in x["manifest"]), None)
+        if previo is not None or nr.MODELO in mods:
+            extra_ret = {**extra_ret, "rarezas": nr.avanzar(previo, n, registros, abiertas, liq["detalle"], s.duenos_de(nodos), s.firma_valida)}
     manifest = {"epoch": n, "network": red, "previous": tip_prev, "asset_id": ASSET,
                 "credit_cap": sum(resumen["credits"].values()), "faro": faro,
                 "registros_sha256": registros_sha, "nodos_sha256": sha(canonical(nodos)),
@@ -384,10 +393,16 @@ def sin_solo_lotes(registros: list, mods: dict, abiertas=frozenset()) -> list:
             or isinstance(r.get("lote"), dict) or sha(s.canon(r)) in abiertas]
 
 
-def azar_valido(r: dict, gen: dict, resultados_prev: list) -> bool:
+def _rarezas_previas(epocas_prev: list) -> dict:
+    """Las dos épocas en las que aún se admiten respuestas -> estado de nint_rarezas que certificó la anterior a cada una."""
+    return {x["manifest"]["epoch"] + 1: x["manifest"]["rarezas"] for x in epocas_prev[-2:] if "rarezas" in x["manifest"]}
+
+
+def azar_valido(r: dict, gen: dict, resultados_prev: list, rarezas: dict | None = None) -> bool:
     """Respuesta de un lote con azar (nint_azar) hecha con el faro de una época admitida, en un caso que tocaba en ella y
     por una llave que ya había cobrado antes. Así nadie prueba varios faros ni fabrica llaves hasta que salga lo que
-    quiere: cada llave nueva le cuesta trabajo pagado de verdad antes de poder responder."""
+    quiere: cada llave nueva le cuesta trabajo pagado de verdad antes de poder responder. Un paso de nint_rarezas (rarezas:
+    _rarezas_previas) tiene que ser el que la red tenía abierto en esa época, y cada caso se entrega una vez."""
     if r.get("tipo") != "respuesta" or not isinstance(r.get("lote"), dict):
         return False
     try:
@@ -398,6 +413,11 @@ def azar_valido(r: dict, gen: dict, resultados_prev: list) -> bool:
     if not nl.con_azar(l) or not isinstance(a, dict) or set(a) != {"epoca", "faro"}:
         return False
     ep = a["epoca"]
+    if l.get("rareza"):
+        import nint_rarezas as nr
+        if type(ep) is not int or type(r["lote"].get("k")) is not int or nr.abierto((rarezas or {}).get(ep), ep) != l \
+                or nr.repetida((rarezas or {}).get(max(rarezas)), r):
+            return False
     return (type(ep) is int and ep in gen and a["faro"] == gen[ep][1] and r["lote"].get("k") in az.casos_de_epoca(l, ep)
             and any(int(x.get("credits", {}).get(r.get("clave_publica"), 0)) > 0 for x in resultados_prev[:ep - 1]))
 
@@ -837,7 +857,8 @@ def _reglas(red_conf: dict) -> dict:
             "partido_aparte": red_conf.get("partido_aparte") is True,
             "multa_dos_duenos": red_conf.get("multa_dos_duenos") is True,
             "improbable_cruzado": red_conf.get("improbable_cruzado_no_opina") is True,
-            "confianza": red_conf.get("confianza") is True, "azar": red_conf.get("lotes_con_azar") is True}
+            "confianza": red_conf.get("confianza") is True, "azar": red_conf.get("lotes_con_azar") is True,
+            "rarezas": red_conf.get("persigue_rarezas") is True}
 
 
 def cierre_de(params: dict | None, hora) -> str | None:
