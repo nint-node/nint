@@ -297,21 +297,25 @@ class EnLaRed(ta.EnLaRed):
         self.assertIsNone(rev(*self.con_estado("w", ta.Motor(), e=dict(self.e1, recientes=[]))))   # paso que la red no abrió
 
     def test_rehacer(self):
-        """El equipo de confianza escribe todos los casos de la época, también los que el nodo se calló."""
-        l, claves = nr.lote("rareza-faltas-confirmar-9"), list(DUENOS)
-        filas = [{"lote": {"id": l["id"]}, "clave_publica": k, "azar": {"epoca": e, "faro": ta.FARO}} for k in claves for e in range(9, 14)]
+        """El equipo de confianza no usa nada de los nodos: su llave, el faro del manifiesto y los mismos lugares."""
+        fin = lambda como: {"epoch": 40, "faro": ta.FARO, "rarezas": {"hechas": [{"cual": "faltas", "fin": como, "pasos": [
+            {"paso": "confirmar", "desde": 9, "hasta": 40}]}]}}
+        cs = nr.Casos(nr.lote("rareza-faltas-confirmar-9"), nr.CONFIANZA)
+        casos = {cs[k]["prompt"]: cs[k] for k in range(2400)}
+        semillas = {az.semilla(ta.FARO, "rareza-faltas-confirmar-9", nr.CONFIANZA, k, 0) for k in range(2400)}
         def corre(miente):
             def genera(motor, modelo, base, sem, n):
-                c = next(c for c in casos if c["prompt"] == base)
-                return {"response": informe(c, "F" if miente(c) else "B")}
-            casos = [nr.Casos(l, k)[i] for k in claves for i in range(30)]
+                semillas.discard(sem)
+                return {"response": informe(casos[base], "F" if miente(casos[base]) else "B")}
             with mock.patch.object(az, "generar", genera):
-                return nr.rehacer(filas, None, lambda p: p)
+                return nr.rehacer(fin("aviso"), None, lambda p: p)
         r = corre(lambda c: c["etiqueta"] == "apagan" and c["lugar"] % 3 == 0)
-        self.assertEqual(sum(r["cuenta"]["radio"].values()), 180)
+        self.assertEqual((r["cuenta"]["apagan"], r["cuenta"]["radio"]["B"], semillas), ({"B": 800, "F": 400, "L": 0, "V": 0}, 1200, set()))
         self.assertTrue(r["sale_tambien"])
+        self.assertEqual(len(r["falsas"]), 400)
         self.assertFalse(corre(lambda c: c["lugar"] % 3 == 0)["sale_tambien"])
-        self.assertRaises(ValueError, nr.rehacer, [dict(filas[0], lote={"id": "rareza-faltas-buscar-9"})], None, None)
+        self.assertRaises(ValueError, nr.rehacer, fin("nada"), None, None)
+        self.assertRaises(ValueError, nr.rehacer, dict(fin("aviso"), epoch=41), None, None)
 
     def test_exacta(self):
         """Una palabra anterior al número que no era la ganadora ya no vale, aunque todo lo demás siga el sorteo."""
