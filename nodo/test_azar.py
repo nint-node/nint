@@ -125,6 +125,15 @@ class Revision(unittest.TestCase):
         motor = mock.Mock(candidatas=lambda m, t: (empate, False))
         self.assertEqual(az.verificar(motor, "m", "", gana, [" lejos"])["sin_medir"], 1)
 
+    def test_lo_que_no_se_mide_es_una_sola_palabra(self):
+        sem, t = self.respuesta(4)
+        mide = lambda x: az.aceptable(az.verificar(Motor(), "m", "caso 4 assistant", sem, t + [x]))
+        self.assertTrue(mide(" luego"))
+        self.assertFalse(mide(" luego sigue otra frase"))
+        self.assertFalse(mide("x" * 40))
+        empate = [{"token": f" p{i:02}", "bytes": list(f" p{i:02}".encode()), "logprob": -2.0 - i * 0.05} for i in range(20)]
+        self.assertFalse(az.tapada(empate, b" dos palabras"))
+
     def test_seguir_tras_el_fin_solo_dos_pasos(self):
         sem, t = self.respuesta(4)
         corto = Motor(largo=52)

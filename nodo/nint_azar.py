@@ -41,6 +41,8 @@ SUMA_BASE, SUMA_PASO = 2.0, 0.03      # y a todas juntas: base + por palabra
 DISTINTAS_MIN, DISTINTAS = 4, 0.12    # palabras que no son la ganadora: mínimo y fracción
 SIN_MEDIR = 2                         # pasos que no se pueden medir (aquí acabaría el turno, el motor retiene o la palabra está tapada)
 
+MAX_PALABRA = 32                      # bytes de una palabra que no se puede medir
+
 OPCIONES = {"azar": VERSION, "temperature": TEMPERATURA, "min_p": MIN_P, "top_k": CANDIDATAS}
 
 LLAMA3 = "<|start_header_id|>user<|end_header_id|>\n\n"
@@ -64,6 +66,11 @@ def completa(b: bytes) -> bool:
         return False
 
 
+def una_palabra(b: bytes) -> bool:
+    """b puede ser una sola pieza del modelo: corta y sin espacios por dentro."""
+    return completa(b) and len(b) <= MAX_PALABRA and len(b.split()) <= 1
+
+
 def _validas(cs: list) -> tuple:
     """(logaritmo de la más probable, [(logaritmo, bytes)] de las que pueden sortearse), de mayor a menor."""
     if not cs:
@@ -82,7 +89,7 @@ def tapada(cs: list, b: bytes) -> bool:
     """La palabra b no sale entre las que enseña este motor, pero la última que enseña aún está en el borde del sorteo: con
     muchas casi empatadas, b pudo entrar en el otro equipo. Visto el 28 dic entre la nube y la gráfica de un Mac."""
     tope, v = _validas(cs)
-    if len(cs) < VISTAS or not completa(b) or any(x == b for _, x in v):
+    if len(cs) < VISTAS or not una_palabra(b) or any(x == b for _, x in v):
         return False
     ultima = min(c["logprob"] for c in cs)
     return ultima >= tope - CORTE - HOLGURA and (len(v) < CANDIDATAS or ultima >= v[CANDIDATAS - 1][0] - HOLGURA_PUESTO)
@@ -130,6 +137,8 @@ def verificar(motor, modelo: str, base: str, sem: str, tokens: list, a_tiempo=la
         cs, fin = motor.candidatas(modelo, base + texto)
         if fin:
             sin_medir += 1
+            if not una_palabra(t.encode("utf-8")):
+                dist.append(99.0)
         elif elegir(cs, sem, len(texto.encode())) is None:
             propio, _ = motor.seguir(modelo, base + texto)
             sin_medir += 1
