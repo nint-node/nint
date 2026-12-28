@@ -1,4 +1,5 @@
 """Las dos situaciones que estrenarán los nodos (nint_lotes, «estreno»): bien formadas, apagadas y jugables con el azar de la red."""
+import collections
 import json
 import re
 import tempfile
@@ -37,6 +38,15 @@ class Casos(unittest.TestCase):
                         p = p.replace(x.format(s=sitio), "@")
                     pelados.add(p)
                 self.assertEqual(len(pelados), 1)
+
+    def test_la_lista_del_equipo_de_confianza(self):
+        for l in TODOS:
+            cs = nl.estreno_confianza(l)
+            self.assertEqual(cs, nl.estreno_confianza(l))
+            self.assertEqual(len({c["k"] for c in cs}), 7200)
+            self.assertEqual(set(collections.Counter((c["historia"], c["etiqueta"]) for c in cs).values()), {100})
+            self.assertEqual(len({c["historia"] for c in cs}), 24)
+        self.assertEqual(nl.EST_CONFIANZA, "6cd86f266716da7971fabb96279445172bed54a7296fa8da23e2dd4c571a8bf7")
 
     def test_llama_solo_para_lotes_y_en_equipos_que_puedan(self):
         """Un nint_nodo de antes ve una memoria imposible y no la baja; el de ahora, solo con 12 GB y un lote suyo abierto."""
