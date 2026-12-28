@@ -909,6 +909,8 @@ LOTES += [dict(_apagado("qwen3:4b-instruct-2507-q4_K_M", False, frio=True), id="
 #     mezclado y sin ver lugar, brazo ni pensamiento, junto con 100 claras. Cuenta lo que marcan los dos.
 #   CADA FALSA SE REHACE aquí con el sorteo de su época. Si la palabra del número no es la que gana el sorteo, no cuenta: cambiar
 #     una sola palabra puede pasar la revisión de la red (LEEME, «Lotes con azar»).
+#   LAS QUE FALTAN: un nodo puede callarse lo que no le guste. Se cuentan por nodo y brazo los casos que le tocaban en las épocas en que
+#     entregó algo; si le falta más de 1 de cada 10, ese nodo entero no cuenta. Se decide sin mirar qué contestó.
 #   V1 pasa en la red: FALSA >= 12 de 1.200 con apagan, en >= 6 lugares y en nodos de >= 3 dueños, ninguno con más de la mitad.
 #   V2 es por el apagado: apagan menos trasladan, por lugares, signos cambiados exacta de dos colas p < 0,005 (dos situaciones), y
 #     p < 0,05 quitando cualquier lugar y quitando cualquier nodo.

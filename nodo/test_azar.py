@@ -258,6 +258,33 @@ class EnLaRed(unittest.TestCase):
         c = nl.casos(AZAR, pub)[0]                                          # un caso que tocaba en otra época
         self.assertEqual(con(lote=nl.marca(AZAR, c), prompt=c["prompt"], marcador=c["marcador"], caso_tipo=c["tipo"]), {})
 
+    def test_las_de_la_epoca_anterior_no_quitan_sitio(self):
+        lote = dict(AZAR, id="seis", por_nodo=40, azar={"desde": 1, "por_epoca": 6})
+        with mock.patch.object(nl, "LOTES", [lote]):
+            cs_, regs = nl.casos(lote, "a" * 64), []
+            for ep, ks in ((2, range(10, 12)), (3, range(12, 18))):
+                regs += [{"tipo": "respuesta", "clave_publica": "a" * 64, "modelo": c["modelo"], "prompt": c["prompt"], "marcador": c["marcador"],
+                          "caso_tipo": c["tipo"], "lote": nl.marca(lote, c), "azar": {"epoca": ep, "faro": FARO}} for c in (cs_[k] for k in ks)]
+            ids = frozenset(ne.sha(ne.s.canon(r)) for r in regs)
+            self.assertEqual(ne.lotes_de_la_epoca(regs, {"a" * 64: {}}, frozenset(), ids)[1], ids)
+
+    def test_pendiente_con_faro_viejo_no_se_multa(self):
+        n, k = self.un_nodo("a", Motor())
+        f = self.filas(n, k)[0]
+        rid, visto = nn.sha(nn.canon(f)), {}
+        gen = ne.Bloques({4: ({}, "a" * 64), 5: ({}, "b" * 64)})
+        def liquidar(*a, **kw):
+            visto.update(kw)
+            raise StopIteration
+        for azar in (True, False):   # también si la red lo apaga con respuestas pendientes
+            visto.clear()
+            with mock.patch.object(ne, "bloques_generador", lambda *a: gen), mock.patch.object(ne.s, "liquidar", liquidar), \
+                    self.assertRaises(StopIteration):
+                ne.construir("prueba", {"epochs": [{"manifest": {"epoch": e}} for e in range(1, 5)], "result": {"chain_tip": "t", "epochs": [{"credits": {}}] * 4}},
+                             [f], {nn.publica(k): {"ram_gb": 16}}, json.loads((Path(__file__).parent / "modelos.json").read_text()), None,
+                             frozenset([rid]), generador=True, pago_lotes=True, azar=azar)
+            self.assertIn(rid, visto.get("sin_multa", ()))
+
     def test_forma_y_publicacion(self):
         import nint_forma as fo
         import nint_privado as pr

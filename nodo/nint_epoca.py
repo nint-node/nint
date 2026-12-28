@@ -167,8 +167,9 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
         gen = bloques_generador(red, n, epocas_prev)
         if mantener:   # versión fija que se quiere mantener pero ya no venía de la época anterior: revivirla
             revivir_fija(gen, n, mantener, epocas_prev)
-        if azar and pago_lotes:
-            con_azar = frozenset(sha(s.canon(r)) for r in registros if azar_valido(r, gen, resultados_prev))
+        if pago_lotes:   # las pendientes se comprobaron al entrar: siguen siendo de lote (nunca se multan) aunque su faro ya no se admita
+            con_azar = frozenset(i for i, r in ((sha(s.canon(r)), r) for r in registros if r.get("tipo") == "respuesta" and "azar" in r)
+                                 if (i in abiertas and de_lote_con_azar(r)) or (azar and azar_valido(r, gen, resultados_prev)))
         registros = [r for r in registros if r.get("tipo") != "respuesta" or sha(s.canon(r)) in abiertas
                      or respuesta_generada(r, gen) is not None
                      or (pago_lotes and de_lote_valida(r, con_azar))]   # las pendientes ya se comprobaron al entrar
@@ -401,6 +402,14 @@ def azar_valido(r: dict, gen: dict, resultados_prev: list) -> bool:
             and any(int(x.get("credits", {}).get(r.get("clave_publica"), 0)) > 0 for x in resultados_prev[:ep - 1]))
 
 
+def de_lote_con_azar(r: dict) -> bool:
+    try:
+        import nint_lotes as nl
+    except ImportError:
+        return False
+    return nl.con_azar(nl.lote_de(r))
+
+
 def revisiones_de_azar(registros: list) -> list:
     """Quita las revisiones de respuestas con azar hechas por un nodo que no sabe repetir el sorteo."""
     azar = [r for r in registros if r.get("tipo") == "respuesta" and isinstance(r.get("azar"), dict) and isinstance(r.get("lote"), dict)]
@@ -440,7 +449,8 @@ def lotes_de_la_epoca(registros: list, nodos: dict, abiertas=frozenset(), con_az
         if rid in de or rid in fuera:   # la misma fila dos veces
             continue
         k, m = r.get("clave_publica"), r["lote"]
-        caso, grupo = (k, m["id"], m["k"]), (k, m["id"])
+        caso = (k, m["id"], m["k"])
+        grupo = (k, m["id"], r["azar"]["epoca"] if rid in con_azar else None)   # con azar, el tope es por época del sorteo
         if rid not in abiertas and (k not in nodos or caso in vistos or cuenta.get(grupo, 0) >= LOTE_POR_EPOCA):
             fuera.add(rid)
             continue
