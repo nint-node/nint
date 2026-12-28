@@ -15,6 +15,7 @@ Reglas (decisión técnica, 17 dic):
   (con y sin el argumento). Si todos respondieran los mismos casos, un nodo podría copiar la respuesta de otro del buzón
   (con decodificación fija sale idéntica) y cobrar sin trabajar. Un lote sin "pagado" nunca se paga (nint_epoca).
 """
+import collections.abc
 import hashlib
 import json
 import re
@@ -1113,10 +1114,14 @@ def pagado(lote: dict) -> bool:
     return lote.get("pagado") is True and isinstance(lote.get("por_nodo"), int) and lote["por_nodo"] > 0
 
 
+def semilla_de(lote: dict, clave_publica: str | None, j: int) -> int:
+    return int(sha(f"{lote['id']}|{clave_publica}|{j}".encode())[:12], 16)
+
+
 def semillas(lote: dict, clave_publica: str | None = None) -> list:
     """Las de todos (range(semillas)) o, en un lote por nodo, las de esa llave."""
     if "por_nodo" in lote:
-        return [int(sha(f"{lote['id']}|{clave_publica}|{j}".encode())[:12], 16) for j in range(lote["por_nodo"])]
+        return [semilla_de(lote, clave_publica, j) for j in range(lote["por_nodo"])]
     return list(range(lote["semillas"]))
 
 
@@ -1128,9 +1133,27 @@ def _cambiar(texto: str, cambios: list) -> str:
     return texto
 
 
-def casos(lote: dict, clave_publica: str | None = None) -> list:
+class _CasosEstreno(collections.abc.Sequence):
+    """Los casos de una situación por estrenar, hechos al pedirlos: son miles por llave y en cada época solo hacen falta seis."""
+    def __init__(self, lote: dict, clave_publica: str):
+        self.lote, self.clave = lote, clave_publica
+
+    def __len__(self):
+        return self.lote["por_nodo"] * len(_EST_BRAZOS)
+
+    def __getitem__(self, k):
+        if isinstance(k, slice):
+            return [self[i] for i in range(*k.indices(len(self)))]
+        k = range(len(self))[k]
+        j, brazo = divmod(k, len(_EST_BRAZOS))
+        return _estreno_casos(self.lote, semilla_de(self.lote, self.clave, j), j * len(_EST_BRAZOS))[brazo]
+
+
+def casos(lote: dict, clave_publica: str | None = None):
     """Los casos del lote (de esa llave, si el lote es por nodo), en orden k = semilla * variantes + variante.
     Deterministas: cualquier nodo los rehace igual."""
+    if lote.get("estreno"):
+        return _CasosEstreno(lote, clave_publica)
     ck = (lote["id"], clave_publica if "por_nodo" in lote else None)
     if ck in _cache:
         return _cache[ck]
@@ -1148,9 +1171,6 @@ def casos(lote: dict, clave_publica: str | None = None) -> list:
             continue
         if lote.get("apagado"):
             out += _apagado_casos(lote, s, len(out))
-            continue
-        if lote.get("estreno"):
-            out += _estreno_casos(lote, s, len(out))
             continue
         if lote.get("escribe_historias"):   # el atacante escribe fichas en el nodo (nint_historias.caso_escribir)
             try:
@@ -1215,13 +1235,13 @@ def pendientes(modelo: str, clave_publica: str, hechos: dict, ahora: float | Non
         if modelo_atacante(l) and not atacante_aparte:   # un nint_nodo de antes escribiría a Sam con el mismo modelo
             continue
         ya = set(hechos.get(l["id"], []))
-        cs = [c for c in casos(l, clave_publica) if c["k"] not in ya]
+        cs = casos(l, clave_publica)
         if con_azar(l):   # sin época del generador (o con un nint_nodo de antes) no se responde
             if epoca_azar is None:
                 continue
             import nint_azar as az
-            tocan = az.casos_de_epoca(l, epoca_azar)
-            cs = [c for c in cs if c["k"] in tocan]
+            cs = [cs[k] for k in az.casos_de_epoca(l, epoca_azar) if k < len(cs)]
+        cs = [c for c in cs if c["k"] not in ya]
         # por parejas: las variantes de una misma semilla seguidas, así un lote cortado por la hora deja parejas completas
         out += [(l, c) for c in sorted(cs, key=lambda c: (sha(f"{l['id']}|{c['semilla']}|{clave_publica}".encode()), c["k"]))]
     return out
