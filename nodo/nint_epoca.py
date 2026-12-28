@@ -87,7 +87,8 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
               pago_partido: bool = False, presta_firmante: str | None = None, peticiones=(),
               pago_entrena: dict | None = None, sin_repetir: bool = False, pago_lotes: bool = False,
               ultima_revision: bool = False, lote_no_conocido: bool = False, partido_aparte: bool = False,
-              multa_dos_duenos: bool = False, improbable_cruzado: bool = False, confianza: bool = False):
+              multa_dos_duenos: bool = False, improbable_cruzado: bool = False, confianza: bool = False,
+              azar: bool = False):
     """Determinista: mismos registros, época anterior y sorteo -> mismo export y checkpoint.
     sorteo = {"secreto": hex revelado, "compromiso_siguiente": H(secreto siguiente), "vdf": {T, salida, prueba}}
     (None solo para las épocas de prueba antiguas, con faro predecible).
@@ -119,6 +120,9 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
     «partido» cuentan aunque el modelo pida más RAM de la que declara nadie y aunque la época fije motor.
     multa_dos_duenos (red.json "multa_dos_duenos", 23 dic): una respuesta de la muestra solo se multa si la rechazan dos
     dueños distintos de su clase y nadie la acepta (nint_sorteo.liquidar); si no, mayoría de su clase o sigue pendiente.
+    azar (red.json "lotes_con_azar", 28 dic): admite los lotes que se responden con el azar de la red (nint_azar): solo con
+    el faro de su época, los casos que tocaban en ella y llaves que ya cobraron antes; sus revisiones cuentan solo si
+    vienen de un nodo que sabe repetir el sorteo.
     pago_lotes (red.json "pago_lotes"): las respuestas a lotes dirigidos (nint_lotes.py) se pagan como una prueba, pero
     solo cuando otro nodo las verifica (siempre van a la muestra), y nunca se multan ni van a escalada."""
     retencion = retencion or {}
@@ -158,25 +162,28 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
         for m in cl.modelos_de_trabajos((epocas_prev[-1]["manifest"] if epocas_prev else {}).get("trabajos")):
             if all(x["pesos_sha256"] != m["pesos_sha256"] for x in mods.values()):
                 mods.setdefault(m["nombre"], m)
-    gen = None
+    gen, con_azar = None, frozenset()   # con_azar: respuestas de lotes con azar que entran en esta época
     if generador:   # pruebas del generador de la época, no casos fijos (nint_generador.py)
         gen = bloques_generador(red, n, epocas_prev)
         if mantener:   # versión fija que se quiere mantener pero ya no venía de la época anterior: revivirla
             revivir_fija(gen, n, mantener, epocas_prev)
+        if azar and pago_lotes:
+            con_azar = frozenset(sha(s.canon(r)) for r in registros if azar_valido(r, gen, resultados_prev))
         registros = [r for r in registros if r.get("tipo") != "respuesta" or sha(s.canon(r)) in abiertas
                      or respuesta_generada(r, gen) is not None
-                     or (pago_lotes and de_lote_valida(r))]   # las pendientes ya se comprobaron al entrar
+                     or (pago_lotes and de_lote_valida(r, con_azar))]   # las pendientes ya se comprobaron al entrar
         registros, usadas = una_version(registros, gen, nodos, forzadas, partido_aparte)
         if sin_repetir:
             registros = sin_repetidas(registros, abiertas)
     if any(r.get("tipo") == "respuesta" and isinstance(r.get("lote"), dict) for r in registros):
         # lotes dirigidos: solo los pagados, con el interruptor (también sin generador, donde si no se pagarían sin verificar)
         registros = [r for r in registros if r.get("tipo") != "respuesta" or not isinstance(r.get("lote"), dict)
-                     or sha(s.canon(r)) in abiertas or (pago_lotes and de_lote_valida(r))]
+                     or sha(s.canon(r)) in abiertas or (pago_lotes and de_lote_valida(r, con_azar))]
+    registros = revisiones_de_azar(registros)
     registros, sin_acabar = quitar_incompletas(registros, nodos)
     de_lotes = frozenset()
     if pago_lotes:
-        registros, de_lotes = lotes_de_la_epoca(registros, nodos, abiertas)
+        registros, de_lotes = lotes_de_la_epoca(registros, nodos, abiertas, con_azar)
     liq = s.liquidar([r for r in registros if r.get("tipo") == "respuesta"],
                      [r for r in registros if r.get("tipo") == "verificacion"], faro, nodos, mods,
                      frozenset(forzadas) | de_lotes if de_lotes else forzadas,
@@ -376,7 +383,36 @@ def sin_solo_lotes(registros: list, mods: dict, abiertas=frozenset()) -> list:
             or isinstance(r.get("lote"), dict) or sha(s.canon(r)) in abiertas]
 
 
-def de_lote_valida(r: dict) -> bool:
+def azar_valido(r: dict, gen: dict, resultados_prev: list) -> bool:
+    """Respuesta de un lote con azar (nint_azar) hecha con el faro de una época admitida, en un caso que tocaba en ella y
+    por una llave que ya había cobrado antes. Así nadie prueba varios faros ni fabrica llaves hasta que salga lo que
+    quiere: cada llave nueva le cuesta trabajo pagado de verdad antes de poder responder."""
+    if r.get("tipo") != "respuesta" or not isinstance(r.get("lote"), dict):
+        return False
+    try:
+        import nint_lotes as nl, nint_azar as az
+    except ImportError:
+        return False
+    l, a = nl.lote_de(r), r.get("azar")
+    if not nl.con_azar(l) or not isinstance(a, dict) or set(a) != {"epoca", "faro"}:
+        return False
+    ep = a["epoca"]
+    return (type(ep) is int and ep in gen and a["faro"] == gen[ep][1] and r["lote"].get("k") in az.casos_de_epoca(l, ep)
+            and any(int(x.get("credits", {}).get(r.get("clave_publica"), 0)) > 0 for x in resultados_prev[:ep - 1]))
+
+
+def revisiones_de_azar(registros: list) -> list:
+    """Quita las revisiones de respuestas con azar hechas por un nodo que no sabe repetir el sorteo."""
+    azar = [r for r in registros if r.get("tipo") == "respuesta" and isinstance(r.get("azar"), dict) and isinstance(r.get("lote"), dict)]
+    if not azar:
+        return registros
+    import nint_lotes as nl
+    ids = {sha(s.canon(r)) for r in azar if nl.con_azar(nl.lote_de(r))}
+    return [r for r in registros if r.get("tipo") != "verificacion" or r.get("respuesta_sha256") not in ids
+            or r.get("medida_azar") == 1]
+
+
+def de_lote_valida(r: dict, con_azar=frozenset()) -> bool:
     """Respuesta a un caso de un lote dirigido PAGADO (nint_lotes; cada nodo tiene sus casos), letra por letra. Sin el
     módulo: no."""
     if not isinstance(r.get("lote"), dict) or "gen" in r:
@@ -387,15 +423,18 @@ def de_lote_valida(r: dict) -> bool:
         return False
     if not isinstance(r["lote"].get("id"), str):
         return False
-    m = nl.por_id().get(r["lote"]["id"])
+    m = nl.por_id().get(r["lote"]["id"])   # sin los de azar
+    if m is None and con_azar and sha(s.canon(r)) in con_azar:
+        m = nl.lote_de(r)
     return m is not None and nl.pagado(m) and nl.caso_de(r) is not None   # solo lotes pagados (casos por nodo)
 
 
-def lotes_de_la_epoca(registros: list, nodos: dict, abiertas=frozenset()) -> tuple:
+def lotes_de_la_epoca(registros: list, nodos: dict, abiertas=frozenset(), con_azar=frozenset()) -> tuple:
     """Respuestas de lote que entran a la época: una por nodo y caso, y como mucho LOTE_POR_EPOCA por nodo y lote
     (en orden de id; las que vienen pendientes de antes siempre siguen). -> (registros, ids de lote)."""
     de, fuera, vistos, cuenta = set(), set(), set(), {}
-    resp = sorted(((sha(s.canon(r)), r) for r in registros if r.get("tipo") == "respuesta" and de_lote_valida(r)),
+    resp = sorted(((sha(s.canon(r)), r) for r in registros if r.get("tipo") == "respuesta"
+                   and de_lote_valida(r, con_azar)),
                   key=lambda x: (x[0] not in abiertas, x[0]))
     for rid, r in resp:
         if rid in de or rid in fuera:   # la misma fila dos veces
@@ -788,7 +827,7 @@ def _reglas(red_conf: dict) -> dict:
             "partido_aparte": red_conf.get("partido_aparte") is True,
             "multa_dos_duenos": red_conf.get("multa_dos_duenos") is True,
             "improbable_cruzado": red_conf.get("improbable_cruzado_no_opina") is True,
-            "confianza": red_conf.get("confianza") is True}
+            "confianza": red_conf.get("confianza") is True, "azar": red_conf.get("lotes_con_azar") is True}
 
 
 def cierre_de(params: dict | None, hora) -> str | None:

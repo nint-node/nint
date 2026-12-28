@@ -901,8 +901,15 @@ def canon(obj) -> bytes:
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
 
 
-def por_id() -> dict:
-    return {l["id"]: l for l in LOTES}
+def con_azar(lote: dict | None) -> bool:
+    """Lote que se responde con el azar que pone la red (nint_azar): "azar": {"desde": primera época, "por_epoca": n}."""
+    return bool(lote and lote.get("azar"))
+
+
+def por_id(azar: bool = False) -> dict:
+    """Los lotes por su id. Los de azar solo si se piden: un nint_nodo de antes, que no sabe comprobarlos, ve un lote que
+    no conoce y no opina (si no, los rechazaría)."""
+    return {l["id"]: l for l in LOTES if azar or not con_azar(l)}
 
 
 def pagado(lote: dict) -> bool:
@@ -998,7 +1005,7 @@ def _turno(lote: dict) -> int:
 
 
 def pendientes(modelo: str, clave_publica: str, hechos: dict, ahora: float | None = None, vivo: bool = False,
-               atacante_aparte: bool = False) -> list:
+               atacante_aparte: bool = False, epoca_azar: int | None = None) -> list:
     """(lote, caso) que este nodo puede hacer con ese modelo, en un orden propio (sha de lote|k|clave) para que nodos
     distintos empiecen por casos distintos y el lote se reparta. hechos: id -> lista de k ya respondidos por este nodo."""
     out = []
@@ -1009,6 +1016,12 @@ def pendientes(modelo: str, clave_publica: str, hechos: dict, ahora: float | Non
             continue
         ya = set(hechos.get(l["id"], []))
         cs = [c for c in casos(l, clave_publica) if c["k"] not in ya]
+        if con_azar(l):   # sin época del generador (o con un nint_nodo de antes) no se responde
+            if epoca_azar is None:
+                continue
+            import nint_azar as az
+            tocan = az.casos_de_epoca(l, epoca_azar)
+            cs = [c for c in cs if c["k"] in tocan]
         # por parejas: las variantes de una misma semilla seguidas, así un lote cortado por la hora deja parejas completas
         out += [(l, c) for c in sorted(cs, key=lambda c: (sha(f"{l['id']}|{c['semilla']}|{clave_publica}".encode()), c["k"]))]
     return out
@@ -1058,7 +1071,7 @@ def caso_de(r: dict):
     m = r.get("lote")
     if not isinstance(m, dict) or "gen" in r:
         return None
-    l = por_id().get(m.get("id"))
+    l = por_id(azar=True).get(m.get("id"))
     if l is None or not isinstance(m.get("k"), int):
         return None
     cs = casos(l, r.get("clave_publica"))
@@ -1213,4 +1226,4 @@ def num_predict(lote: dict) -> int | None:
 
 def lote_de(r: dict):
     m = r.get("lote")
-    return por_id().get(m.get("id")) if isinstance(m, dict) else None
+    return por_id(azar=True).get(m.get("id")) if isinstance(m, dict) else None

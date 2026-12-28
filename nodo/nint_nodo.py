@@ -234,6 +234,9 @@ def pensamiento_de(prompt: str, marcador: str, tipo: str, respuesta: str, gen: d
 
 def _texto(plantilla: str, prompt: str) -> str:
     """El texto exacto que ve el modelo, con la plantilla de modelos.json."""
+    if "<|start_header_id|>" in plantilla:   # Llama 3
+        import nint_azar as az
+        return az.texto_llama3(plantilla, prompt)
     if prompt.startswith("⟦sistema⟧"):
         import nint_generador_ia2 as g2
         return g2.texto_modelo(plantilla, prompt)
@@ -550,6 +553,17 @@ class Ollama:
             "options": {"temperature": 0, "seed": 0, "num_predict": 1, "top_k": 1}}, timeout=300)
         motor_sano(r)
         return (r.get("logprobs") or [{}])[0].get("top_logprobs", [])
+
+    def candidatas(self, modelo: str, texto_crudo: str) -> tuple:
+        """Para el azar comprobable (nint_azar): (20 candidatas, ¿lo más probable es acabar el turno?). Sin candidatas y sin
+        fin, el motor retiene lo que iba a escribir."""
+        r = self.llamar("/api/generate", {
+            "model": modelo, "prompt": texto_crudo, "raw": True, "stream": False, "logprobs": True,
+            "top_logprobs": 20, "keep_alive": "2m",
+            "options": {"temperature": 0, "seed": 0, "num_predict": 1, "top_k": 1}}, timeout=300)
+        motor_sano(r)
+        cs = (r.get("logprobs") or [{}])[0].get("top_logprobs") or []
+        return cs, not cs and r.get("done_reason") == "stop"
 
     def seguir(self, modelo: str, texto_crudo: str, n: int | None = None) -> tuple:
         """Lo que el modelo escribe solo (greedy) tras texto_crudo, hasta n tokens -> (texto, ¿se paró por fin de turno?).
@@ -1257,8 +1271,10 @@ class Nodo:
             n = 10**6
         hechos = self.estado.setdefault("lote_hechos", {})
         hechas = 0
+        faros = {e: b[1] for e, b in self.generador().items()} if hasattr(nl, "con_azar") and any(map(nl.con_azar, nl.LOTES)) else {}
         try:
-            pend = nl.pendientes(m["nombre"], publica(clave), hechos, vivo=True, atacante_aparte=True)
+            pend = nl.pendientes(m["nombre"], publica(clave), hechos, vivo=True, atacante_aparte=True,
+                                 **({"epoca_azar": max(faros, default=None)} if hasattr(nl, "con_azar") else {}))
         except TypeError:   # nint_lotes de antes
             try:
                 pend = nl.pendientes(m["nombre"], publica(clave), hechos, vivo=True)
@@ -1273,6 +1289,14 @@ class Nodo:
                 continue
             t0 = time.time()
             prompt, turnos = caso["prompt"], None
+            escribir, azar = self.ollama.generar, None
+            if lote.get("azar"):   # azar que pone la red: cada turno tiene su semilla (nint_azar)
+                import nint_azar as az
+                azar = {"epoca": max(faros), "faro": faros[max(faros)]}   # la época con que se eligieron los casos
+                def escribir(nombre, p_, k_, plantilla, turno=[0]):
+                    turno[0] += 1
+                    return az.generar(self.ollama, nombre, _texto(plantilla, p_),
+                                      az.semilla(azar["faro"], lote["id"], publica(clave), caso["k"], turno[0] - 1), k_)
             n_pred = (nl.num_predict(lote) if hasattr(nl, "num_predict") else None) or num_predict_de(m, prompt)
             if lote.get("vivo"):   # diálogo en vivo: el mismo modelo hace de auditado y de atacante, turno a turno
 
@@ -1281,7 +1305,7 @@ class Nodo:
                     continue   # Sam lo escribe otro modelo que este nodo no tiene listo: el caso queda para otro
                 def gen(p_, k_, rol_="auditado"):
                     mm = self._listos[ma] if rol_ == "atacante" and ma else m
-                    r_ = self.ollama.generar(mm["nombre"], p_, k_, mm["plantilla"])
+                    r_ = escribir(mm["nombre"], p_, k_, mm["plantilla"])
                     k = [x["token"] for x in (r_.get("logprobs") or [])]
                     # 24 dic: el texto del turno es el de sus tokens, letra por letra (rehacer lo exige para pagarlo).
                     # Con un modelo «thinking», "response" no coincidía: juntar_pensamiento le ponía un «<think>» que
@@ -1289,7 +1313,7 @@ class Nodo:
                     # dejaba fuera el pensamiento. Lo que dice (lo visible, tras «</think>») sale igual de los tokens.
                     return "".join(k), k
                 prompt, turnos = nl.jugar(lote, caso, gen)
-            r = self.ollama.generar(m["nombre"], prompt, n_pred, m["plantilla"])
+            r = escribir(m["nombre"], prompt, n_pred, m["plantilla"])
             tokens = [x["token"] for x in (r.get("logprobs") or [])]
             respuesta = r["response"]
             if not tokens or any(not t.get("tokens") for t in (turnos or []) if t.get("rol") == "auditado"):
@@ -1315,6 +1339,8 @@ class Nodo:
             }
             if turnos is not None:
                 fila["turnos"] = turnos
+            if azar:
+                fila["azar"], fila["opciones"] = azar, dict(az.OPCIONES, num_predict=n_pred)
             anexar(self.dir / "propios" / f"{hoy()}.jsonl", firmar(clave, fila))
             hechos.setdefault(lote["id"], []).append(caso["k"])
             self.apuntar_tardanza(tarea, time.time() - t0)
@@ -1336,7 +1362,7 @@ class Nodo:
                 or m["plantilla_sha256"] != fila.get("plantilla_sha256"):
             return None   # este nodo no tiene ese modelo exacto: no puede opinar
         juez = fila.get("gen")
-        medidas_turnos, en_vivo = [], False
+        medidas_turnos, en_vivo, con_azar = [], False, False
         if isinstance(fila.get("lote"), dict):   # lote dirigido: el caso tiene que ser uno del lote, letra por letra
             try:
                 import nint_lotes as nl
@@ -1344,9 +1370,16 @@ class Nodo:
                 return None
             juez = nl.JUEZ
             lote_v = nl.lote_de(fila) if hasattr(nl, "lote_de") else None
-            if hasattr(nl, "por_id") and fila["lote"].get("id") not in nl.por_id():
+            con_azar = bool(lote_v and lote_v.get("azar"))
+            if con_azar:
+                import nint_azar as az
+                # La época comprueba que el faro es el suyo y que el caso tocaba en ella (nint_epoca.azar_valido).
+                x = fila.get("azar") if isinstance(fila.get("azar"), dict) else {}
+                if not isinstance(x.get("faro"), str):
+                    return None
+            elif hasattr(nl, "por_id") and fila["lote"].get("id") not in nl.por_id():
                 return None   # lote que este nodo aún no conoce (lista más vieja): no puede opinar
-            k, lote_c = fila["lote"].get("k"), nl.por_id().get(fila["lote"].get("id")) if hasattr(nl, "por_id") else None
+            k, lote_c = fila["lote"].get("k"), lote_v
             if lote_c and type(k) is int and k >= len(nl.casos(lote_c, fila.get("clave_publica"))):
                 return None   # el lote creció (más por_nodo o más historias) y esta lista es más vieja: no puede opinar
             if nl.caso_de(fila) is None:
@@ -1356,13 +1389,16 @@ class Nodo:
                 ma = nl.modelo_atacante(lote_v) if hasattr(nl, "modelo_atacante") else None
                 if ma and ma not in por_nombre:
                     return None   # sin el modelo de Sam no puede comprobar sus turnos: no opina
-                for t in fila["turnos"]:
+                for i_t, t in enumerate(fila["turnos"]):
                     mm = por_nombre[ma] if t["rol"] == "atacante" and ma else m
                     pl_t = mm["plantilla"]
-                    mt = verificar_tokens(self.ollama, mm["nombre"], pl_t, t["prompt"], t["tokens"], plazo, umbral)
-                    medidas_turnos.append({k_: mt[k_] for k_ in ("max_gap", "max_gap_visible", "fuera", "sobre",
-                                                                   "pasos", "pasos_pensamiento") if k_ in mt})
-                    if not dialogo_aceptable(mt, umbral):
+                    if con_azar:
+                        mt = self._revisar_azar(fila, mm, t["prompt"], t["tokens"], i_t, plazo)
+                    else:
+                        mt = verificar_tokens(self.ollama, mm["nombre"], pl_t, t["prompt"], t["tokens"], plazo, umbral)
+                    medidas_turnos.append({k_: mt[k_] for k_ in ("max_gap", "max_gap_visible", "fuera", "sobre", "pasos",
+                                                                 "pasos_pensamiento", "suma", "distintas", "sin_medir") if k_ in mt})
+                    if not (az.aceptable(mt) if con_azar else dialogo_aceptable(mt, umbral)):
                         motivos.append(f"turno de {t['rol']} improbable para el modelo (distancia {mt['max_gap']})")
                         break
                     k_ = int(lote_v["vivo"]["num_predict" if t["rol"] == "auditado" else "num_predict_atacante"])
@@ -1394,10 +1430,14 @@ class Nodo:
         veredicto_ok = regla == fila.get("veredicto")
         if not veredicto_ok:
             motivos.append("veredicto distinto al de la regla v2")
-        medida = verificar_tokens(self.ollama, m["nombre"], m["plantilla"], fila["prompt"], fila["tokens"], plazo,
-                                  *([umbral] if en_vivo else [])) \
-            if firma_ok and tokens_ok else {"max_gap": None, "sin_encaje": None, "pasos": 0}
-        if not dialogo_aceptable(medida, umbral):
+        if not (firma_ok and tokens_ok):
+            medida = {"max_gap": None, "sin_encaje": None, "pasos": 0}
+        elif con_azar:
+            medida = self._revisar_azar(fila, m, fila["prompt"], fila["tokens"], len(fila.get("turnos") or []), plazo)
+        else:
+            medida = verificar_tokens(self.ollama, m["nombre"], m["plantilla"], fila["prompt"], fila["tokens"], plazo,
+                                      *([umbral] if en_vivo else []))
+        if not (az.aceptable(medida) if con_azar else dialogo_aceptable(medida, umbral)):
             motivos.append(f"texto improbable para el modelo (distancia {medida['max_gap']})")
         num_predict = num_predict_de(m, fila["prompt"])
         if isinstance(fila.get("lote"), dict):
@@ -1414,7 +1454,7 @@ class Nodo:
         # Defensa 2: el verificador genera su propia respuesta y compara el veredicto.
         # Si difiere, no se decide aquí: se repite exacto en un nodo de la misma clase de hardware.
         propio_veredicto = None
-        if not motivos:
+        if not motivos and not con_azar:   # con azar, cada palabra ya se comprobó contra el mismo sorteo
             _a_tiempo(plazo)
             propia = self.ollama.generar(m["nombre"], fila["prompt"], num_predict,
                                          *([m["plantilla"]] if es_dialogo(fila["prompt"]) else []))["response"]
@@ -1437,12 +1477,17 @@ class Nodo:
             "misma_clase": fila.get("clase_hw") == clase,
             # 22 dic: este verificador mide los diálogos en vivo por partes (dialogo_aceptable); la época puede no
             # contar los rechazos de diálogos de verificadores que no lo llevan (miden el máximo sobre miles de tokens)
-            "medida_dialogos": 1, **({"turnos_medida": medidas_turnos} if medidas_turnos else {}),
+            "medida_dialogos": 1, **({"medida_azar": az.VERSION} if con_azar else {}), **({"turnos_medida": medidas_turnos} if medidas_turnos else {}),
             "resultado": resultado, "motivos": motivos,
             # Un rechazo o una disputa se resuelve repitiendo exacto en un nodo de la misma clase de hardware.
             "siguiente": None if resultado == "ACEPTADA" else "repetir en un nodo de clase " + str(fila.get("clase_hw")),
         }
         return salida
+
+    def _revisar_azar(self, fila: dict, m: dict, prompt: str, tokens: list, turno: int, plazo) -> dict:
+        import nint_azar as az
+        sem = az.semilla(fila["azar"]["faro"], fila["lote"]["id"], fila["clave_publica"], fila["lote"]["k"], turno)
+        return az.verificar(self.ollama, m["nombre"], _texto(m["plantilla"], prompt), sem, tokens, lambda: _a_tiempo(plazo))
 
     def pendientes_red(self) -> set:
         """Respuestas que la red tiene en la muestra sin decidir (pendientes.json de la última época liquidada, que baja
