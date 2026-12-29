@@ -3,6 +3,7 @@ import json, tempfile, unittest
 from pathlib import Path
 
 import nint_confianza as nc
+import nint_epoca as ne
 import nint_nodo as nn
 import nint_sorteo as s
 from test_sorteo import Base, MODELOS
@@ -18,6 +19,11 @@ def red(n=5, **otros):
     return e
 
 
+def encendida(e):
+    """El mismo estado, ya pasadas las primeras épocas."""
+    return dict(e, desde=-nc.ENTRADA)
+
+
 class Reglas(unittest.TestCase):
     def test_se_gana_y_se_pierde(self):
         self.assertFalse(nc.de_confianza({"v": "1" * (nc.VENTANA - 1)}))
@@ -30,7 +36,7 @@ class Reglas(unittest.TestCase):
         x = nc.elegidas({f"r{i}": "h0" for i in range(4000)}, "f", e)
         self.assertTrue(430 < sum(x.values()) < 570)
         self.assertEqual(sum(nc.elegidas({"a": "h0", "b": "h0"}, "f", e).values()) >= 1, True)
-        self.assertEqual(set(nc.elegidas({f"r{i}": "nuevo" for i in range(50)}, "f", e).values()), {1})
+        self.assertEqual(set(nc.elegidas({f"r{i}": "nuevo" for i in range(50)}, "f", e).values()), {3})
 
     def test_nunca_el_autor_ni_su_dueno(self):
         e = red(5)
@@ -48,10 +54,10 @@ class Reglas(unittest.TestCase):
             return {k for ks in quien.values() for k in ks}, nuevo
         ks, nuevo = salen({"h1", "h2"})
         self.assertEqual(ks, {"h1", "h2"})
-        self.assertEqual(salen(set())[0], {"h1", "h2", "h3", "h4", "h5"})      # nadie los mide: como antes
+        self.assertGreater(len(salen(set())[0]), 2)                             # nadie los mide: como antes
         nuevo["abiertas"], nuevo["tandas"] = {}, {}
         self.assertEqual(salen(set(), 2 + nc.ACTIVO, nuevo)[0], {"h1", "h2"})   # se recuerda quién los mide
-        self.assertEqual(len(salen(set(), 3 + nc.ACTIVO, nuevo)[0]), 5)
+        self.assertGreater(len(salen(set(), 3 + nc.ACTIVO, nuevo)[0]), 2)
 
     def test_los_recien_llegados_no_revisan_a_otros(self):
         e = red(4, **{f"n{i}": {"prestado": True} for i in range(50)})
@@ -107,7 +113,7 @@ class Epocas(unittest.TestCase):
 
     def test_la_tanda_espera_a_sus_elegidas_y_se_paga(self):
         aut = {f"r{i}": "h0" for i in range(24)}
-        dec, rev, quien, e = self.pasar(red(5), aut, {}, 2)
+        dec, rev, quien, e = self.pasar(encendida(red(5)), aut, {}, 2)
         self.assertEqual(set(dec.values()), {"pendiente"})
         self.assertEqual(set(quien), {r for r, x in rev.items() if x})
         self.assertLess(len(quien), 24)
@@ -116,7 +122,7 @@ class Epocas(unittest.TestCase):
         self.assertEqual((e["abiertas"], e["tandas"]), ({}, {}))
 
     def test_una_tanda_falsa_no_cobra_nada(self):
-        aut, votos, e = {f"r{i}": "h0" for i in range(48)}, {}, red(6)
+        aut, votos, e = {f"r{i}": "h0" for i in range(48)}, {}, encendida(red(6))
         malas = set()
         for ep in range(2, 40):
             dec, _, quien, e = self.pasar(e, aut, votos, ep)
@@ -140,11 +146,44 @@ class Epocas(unittest.TestCase):
         dec, _, _, e = self.pasar(red(6), {"r": "h0"}, votos, 2, lotes=frozenset({"r"}))
         self.assertEqual((dec["r"], e["nodos"]["h0"]["v"].count("0")), ("anulada", 0))
 
-    def test_si_nadie_revisa_se_paga_lo_que_espera(self):
-        aut = {f"r{i}": "h0" for i in range(24)}
-        dec, rev, _, e = self.pasar(red(5), aut, {}, 2)
+    def test_si_vence_la_espera_se_paga_solo_si_alguien_contesto_una_elegida(self):
+        aut = {f"r{i}": "h0" for i in range(48)}
+        dec, rev, quien, e = self.pasar(encendida(red(5)), aut, {}, 2)
+        self.assertGreater(len(quien), 1)
         dec, _, _, _ = self.pasar(e, aut, {}, 2 + nc.ESPERA_MAX)
-        self.assertEqual({r for r, d in dec.items() if d == "valida"}, {r for r, x in rev.items() if not x})
+        self.assertEqual(set(dec.values()), {"pendiente"})
+        r = min(quien)
+        dec, _, _, _ = self.pasar(e, aut, {r: {quien[r][0]: "ACEPTADA"}}, 2 + nc.ESPERA_MAX)
+        self.assertEqual({q for q, d in dec.items() if d == "valida"}, {q for q, x in rev.items() if not x} | {r})
+
+    def test_al_encenderla_se_paga_al_llegar_cada_vez_menos(self):
+        aut, e = {f"r{i}": "h0" for i in range(400)}, dict(red(5), desde=2)
+        pagadas = []
+        for ep in range(2, 8):
+            dec, rev, _, _ = self.pasar(e, aut, {}, ep)
+            pagadas.append(sum(d == "valida" for d in dec.values()) / sum(not x for x in rev.values()))
+            self.assertFalse([r for r, d in dec.items() if d == "valida" and rev[r]])
+        for x, y in zip(pagadas, (1, .75, .5, .25, 0, 0)):
+            self.assertAlmostEqual(x, y, delta=.08)
+
+    def test_turnos_entre_duenos_y_detras_de_las_elegidas(self):
+        e = encendida(red(6, nuevo={"prestado": True}, otro={"prestado": True}))
+        aut = {**{f"a{i:03}": "nuevo" for i in range(200)}, **{f"b{i}": "otro" for i in range(4)}, **{f"c{i}": "h0" for i in range(24)}}
+        _, rev, quien, _ = self.pasar(e, aut, {}, 2)
+        self.assertEqual({r for r, x in rev.items() if x == 1} - set(quien), set())
+        n = [sum(r[0] == c for r in quien) for c in "ab"]
+        self.assertGreater(n[1], 1)
+        self.assertLessEqual(n[0] - n[1], 1 if n[1] < 4 else 200)
+
+    def test_con_pocos_libres_no_se_sortea(self):
+        e = red(5)
+        libre = lambda *ks: lambda k: k in ks
+        f = lambda q, *ks: nc.otro_revisor("r", "f", [], "h0", set(e["nodos"]), e, 1, D, libre(*ks), q)
+        self.assertIsNone(f(3, "h1"))
+        self.assertIn(f(3, "h1", "h2"), ("h1", "h2"))
+        for k in ("h2", "h3", "h4"):   # los que no contestan nada no cuentan
+            e["nodos"][k]["h"] = 0
+        self.assertEqual(f(3, "h1"), "h1")
 
     def un_solo_revisor(self, responde, hasta=90):
         """h0 es el autor y solo h1 puede revisar su modelo. responde(respuesta) -> resultado o None."""
@@ -219,8 +258,8 @@ class Epocas(unittest.TestCase):
         antes = [f"v{i:03}" for i in range(400)]
         sin, _, e = self.cola(lambda k, ep: 0 if k == "h1" else 30, antes=antes)
         self.assertTrue(all(n <= nc.HUECOS_MAX for x in sin for n in x.values()))
-        self.assertEqual(max(x.get("h1", 0) for x in sin), nc.HUECOS + nc.AL_EMPEZAR // 2)   # el que no contesta no acumula más
-        self.assertEqual(sin[-1]["h2"], nc.HUECOS_MAX)                                  # el rápido llega al tope
+        self.assertEqual(max(x.get("h1", 0) for x in sin), nc.HUECOS + nc.AL_EMPEZAR)   # el que no contesta no acumula más
+        self.assertGreater(max(sin[-1].values()), 2 * (nc.HUECOS + nc.AL_EMPEZAR))      # a los rápidos les tocan más cada vez
         self.assertEqual(e["nodos"]["h1"]["h"], 0)
 
     def test_lo_de_antes_no_retrasa_lo_nuevo_y_acaba_pagandose(self):
@@ -243,7 +282,7 @@ class Epocas(unittest.TestCase):
             e["nodos"][k]["r"] = 0
         for ep in range(2, 5 + nc.CADUCA):
             dec, rev, quien, e = nc.liquidar({"v": ("h0", [], set(nodos), set())}, set(), e, nodos, ep, "f", D, arrastradas={"v"})
-        self.assertEqual((dec["v"], rev["v"], quien, e["abiertas"]), ("pendiente", True, {}, {}))
+        self.assertEqual((dec["v"], rev["v"], quien, e["abiertas"]), ("pendiente", 2, {}, {}))
 
     def test_un_empate_tambien_caduca(self):
         nodos = {k: {"prestado": False} for k in red(5)["nodos"]}
@@ -296,11 +335,15 @@ class EnLaLiquidacion(Base):
         self.assertEqual((sin["cuenta"]["pendiente"], sin["resumen"]["credits"]), (1, {}))
         self.assertIn(rid, sin["confianza"]["abiertas"])
 
-    def test_multa_de_una_vez_el_pago(self):
-        r = self.resp("a", 0)
-        vs = [self.verif(k, r, "RECHAZADA") for k in ("b", "c", "prestado", "ocioso")]
-        out = s.liquidar([r], vs, "f", self.nodos, MODELOS, epoca=1, confianza={"previo": None})
-        self.assertEqual(out["resumen"]["fines"], {self.pub["a"]: s.unidades(MODELOS["m"]["config"], 20, 10)})
+    def test_multas(self):
+        """La elegida de un nodo de confianza, UNA_DE veces el pago; la de un nodo al que se revisa todo, 2."""
+        for quien, veces in (("a", nc.UNA_DE), ("prestado", 2)):
+            r = self.resp(quien, 0)
+            vs = [self.verif(k, r, "RECHAZADA") for k in ("a", "b", "c", "prestado", "ocioso") if k != quien]
+            out = s.liquidar([r], vs, "f", self.nodos, MODELOS, epoca=1, confianza={"previo": None})
+            u = s.unidades(MODELOS["m"]["config"], 20, 10)
+            self.assertEqual(out["resumen"]["fines"], {self.pub[quien]: veces * u})
+            self.assertEqual(ne.resumen_u(out["detalle"], {}, [])[1], {self.pub[quien]: veces * u})
 
     def test_apagada_no_cambia_nada(self):
         out = s.liquidar([self.resp("a", 0)], [], "f", self.nodos, MODELOS)

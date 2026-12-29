@@ -414,7 +414,7 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
                                                  {r for r in por_confianza if isinstance(por_id[r].get("lote"), dict) and por_id[r].get("turnos")},
                                                  {v["clave_publica"] for v in todas_v if v.get("medida_dialogos") == MEDIDA_DIALOGOS}, forzadas)
         for rid, d in dec.items():
-            estado[rid].update(decision=d, muestra=rev[rid], disputa=False)
+            estado[rid].update(decision=d, muestra=bool(rev[rid]), disputa=False, veces=nc.MULTAS.get(rev[rid], 1))
         extra_conf = {"confianza": nuevo, "revisores": revisores}
     if v043:   # retención: un nodo con muestra pendiente no cobra nada hasta que se decida
         con_pendiente = {e["autor"] for e in estado.values() if e["decision"] == "pendiente" and e["muestra"] and not e.get("partido")}
@@ -428,7 +428,7 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
                 credits[k] = credits.get(k, 0) + x
                 activos.add(k)
         elif e["decision"] == "falta":
-            fines[autor] = fines.get(autor, 0) + u * (MULTA_COMPLETO if e["completo"] else MULTA_NORMAL if v043 else MULTA_PILOTO)
+            fines[autor] = fines.get(autor, 0) + u * (MULTA_COMPLETO if e["completo"] else MULTA_NORMAL if v043 else MULTA_PILOTO) * e.get("veces", 1)
         if e["decision"] in ("valida", "pendiente", "retenida"):
             activos.add(autor)
     idle = sorted(n for n, d in nodos.items() if d.get("prestado") and n not in activos)

@@ -737,7 +737,8 @@ def resumen_u(detalle: dict, extra_creditos: dict, extra_faltas: list, multa: in
             for k, x in s.repartir(d).items():   # partida: también cobran quienes prestaron memoria
                 credits[k] = credits.get(k, 0) + x
         elif d["decision"] == "falta":
-            fines[d["autor"]] = fines.get(d["autor"], 0) + d["u"] * (s.MULTA_COMPLETO if d["completo"] else multa or s.MULTA_PILOTO)
+            fines[d["autor"]] = fines.get(d["autor"], 0) + d["u"] * (
+                s.MULTA_COMPLETO if d["completo"] else multa or s.MULTA_PILOTO) * d.get("veces", 1)
     for nodo, u in extra_creditos.items():
         credits[nodo] = credits.get(nodo, 0) + u
     for autor, u, completo in extra_faltas:
@@ -838,7 +839,7 @@ def pagos_emision(params: dict, hora: int, epocas_prev: list, detalle: dict, ext
     multas = dict(multas_res)
     for d in faltas:   # X = 21 x r_e (muestra normal) o X_c = r_e (muestreo completo)
         r = em.pago_estimado(previo, hora, d["u"], sum(validos.values()) + u_faltas, int(params.get("tau_bps", 700)))
-        multas[d["autor"]] = multas.get(d["autor"], 0) + r * (s.MULTA_COMPLETO if d["completo"] else multa or s.MULTA_PILOTO)
+        multas[d["autor"]] = multas.get(d["autor"], 0) + r * (s.MULTA_COMPLETO if d["completo"] else multa or s.MULTA_PILOTO) * d.get("veces", 1)
     return pagos, dict(sorted(multas.items())), estado
 
 
