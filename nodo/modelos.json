@@ -59,7 +59,8 @@
    "num_predict": 48,
    "min_ram_gb": 1024,
    "solo_lotes": {
-    "min_ram_gb": 8
+    "min_ram_gb": 8,
+    "cuentan_todos": true
    },
    "plantilla": "<|im_start|>user\n{p}<|im_end|>\n<|im_start|>assistant\n<think>\n",
    "config": {
@@ -77,7 +78,8 @@
    "num_predict": 48,
    "min_ram_gb": 1024,
    "solo_lotes": {
-    "min_ram_gb": 12
+    "min_ram_gb": 12,
+    "cuentan_todos": true
    },
    "plantilla": "<|start_header_id|>user<|end_header_id|>\n\n{p}<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n",
    "config": {

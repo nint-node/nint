@@ -287,6 +287,12 @@ class ModeloGrande(Base):
         # sin min_ram_gb, todos siguen siendo elegibles (el modelo pequeño no cambia)
         self.assertEqual(s.capaces(MODELOS["m"], nodos, [r], []), set(nodos))
 
+    def test_quien_cuenta_en_un_modelo_solo_para_lotes(self):
+        nodos = {"a": {"ram_gb": 16}, "b": {"ram_gb": 8}}
+        m = dict(self.G["m"], min_ram_gb=1024, solo_lotes={"min_ram_gb": 12})
+        self.assertEqual(s.capaces(m, nodos, [], []), set())
+        self.assertEqual(s.capaces(dict(m, solo_lotes={"min_ram_gb": 12, "cuentan_todos": True}), nodos, [], []), {"a"})
+
     def test_sin_capaces_queda_pendiente(self):
         nodos = {self.pub[n]: dict(self.nodos[self.pub[n]], clase_hw="x86", ram_gb=4) for n in self.k}
         r = self.resp_ram("prestado", 0, 8)

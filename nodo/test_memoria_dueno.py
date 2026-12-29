@@ -27,9 +27,9 @@ class Equipo:
 def nodo(d: Path):
     n = object.__new__(nn.Nodo)
     n.nombre, n.dir, n.estado, n.estado_path = "yo", d, {}, d / "estado.json"
-    # los que audita un equipo de 8 GB (sin el modelo partido ni el que solo entra con lotes)
+    # uno pequeño y uno mediano de los que audita un equipo de 8 GB
     modelos = [m for m in json.loads((Path(__file__).parent / "modelos.json").read_text())["modelos"]
-               if m.get("min_ram_gb", 0) <= 8]
+               if m["nombre"] in ("qwen2.5:1.5b-instruct", "qwen3:4b-instruct-2507-q4_K_M")]
     n.cfg = {"modelos": modelos}
     n.motor_local = False
     huellas = {m["nombre"]: {k: m[k] for k in ("pesos_sha256", "plantilla_sha256", "sistema_sha256")} for m in modelos}

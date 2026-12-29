@@ -139,6 +139,9 @@ def capaces(m: dict, nodos: dict, respuestas, verificaciones) -> set:
     declaran al menos esa RAM ("ram_gb" en el alta o en sus registros firmados) o que ya publicaron
     respuestas con ese modelo (lo corren). Sin "min_ram_gb", todos."""
     minimo = m.get("min_ram_gb") or 0
+    sl = m.get("solo_lotes")   # fuera lleva una RAM imposible para los nint_nodo de antes; la de verdad va dentro
+    if isinstance(sl, dict) and sl.get("cuentan_todos") is True and isinstance(sl.get("min_ram_gb"), (int, float)):
+        minimo = sl["min_ram_gb"]   # modelos.json lo enciende: opina quien tiene esa RAM, aunque no haya respondido con él
     if not minimo:
         return set(nodos)
     ram = {}
@@ -257,6 +260,14 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
     todas_v = [v for vs in verifs.values() for v in vs]
     cap = ({n: capaces(m, nodos, por_id.values(), todas_v) for n, m in modelos.items()} if v043 else
            {n: capaces(dict(m, nombre=n), nodos, por_id.values(), todas_v) for n, m in modelos.items()})
+    corren = {}   # con "confianza" y "cuentan_todos": a quién se le puede sortear, quien ya se ve que corre el modelo; la RAM sola no lo dice
+    if confianza is not None:
+        antes = (confianza.get("previo") or {}).get("nodos")   # "t": la última época en que se le vio trabajar
+        encendidos = set(nodos) if antes is None else {k for k, x in antes.items() if epoca - x["t"] <= 1}
+        for n, m in modelos.items():
+            if isinstance(m.get("solo_lotes"), dict) and m["solo_lotes"].get("cuentan_todos") is True:
+                corren[n] = cap[n] & ({r["clave_publica"] for r in por_id.values() if r.get("modelo") == n}
+                                      | {v["clave_publica"] for i, vs in verifs.items() if i in por_id and por_id[i].get("modelo") == n for v in vs})
     if partido_aparte:   # quien revisa con un grupo partido corre el modelo, aunque su equipo solo no tenga esa RAM
         for n in cap:
             if isinstance(modelos[n].get("motor_partido"), dict):
@@ -346,7 +357,9 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
                 vs = sin_leves(r, vs)
             misma = [v for v in vs if v.get("clase_hw") == r.get("clase_hw")]
         if confianza is not None and not partido:   # se decide abajo, con todas las de la época a la vista
-            por_confianza[rid] = (autor, vs, cap[r["modelo"]], {v["clave_publica"] for v in misma})
+            # con menos de dos dueños más que lo corran, se sortea entre todos los que tienen la memoria
+            otros = {dueno(k) for k in corren.get(r["modelo"], ()) if k in encendidos} - {dueno(autor)}
+            por_confianza[rid] = (autor, vs, corren[r["modelo"]] if len(otros) >= 2 else cap[r["modelo"]], {v["clave_publica"] for v in misma})
             if rid in arrastradas:
                 hoy = sin_leves(r, vs) if improbable_cruzado else vs
                 if de_siempre(rid, hoy, [v for v in hoy if v.get("clase_hw") == r.get("clase_hw")]) == "valida":
