@@ -641,7 +641,13 @@ def _a_tiempo(plazo):
 
 MAX_PIEZAS_TOKEN = 8   # un token guardado no puede costar más de 8 consultas al motor (que no agote el plazo)
 SEGUIR_TOKENS = 8      # sin candidatas: se deja al modelo escribir hasta 8 tokens y se mira si sale lo mismo
+MAX_TOKEN = 32         # bytes de un token guardado sin medir (el más largo visto en las épocas 1-193 no llega a 24)
 FIN_TOLERADO = 2       # veces por respuesta que se acepta seguir donde este equipo acabaría el turno (casi empate)
+
+
+def _un_token(b: bytes) -> bool:
+    """b puede ser un solo token del modelo: corto y de una palabra (dos si el motor retuvo un « <»)."""
+    return len(b) <= MAX_TOKEN and len(b.split()) <= 2
 
 
 def _faltan_utf8(b: bytes) -> int:
@@ -683,6 +689,24 @@ def _fin_pensamiento(tokens: list) -> int:
         if "</think>" in texto[n:]:
             fin, n = i + 1, texto.rfind("</think>") + 1
     return fin
+
+
+def _es_borrador(tokens: list, distancias: list, abierto: bool) -> list:
+    """Por cada token, si es borrador privado y puede medirse con tolerancia. abierto: la plantilla ya abre el «<think>», así que
+    lo es todo hasta el último «</think>». Si no, solo lo que va entre un «<think>» y su «</think>» (lo mismo que quita
+    nint_lotes.visible). El token que cierra el borrador no puede ser uno que el modelo no
+    escribiría (99), y lo que no cabe en un token se mide como lo visible."""
+    texto = "".join(tokens)
+    if abierto:
+        f = texto.rfind("</think>")
+        tramos = [(0, f + len("</think>"))] if f >= 0 else []
+    else:
+        tramos = [m.span() for m in re.finditer(r"<think>.*?</think>", texto, re.S)]
+    out, i = [], 0
+    for t, d in zip(tokens, distancias):
+        out.append(_un_token(t.encode()) and any(a <= i and i + len(t) <= b - (d >= 99.0) for a, b in tramos))
+        i += len(t)
+    return out
 
 
 def verificar_tokens(ollama: Ollama, modelo: str, plantilla: str, prompt: str, tokens: list, plazo=None,
@@ -731,7 +755,7 @@ def verificar_tokens(ollama: Ollama, modelo: str, plantilla: str, prompt: str, t
                 if propio and propio.encode().startswith(resto):
                     hecho, resto = hecho + resto, b""
                     break
-                if fin and not propio and fines < FIN_TOLERADO:
+                if fin and not propio and fines < FIN_TOLERADO and _un_token(resto):
                     fines += 1
                     hecho, resto = hecho + resto, b""
                     break
@@ -761,9 +785,9 @@ def verificar_tokens(ollama: Ollama, modelo: str, plantilla: str, prompt: str, t
     if umbral is not None:   # medida por partes (diálogos): borrador tolerante, lo visible estricto
         cortes = por_token + [len(gaps)]
         tg = [max(gaps[cortes[i]:cortes[i + 1]] or [0.0]) for i in range(len(tokens))]
-        k = _fin_pensamiento(tokens)
-        pens, vis = tg[:k], tg[k:]
-        out.update({"pasos_pensamiento": k, "max_gap_visible": round(max(vis or [0.0]), 4),
+        borrador = _es_borrador(tokens, tg, base.rstrip().endswith(b"<think>"))
+        pens, vis = [x for x, b in zip(tg, borrador) if b], [x for x, b in zip(tg, borrador) if not b]
+        out.update({"pasos_pensamiento": len(pens), "max_gap_visible": round(max(vis or [0.0]), 4),
                     "fuera": sum(1 for x in pens if x >= 99.0), "sobre": sum(1 for x in pens if umbral < x < 99.0)})
     return out
 
