@@ -201,7 +201,8 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
                      **({"partido_aparte": True} if partido_aparte else {}),
                      **({"multa_dos_duenos": True} if multa_dos_duenos else {}),
                      **({"improbable_cruzado": True} if improbable_cruzado else {}),
-                     **({"confianza": {"previo": (epocas_prev[-1]["manifest"] if epocas_prev else {}).get("confianza")},
+                     **({"confianza": {"previo": (epocas_prev[-1]["manifest"] if epocas_prev else {}).get("confianza"),
+                                       "arrastradas": frozenset(forzadas)},
                          "epoca": n, **({} if ultima_revision or multa_dos_duenos else {"duenos": s.duenos_de(nodos)})} if confianza else {}))
     resumen = liq["resumen"]
     if sin_acabar:   # trabajó: no se le castiga como si hubiera estado parado

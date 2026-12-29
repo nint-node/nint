@@ -276,13 +276,23 @@ class Epocas(unittest.TestCase):
         votos = [{"clave_publica": f"h{i}", "resultado": "RECHAZADA"} for i in range(1, 5)]
         datos = {"v": ("h0", votos, set(nodos), set(nodos))}
         dec, _, _, e = nc.liquidar(datos, set(nodos), red(5), nodos, 2, "f", D, arrastradas={"v"})
-        self.assertEqual((dec["v"], e["nodos"]["h0"]["v"]), ("anulada", "1" * nc.VENTANA))
+        self.assertEqual((dec["v"], e["nodos"]["h0"]["v"]), ("pendiente", "1" * nc.VENTANA))   # como sin la regla: ni multa ni anulada
         e = red(5)
         for k in e["nodos"]:   # nadie revisa: ni se abre ni caduca
             e["nodos"][k]["r"] = 0
         for ep in range(2, 5 + nc.CADUCA):
             dec, rev, quien, e = nc.liquidar({"v": ("h0", [], set(nodos), set())}, set(), e, nodos, ep, "f", D, arrastradas={"v"})
-        self.assertEqual((dec["v"], rev["v"], quien, e["abiertas"]), ("pendiente", 2, {}, {}))
+        self.assertEqual((dec["v"], rev["v"], quien, e["abiertas"]), ("pendiente", 4, {}, {}))
+
+    def test_lo_de_antes_se_paga_con_lo_que_bastaba_sin_la_regla(self):
+        nodos = {k: {"prestado": False} for k in red(5)["nodos"]}
+        votos = [{"clave_publica": "h1", "resultado": "ACEPTADA"}]
+        datos = {r: ("h0", votos, set(), set()) for r in ("vieja", "nueva")}   # nadie más puede revisarlas
+        dec, _, _, e = nc.liquidar(datos, set(nodos), red(5), nodos, 2, "f", D, arrastradas={"vieja"}, bastan={"vieja"})
+        self.assertEqual((dec["vieja"], dec["nueva"], e["nodos"]["h0"]["v"]), ("valida", "pendiente", "1" * nc.VENTANA))
+        # solo vale para las de antes: lo que entró con la regla se decide por sorteo, aunque ya venga arrastrado
+        dec, _, _, _ = nc.liquidar({"nueva": datos["nueva"]}, set(nodos), e, nodos, 3, "g", D, arrastradas={"nueva"}, bastan={"nueva"})
+        self.assertEqual(dec["nueva"], "pendiente")
 
     def test_un_empate_tambien_caduca(self):
         nodos = {k: {"prestado": False} for k in red(5)["nodos"]}

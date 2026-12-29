@@ -290,6 +290,22 @@ class EnLaEpoca(unittest.TestCase):
         _, _, liq1 = ne.construir("prueba", None, regs, nodos, solo, None, pago_lotes=True)
         self.assertEqual(list(liq1["resumen"]["credits"]), [nn.publica(clave)])
 
+    def test_con_confianza_un_lote_nuevo_no_es_de_antes(self):
+        import nint_epoca as ne
+        mods = json.loads((Path(__file__).parent / "modelos.json").read_text())
+        clave, filas = self.filas_de("a", por_ciclo=1)
+        a = next(f for f in filas if f["lote"]["id"] == PAGADO["id"])
+        nn.crear_clave(self.d / "v.pem")
+        vk = nn.cargar_clave(self.d / "v.pem")
+        ver = nn.firmar(vk, {"tipo": "verificacion", "clave_publica": nn.publica(vk), "clase_hw": "cpu", "medida_dialogos": 1,
+                             "respuesta_sha256": nn.sha(nn.canon(a)), "resultado": "ACEPTADA"})
+        nodos = {nn.publica(k): {"ram_gb": 16} for k in (clave, vk)}
+        rid = nn.sha(nn.canon(a))
+        abrir = lambda regs, forzadas: ne.construir("prueba", None, regs, nodos, mods, None, forzadas, pago_lotes=True, confianza=True)[2]
+        self.assertEqual(abrir([a], frozenset())["confianza"]["abiertas"][rid][:2], [1, 2])   # nuevo: abierto como lote
+        self.assertNotIn(rid, abrir([a], frozenset([rid]))["confianza"]["abiertas"])          # de antes y sin revisor: espera fuera
+        self.assertEqual(abrir([a, ver], frozenset([rid]))["detalle"][rid]["decision"], "valida")   # de antes: basta lo de siempre
+
     def test_solo_lotes_fuera_de_lote_no_cuenta(self):
         import nint_epoca as ne
         mods = {"m": {"nombre": "m", "solo_lotes": True}, "n": {"nombre": "n"}}

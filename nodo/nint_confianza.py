@@ -18,9 +18,11 @@
 - Tope por revisor: nadie tiene más de HUECOS + las que contesta por época (como mucho HUECOS_MAX) sin contestar.
   Sin él, lo sorteado a equipos lentos esperaba y volvía a sortearse, y la cola crecía sin parar (medido el 29 dic con las
   épocas 269-280). Si no hay sitio, la respuesta espera sin revisor y se sortea con el faro de la época en que lo haya.
-- Los huecos se dan por orden: las elegidas de las tandas (deciden el pago de muchas), lo demás de los nodos de confianza, lo
-  de los que aún no la tienen (por turnos entre dueños), y al final lo que ya estaba pendiente al encender la regla, que así
-  no retrasa lo nuevo. Eso último sigue pendiente, sin caducar, hasta que le toque.
+- Los huecos se dan por orden: PRIMERAS de los nodos sin confianza (una vuelta entre dueños), las elegidas de las tandas (deciden el
+  pago de muchas), lo demás de los nodos de confianza, el resto de los que aún no la tienen (por turnos entre dueños), y al
+  final lo que ya estaba pendiente al encender la regla, que así no retrasa lo nuevo.
+- Lo de antes se paga en cuanto tenga las revisiones que bastarían sin la regla, o si lo aceptan los sorteados. Nunca se multa ni
+  se anula: si no, sigue pendiente.
 - Solo se sortea si quienes tienen hueco suman al menos 1/QUORUM del peso de los que contestan (1/QUORUM_RESTO en lo que no es una
   elegida); si no, la respuesta espera.
 - Diálogos: solo cuentan las revisiones con la medida por partes (nint_sorteo, MEDIDA_DIALOGOS), así que se sortean entre
@@ -31,9 +33,9 @@ El estado va en el manifiesto de la época, así que cualquier firmante lo recal
 {"nodos": {clave: {"v": "1101…" (últimas revisadas), "p": válidas acumuladas, "r": última época en que revisó, "a": época en que entró,
                    "m": última época en que revisó un diálogo con la medida que cuenta,
                    "h": sorteadas que contesta por época (baja a la mitad cada época en que deja alguna), "d": las que tenía sin contestar}},
- "abiertas": {respuesta: [época en que entró, 1 si es la elegida de una tanda, 2 si es de un lote o de antes de la regla (se
-              revisa, sin contar para la confianza), 3 si a su autor se le revisa todo o 0 si espera a su tanda, revisores
-              sorteados (principio de su clave)]},
+ "abiertas": {respuesta: [época en que entró, 1 si es la elegida de una tanda, 2 si es de un lote (se revisa, sin contar
+              para la confianza), 4 si es de antes de la regla (igual), 3 si a su autor se le revisa todo o 0 si espera a su
+              tanda, revisores sorteados (principio de su clave)]},
  "desde": época en que se encendió,
  "tandas": {"clave|época": [malas, buenas] de las elegidas de esa tanda, mientras quede algo abierto}}"""
 import hashlib
@@ -50,6 +52,7 @@ CORTA = 16           # letras de la clave de un revisor que se guardan en el est
 HUECOS, HUECOS_MAX = 2, 20   # sorteadas sin contestar que puede tener un revisor: HUECOS + las que contesta por época
 QUORUM, QUORUM_RESTO = 3, 2   # solo se sortea si quienes tienen hueco suman 1/QUORUM del peso de los que contestan (elegidas; resto)
 MULTAS = {1: UNA_DE, 3: 2}   # veces el pago: elegidas de una tanda; nodos a los que se revisa todo
+PRIMERAS = 6         # respuestas por época de nodos sin confianza que van delante de todo
 AL_EMPEZAR = 2       # las que se supone que contesta quien aún no se ha medido
 MIN_DUENOS = 3       # con menos dueños de confianza y antiguos, se sortea entre todos los activos
 
@@ -148,11 +151,12 @@ def decidir(vs: list, ya: list, epoca: int, entro: int, sortear) -> tuple:
 
 
 def liquidar(datos: dict, revisaron: set, previo: dict | None, nodos: dict, epoca: int, faro: str, dueno, lotes=frozenset(),
-             dialogos=frozenset(), midieron=frozenset(), arrastradas=frozenset()) -> tuple:
+             dialogos=frozenset(), midieron=frozenset(), arrastradas=frozenset(), bastan=frozenset()) -> tuple:
     """datos: respuesta -> (autor, revisiones que cuentan, nodos que pueden correr su modelo, revisores de su misma clase).
     dialogos: respuestas que piden la medida de los diálogos; midieron: nodos que la usaron en revisiones de esta época.
     arrastradas: las que ya estaban pendientes en la época anterior; si el estado no las tiene abiertas, son de antes de la regla.
-    -> (decisiones {respuesta: "valida" | "falta" | "anulada" | "pendiente"}, cómo se revisa {respuesta: 0-3},
+    bastan: de esas, las que con sus revisiones ya se pagarían sin la regla.
+    -> (decisiones {respuesta: "valida" | "falta" | "anulada" | "pendiente"}, cómo se revisa {respuesta: 0-4},
         revisores {respuesta: [claves a las que les toca]}, estado nuevo)."""
     e = previo or estado_inicial(nodos, epoca)
     nd = {k: dict(e["nodos"].get(k) or {"v": "", "p": 0, "r": 0, "m": 0, "h": AL_EMPEZAR, "d": 0, "a": epoca}) for k in sorted(nodos)}
@@ -203,36 +207,42 @@ def liquidar(datos: dict, revisaron: set, previo: dict | None, nodos: dict, epoc
             if k is not None and k not in hechas[r]:
                 carga[k] += 1
             return k
+        if rev == 4 and r in bastan:
+            dec[r] = "valida"
+            return
         d, ya, contra = decidir(vs, ya, epoca, ep, sortear)
         abiertas[r][2] = ya
-        if d == "pendiente" and epoca - ep >= CADUCA and any(v["clave_publica"] in ya for v in vs):
+        if rev == 4 and d != "valida":   # sin la regla solo seguiría pendiente
+            d = "pendiente"
+        elif d == "pendiente" and epoca - ep >= CADUCA and any(v["clave_publica"] in ya for v in vs):
             dec[r] = "anulada"
             return
         if d == "mala":   # multa solo si dos rechazos son de equipos de su misma clase; los lotes y lo de antes nunca se multan
-            d = "falta" if rev != 2 and len(set(contra) & set(misma)) >= 2 else "anulada"
+            d = "falta" if rev in MULTAS and len(set(contra) & set(misma)) >= 2 else "anulada"
         dec[r] = d
         if d == "pendiente":
             if any(k not in hechas[r] for k in ya):
                 revisores[r] = [k for k in ya if k not in hechas[r]]
-        elif rev != 2:
+        elif rev in MULTAS:
             c = cuenta.setdefault(tanda(r), [0, 0])
             c[d == "valida"] += 1
             ventana.setdefault(autor, []).append((ep, r, "1" if d == "valida" else "0"))
 
-    # huecos: primero las elegidas de las tandas, luego lo demás de los nodos de confianza
-    ajenas = {}
+    # huecos: primero las PRIMERAS de los nodos sin confianza (una vuelta entre dueños, la que más lleva esperando delante), luego
+    # las elegidas de las tandas, lo demás de los nodos de confianza y el resto de los que aún no la tienen, por turnos entre dueños
+    mias, ajenas = [], {}
     for r in sorted((r for r, x in abiertas.items() if x[1]), key=lambda r: (abiertas[r][1] != 1, abiertas[r][0], r)):
         if abiertas[r][1] == 1 or fiable[datos[r][0]]:
-            revisar(r)
+            mias.append(r)
         else:
             ajenas.setdefault(dueno(datos[r][0]), []).append(r)
-    # los que aún no la tienen: después, y por turnos entre dueños
     for rs in ajenas.values():
         rs.sort(key=lambda r: (not abiertas[r][2], abiertas[r][0], r))
-    for _, _, r in sorted((i, d, r) for d, rs in ajenas.items() for i, r in enumerate(rs)):
+    turnos = [r for _, _, r in sorted((i, abiertas[r][0], r) for rs in ajenas.values() for i, r in enumerate(rs))]
+    for r in turnos[:PRIMERAS] + mias + turnos[PRIMERAS:]:
         revisar(r)
     for r in de_antes:   # como un lote: se revisa siempre, no se multa y no frena la tanda de esa época
-        abiertas[r] = [epoca, 2, []]
+        abiertas[r] = [epoca, 4, []]
         revisar(r)
         if dec[r] == "pendiente" and not abiertas[r][2]:
             del abiertas[r]
@@ -266,4 +276,4 @@ def liquidar(datos: dict, revisaron: set, previo: dict | None, nodos: dict, epoc
     vivas = {f"{datos[r][0]}|{x[0]}" for r, x in siguen.items()}
     nuevo = {"nodos": nd, "abiertas": siguen, "tandas": {t: x for t, x in sorted(cuenta.items()) if t in vivas},
              "desde": e["desde"]}
-    return dec, {r: abiertas[r][1] if r in abiertas else 2 for r in datos}, revisores, nuevo
+    return dec, {r: abiertas[r][1] if r in abiertas else 4 for r in datos}, revisores, nuevo
