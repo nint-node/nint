@@ -50,7 +50,7 @@ class Reglas(unittest.TestCase):
         aut = {f"r{i}": "h0" for i in range(60)}
         def salen(midieron, ep=2, e=e):
             datos = {r: (k, [], set(nodos), set()) for r, k in aut.items()}
-            _, _, quien, nuevo = nc.liquidar(datos, set(nodos), e, nodos, ep, "f", D, frozenset(aut), set(aut), midieron)
+            _, _, quien, nuevo = nc.liquidar(datos, set(nodos), e, nodos, ep, "f", D, frozenset(aut), set(aut), midieron, trabajaron=set(nodos))
             return {k for ks in quien.values() for k in ks}, nuevo
         ks, nuevo = salen({"h1", "h2"})
         self.assertEqual(ks, {"h1", "h2"})
@@ -103,13 +103,27 @@ class Reglas(unittest.TestCase):
     def test_si_no_responde_se_suma_otro(self):
         self.assertEqual(self.decide({}, 1 + nc.TURNO, ["a"])[1], ["a", "b"])
 
+    def test_a_un_apagado_no_se_le_espera(self):
+        cola = lambda y: next((k for k in "abcdef" if k not in y), None)
+        d = lambda votos, *apagados: nc.decidir([{"clave_publica": k, "resultado": "ACEPTADA"} for k in votos], ["a"], 1, 1, cola,
+                                                lambda k: k in apagados)
+        self.assertEqual(d("")[:2], ("pendiente", ["a"]))
+        self.assertEqual(d("", "a")[:2], ("pendiente", ["a", "b"]))
+        self.assertEqual(d("b", "a")[:2], ("valida", ["a", "b"]))
+        self.assertEqual(d("", "a", "b")[:2], ("pendiente", ["a", "b", "c"]))
+
+    def test_con_un_encendido_sin_contestar_hacen_falta_dos(self):
+        self.assertEqual(self.decide({"b": "ACEPTADA"}, 1, ["a", "b"])[0], "pendiente")
+        self.assertEqual(self.decide({"b": "ACEPTADA", "c": "ACEPTADA"}, 1, ["a", "b", "c"])[0], "valida")
+        self.assertEqual(self.decide({"a": "ACEPTADA", "b": "ACEPTADA"}, 1, ["a", "b"])[0], "valida")
+
 
 class Epocas(unittest.TestCase):
-    def pasar(self, e, autores, votos, epoca, lotes=frozenset(), misma=None):
+    def pasar(self, e, autores, votos, epoca, lotes=frozenset(), misma=None, apagados=frozenset()):
         nodos = {k: {"prestado": False} for k in e["nodos"]}
         datos = {r: (k, [{"clave_publica": q, "resultado": v} for q, v in votos.get(r, {}).items()], set(nodos),
                      set(votos.get(r, {})) if misma is None else misma) for r, k in autores.items()}
-        return nc.liquidar(datos, {k for k in nodos if k != "h0"}, e, nodos, epoca, f"f{epoca}", D, lotes)
+        return nc.liquidar(datos, {k for k in nodos if k != "h0"}, e, nodos, epoca, f"f{epoca}", D, lotes, trabajaron=set(nodos) - apagados)
 
     def test_la_tanda_espera_a_sus_elegidas_y_se_paga(self):
         aut = {f"r{i}": "h0" for i in range(24)}
@@ -120,6 +134,21 @@ class Epocas(unittest.TestCase):
         dec, _, _, e = self.pasar(e, aut, {r: {ks[0]: "ACEPTADA"} for r, ks in quien.items()}, 3)
         self.assertEqual(set(dec.values()), {"valida"})
         self.assertEqual((e["abiertas"], e["tandas"]), ({}, {}))
+
+    def test_solo_se_sortea_entre_encendidos_y_si_uno_se_apaga_pasa_a_otro(self):
+        aut = {f"r{i}": "h0" for i in range(24)}
+        # h5 y h6 tienen revisiones en los registros, pero esta época no han hecho nada
+        _, _, quien, e = self.pasar(encendida(red(7)), aut, {}, 2, apagados={"h5", "h6"})
+        self.assertFalse({"h5", "h6"} & {k for ks in quien.values() for k in ks})
+        se_apaga = min(quien.values())[0]
+        suyas, no = {r for r, ks in quien.items() if ks == [se_apaga]}, {se_apaga, "h5", "h6"}
+        self.assertTrue(suyas)
+        _, _, luego, e = self.pasar(e, aut, {}, 3, apagados=no)
+        for r in suyas:   # a la época siguiente ya la tiene otro que está encendido
+            self.assertTrue(set(luego[r]) - no)
+        dec, _, _, _ = self.pasar(e, aut, {r: {next(k for k in ks if k not in no): "ACEPTADA"} for r, ks in luego.items()},
+                                  4, apagados=no)
+        self.assertEqual(set(dec.values()), {"valida"})
 
     def test_una_tanda_falsa_no_cobra_nada(self):
         aut, votos, e = {f"r{i}": "h0" for i in range(48)}, {}, encendida(red(6))
@@ -237,7 +266,7 @@ class Epocas(unittest.TestCase):
             viva.update({f"n{ep}-{i}": "h0" for i in range(nuevas)})
             datos = {r: (k, [{"clave_publica": q, "resultado": v} for q, v in votos.get(r, {}).items()], set(nodos), set())
                      for r, k in viva.items()}
-            dec, rev, quien, e = nc.liquidar(datos, set(nodos), e, nodos, ep, f"f{ep}", D, arrastradas=arrastradas, **kw)
+            dec, rev, quien, e = nc.liquidar(datos, set(nodos), e, nodos, ep, f"f{ep}", D, arrastradas=arrastradas, trabajaron=set(nodos), **kw)
             self.assertEqual((set(dec), set(rev)), (set(datos), set(datos)))
             toca = {}
             for r, ks in sorted(quien.items()):
@@ -257,8 +286,8 @@ class Epocas(unittest.TestCase):
     def test_nadie_recibe_mas_de_las_que_contesta(self):
         sin, _, e = self.cola(lambda k, ep: 0 if k == "h1" else 30, antes=[f"v{i:03}" for i in range(400)], nuevas=200)
         self.assertTrue(all(n <= nc.HUECOS_MAX for x in sin for n in x.values()))
-        self.assertIn(max(x.get("h1", 0) for x in sin), range(1, nc.HUECOS + 2 * nc.AL_EMPEZAR + 1))   # el que no contesta no acumula más
-        self.assertGreater(max(sin[-1].values()), nc.HUECOS + 2 * nc.AL_EMPEZAR)      # a los rápidos les tocan más cada vez
+        self.assertIn(max(x.get("h1", 0) for x in sin), range(1, nc.HUECOS + nc.AL_EMPEZAR + 1))   # el que no contesta no acumula más
+        self.assertGreater(max(sin[-1].values()), nc.HUECOS + nc.AL_EMPEZAR)          # a los rápidos les tocan más cada vez
         self.assertEqual(e["nodos"]["h1"]["h"], 0)
 
     def test_lo_de_antes_no_retrasa_lo_nuevo_y_acaba_pagandose(self):

@@ -13,9 +13,11 @@
   para la confianza; lo que nadie contestó sigue abierto.
 - Revisores sorteados: el faro ordena a los nodos que revisan, con probabilidad proporcional a su trabajo ya validado
   (repartirse en más claves no da más turnos), un nodo por dueño, nunca el del autor, y con preferencia los que tienen
-  confianza y ANTIGUEDAD. Primero le toca a uno; solo se llama a otro si no hay acuerdo o si pasan TURNO épocas sin
-  respuesta. Solo deciden las revisiones de los sorteados.
-- Tope por revisor: nadie tiene más de HUECOS + el doble de las que contesta por época (como mucho HUECOS_MAX) sin contestar.
+  confianza y ANTIGUEDAD. Primero le toca a uno; se llama a otro si no hay acuerdo, en cuanto el sorteado se apaga, o si está
+  encendido y pasan TURNO épocas sin respuesta (entonces no basta con que acepte uno solo). Solo deciden los sorteados.
+- Encendido: esta época mandó una respuesta nueva o contestó algo que le tocaba. No vale con tener revisiones en los registros:
+  las viejas siguen ahí mientras su respuesta esté pendiente (medido el 29 dic: salían 14 revisores y trabajaban de 4 a 8).
+- Tope por revisor: nadie tiene más de HUECOS + las que contesta por época (como mucho HUECOS_MAX) sin contestar: lo que cabe en una época.
   Sin él, lo sorteado a equipos lentos esperaba y volvía a sortearse, y la cola crecía sin parar (medido el 29 dic con las
   épocas 269-280). Si no hay sitio, la respuesta espera sin revisor y se sortea con el faro de la época en que lo haya.
 - Los huecos se dan por orden: PRIMERAS de los nodos sin confianza (una vuelta entre dueños), las elegidas de las tandas (deciden el
@@ -32,7 +34,7 @@
 
 El estado va en el manifiesto de la época, así que cualquier firmante lo recalcula:
 {"nodos": {clave: {"v": "1101…" (últimas revisadas), "p": válidas acumuladas, "r": última época en que revisó, "a": época en que entró,
-                   "m": última época en que revisó un diálogo con la medida que cuenta,
+                   "m": última época en que revisó un diálogo con la medida que cuenta, "t": última época en que estuvo encendido,
                    "h": sorteadas que contesta por época (baja a la mitad cada época en que deja alguna), "d": las que tenía sin contestar}},
  "abiertas": {respuesta: [época en que entró, 1 si es la elegida de una tanda, 2 si es de un lote (se revisa, sin contar
               para la confianza), 4 si es de antes de la regla (igual), 3 si a su autor se le revisa todo o 0 si espera a su
@@ -44,16 +46,16 @@ import hashlib
 VENTANA, MAX_MALAS = 100, 3
 UNA_DE = 8           # con 4, las revisiones que hace hoy la red no alcanzan (medido el 29 dic: unas 45 por época)
 ESPERA_MAX = 24
-TURNO = 2            # épocas que se espera a un revisor antes de sumar el siguiente
+TURNO = 2            # épocas que se espera a un revisor encendido antes de sumar el siguiente (al apagado no se le espera)
 ENTRADA = 4          # épocas que tarda en entrar del todo la espera a la tanda: al empezar se paga al llegar 4/4, luego 3/4, 2/4 y 1/4
 ACTIVO = 24          # solo se sortea entre quienes revisaron algo en las últimas ACTIVO épocas
 CADUCA = 168         # épocas (7 días) abierta sin acuerdo de los sorteados que contestaron: se anula, sin multa
 ANTIGUEDAD = 168     # épocas (7 días) que lleva en la red un nodo antes de que le toque revisar a otros
 CORTA = 16           # letras de la clave de un revisor que se guardan en el estado
-HUECOS, HUECOS_MAX = 2, 20   # sorteadas sin contestar que puede tener un revisor: HUECOS + el doble de las que contesta por época
+HUECOS, HUECOS_MAX = 2, 20   # sorteadas sin contestar que puede tener un revisor: HUECOS + las que contesta por época
 QUORUM, QUORUM_TODO = 3, 2   # solo se sortea si quienes tienen hueco suman 1/QUORUM del peso de los que contestan (el otro, código 3)
 MULTAS = {1: UNA_DE, 3: 2}   # veces el pago: elegidas de una tanda; nodos a los que se revisa todo
-PRIMERAS = 6         # respuestas por época de nodos sin confianza que van delante de todo
+PRIMERAS = 8         # respuestas por época de nodos sin confianza que van delante de todo
 AL_EMPEZAR = 2       # las que se supone que contesta quien aún no se ha medido
 MIN_DUENOS = 3       # con menos dueños de confianza y antiguos, se sortea entre todos los activos
 
@@ -69,7 +71,7 @@ def de_confianza(e: dict | None) -> bool:
 
 def estado_inicial(nodos: dict, epoca: int = 0) -> dict:
     """Al encenderla, quien ya estaba en la muestra normal (5 %) empieza con confianza; quien estaba en completa, sin ella."""
-    return {"nodos": {k: {"v": "" if d.get("prestado") else "1" * VENTANA, "p": 0 if d.get("prestado") else VENTANA, "r": 0, "m": 0,
+    return {"nodos": {k: {"v": "" if d.get("prestado") else "1" * VENTANA, "p": 0 if d.get("prestado") else VENTANA, "r": 0, "m": 0, "t": 0,
                           "h": AL_EMPEZAR, "d": 0, "a": 0 if d.get("prestado") else -ANTIGUEDAD}
                       for k, d in sorted(nodos.items())}, "abiertas": {}, "tandas": {}, "desde": epoca}
 
@@ -105,14 +107,15 @@ def miden(capaces, estado: dict, epoca: int) -> set:
 
 def otro_revisor(rid: str, faro: str, ya: list, autor: str, capaces, estado: dict, epoca: int, dueno, hueco=lambda k: True,
                  quorum: int = 1):
-    """El siguiente sorteado, con peso = trabajo validado, entre quienes revisan ahora, tienen hueco y no son del autor ni de un
+    """El siguiente sorteado, con peso = trabajo validado, entre los encendidos que revisan, tienen hueco y no son del autor ni de un
     dueño ya sorteado. Todo con enteros: igual en todos los equipos. None si no queda nadie, o si los que tienen hueco suman
     menos de 1/quorum del peso de los que podrían y están contestando."""
     nd = estado["nodos"]
     cand = posibles(autor, capaces, estado, epoca, dueno, ya)
+    bastan = lambda ks: ks and len({dueno(k) for k in ks} | {dueno(k) for k in ya}) >= MIN_DUENOS
     fiables = [k for k in cand if de_confianza(nd[k]) and epoca - nd[k]["a"] >= ANTIGUEDAD]
-    if len({dueno(k) for k in fiables} | {dueno(k) for k in ya}) >= MIN_DUENOS and fiables:
-        cand = fiables
+    despiertos = [k for k in fiables if nd[k]["t"] == epoca]
+    cand = despiertos if bastan(despiertos) else fiables if bastan(fiables) else [k for k in cand if nd[k]["t"] == epoca] or cand
     peso = lambda ks: sum(max(1, nd[k]["p"]) for k in ks)
     libres = [k for k in cand if hueco(k)]
     if not libres or peso(libres) * quorum < peso([k for k in cand if nd[k]["h"] or k in libres]):
@@ -124,12 +127,13 @@ def otro_revisor(rid: str, faro: str, ya: list, autor: str, capaces, estado: dic
             return k
 
 
-def decidir(vs: list, ya: list, epoca: int, entro: int, sortear) -> tuple:
+def decidir(vs: list, ya: list, epoca: int, entro: int, sortear, apagado=lambda k: False) -> tuple:
     """ya: claves sorteadas hasta ahora; sortear(ya) da la siguiente (o None). El sorteo de cada una queda fijado cuando sale.
     -> ("valida" | "mala" | "pendiente", todas las sorteadas, quienes rechazan).
     "leve" (red.json "improbable_cruzado_no_opina"): rechazo de otra clase por una distancia que puede ser ruido del equipo. Quien
     lo da opinó, pero no decide, salvo que haya más sorteados con rechazo leve que con aceptación:
-    entonces la respuesta sigue esperando (sin ningún rechazo fuerte nunca es "mala")."""
+    entonces la respuesta sigue esperando (sin ningún rechazo fuerte nunca es "mala").
+    apagado(clave): no se le espera. Si queda un sorteado encendido por contestar, hacen falta dos aceptaciones."""
     voto, ya = {}, list(ya)
     for v in vs:
         k, x = v["clave_publica"], v.get("resultado")
@@ -138,12 +142,12 @@ def decidir(vs: list, ya: list, epoca: int, entro: int, sortear) -> tuple:
     while True:
         si, leves = sum(voto.get(k) == "A" for k in ya), sum(voto.get(k) == "L" for k in ya)
         contra = [k for k in ya if voto.get(k) in (("Z", "L") if leves > si else ("Z",))]
-        if si > len(contra):
+        if si > len(contra) and (si > 1 or all(k in voto or apagado(k) for k in ya)):
             return "valida", ya, []
         if len(contra) >= si + 2 and "Z" in map(voto.get, contra):   # solo con leves no se anula: se llama a otro
             return "mala", ya, contra
-        # uno; otro por cada TURNO épocas de espera; y otro por cada uno que opinó sin que baste
-        if len(ya) >= 1 + max(0, epoca - entro) // TURNO + sum(k in voto for k in ya):
+        # uno; otro por cada TURNO épocas de espera; y otro por cada uno que opinó sin que baste o que se ha apagado
+        if len(ya) >= 1 + max(0, epoca - entro) // TURNO + sum(k in voto or apagado(k) for k in ya):
             return "pendiente", ya, []
         k = sortear(ya)
         if k is None:
@@ -152,22 +156,16 @@ def decidir(vs: list, ya: list, epoca: int, entro: int, sortear) -> tuple:
 
 
 def liquidar(datos: dict, revisaron: set, previo: dict | None, nodos: dict, epoca: int, faro: str, dueno, lotes=frozenset(),
-             dialogos=frozenset(), midieron=frozenset(), arrastradas=frozenset(), bastan=frozenset()) -> tuple:
+             dialogos=frozenset(), midieron=frozenset(), arrastradas=frozenset(), bastan=frozenset(), trabajaron=frozenset()) -> tuple:
     """datos: respuesta -> (autor, revisiones que cuentan, nodos que pueden correr su modelo, revisores de su misma clase).
     dialogos: respuestas que piden la medida de los diálogos; midieron: nodos que la usaron en revisiones de esta época.
     arrastradas: las que ya estaban pendientes en la época anterior; si el estado no las tiene abiertas, son de antes de la regla.
-    bastan: de esas, las que con sus revisiones ya se pagarían sin la regla.
+    bastan: de esas, las que con sus revisiones ya se pagarían sin la regla. trabajaron: autores de alguna respuesta nueva.
     -> (decisiones {respuesta: "valida" | "falta" | "anulada" | "pendiente"}, cómo se revisa {respuesta: 0-4},
         revisores {respuesta: [claves a las que les toca]}, estado nuevo)."""
     e = previo or estado_inicial(nodos, epoca)
-    nd = {k: dict(e["nodos"].get(k) or {"v": "", "p": 0, "r": 0, "m": 0, "h": AL_EMPEZAR, "d": 0, "a": epoca}) for k in sorted(nodos)}
-    for k in revisaron:
-        if k in nd:
-            nd[k]["r"] = epoca
-            if k in midieron:
-                nd[k]["m"] = epoca
+    nd = {k: dict(e["nodos"].get(k) or {"v": "", "p": 0, "r": 0, "m": 0, "t": 0, "h": AL_EMPEZAR, "d": 0, "a": epoca}) for k in sorted(nodos)}
     est = {"nodos": nd}
-    datos = {r: (d[0], d[1], miden(d[2], est, epoca) if r in dialogos else d[2], d[3]) for r, d in datos.items()}
     larga = {k[:CORTA]: k for k in nd}
     abiertas = {r: [x[0], x[1], [larga[k] for k in x[2] if k in larga]] for r, x in e["abiertas"].items() if r in datos}
     hechas = {r: {v["clave_publica"] for v in d[1]} for r, d in datos.items()}
@@ -181,8 +179,16 @@ def liquidar(datos: dict, revisaron: set, previo: dict | None, nodos: dict, epoc
 
     carga = sin_contestar(abiertas)
     for k, x in nd.items():
+        if k in trabajaron or x["d"] > carga[k]:   # solo lo de esta época: en los registros siguen las revisiones viejas de lo pendiente
+            x["t"] = epoca
+        if k in revisaron and (x["t"] == epoca or not previo):
+            x["r"] = epoca
+        if k in midieron and (x["t"] == epoca or not previo):
+            x["m"] = epoca
+    datos = {r: (d[0], d[1], miden(d[2], est, epoca) if r in dialogos else d[2], d[3]) for r, d in datos.items()}
+    for k, x in nd.items():
         x["h"] = max(x["d"] - carga[k], x["h"] // 2 if carga[k] else x["h"])   # solo baja si dejó alguna sin contestar
-    tope = {k: min(HUECOS_MAX, HUECOS + 2 * x["h"]) for k, x in nd.items()}
+    tope = {k: min(HUECOS_MAX, HUECOS + x["h"]) for k, x in nd.items()}
     cuenta = {t: list(x) for t, x in e["tandas"].items()}
     nuevas = {r: d[0] for r, d in datos.items() if r not in abiertas and r not in arrastradas}
     de_antes = sorted(r for r in datos if r not in abiertas and r in arrastradas)
@@ -211,7 +217,7 @@ def liquidar(datos: dict, revisaron: set, previo: dict | None, nodos: dict, epoc
         if rev == 4 and r in bastan:
             dec[r] = "valida"
             return
-        d, ya, contra = decidir(vs, ya, epoca, ep, sortear)
+        d, ya, contra = decidir(vs, ya, epoca, ep, sortear, lambda k: nd[k]["t"] < epoca)
         abiertas[r][2] = ya
         if rev == 4 and d != "valida":   # sin la regla solo seguiría pendiente
             d = "pendiente"

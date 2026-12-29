@@ -429,7 +429,7 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
                                                  nodos, epoca, faro, dueno, frozenset(sin_multa),
                                                  {r for r in por_confianza if isinstance(por_id[r].get("lote"), dict) and por_id[r].get("turnos")},
                                                  {v["clave_publica"] for v in todas_v if v.get("medida_dialogos") == MEDIDA_DIALOGOS},
-                                                 arrastradas, bastan)
+                                                 arrastradas, bastan, {r["clave_publica"] for i, r in por_id.items() if i not in arrastradas})
         for rid, d in dec.items():
             estado[rid].update(decision=d, muestra=bool(rev[rid]), disputa=False, veces=nc.MULTAS.get(rev[rid], 1))
         extra_conf = {"confianza": nuevo, "revisores": revisores}
