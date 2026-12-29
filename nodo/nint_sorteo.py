@@ -139,6 +139,9 @@ def capaces(m: dict, nodos: dict, respuestas, verificaciones) -> set:
     declaran al menos esa RAM ("ram_gb" en el alta o en sus registros firmados) o que ya publicaron
     respuestas con ese modelo (lo corren). Sin "min_ram_gb", todos."""
     minimo = m.get("min_ram_gb") or 0
+    sl = m.get("solo_lotes")   # fuera lleva una RAM imposible para los nint_nodo de antes; la de verdad va dentro
+    if isinstance(sl, dict) and sl.get("cuentan_todos") is True and isinstance(sl.get("min_ram_gb"), (int, float)):
+        minimo = sl["min_ram_gb"]   # modelos.json lo enciende: opina quien tiene esa RAM, aunque no haya respondido con él
     if not minimo:
         return set(nodos)
     ram = {}
