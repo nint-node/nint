@@ -313,9 +313,8 @@ class EnLaRed(unittest.TestCase):
 
 
 class Huella(unittest.TestCase):
-    def test_no_hay_lotes_con_azar_abiertos(self):
-        """Programado y apagado: ningún lote publicado lo usa y red.json lo enciende aparte."""
-        self.assertFalse([l["id"] for l in nl.LOTES if nl.con_azar(l)])
+    def test_solo_la_replica_y_red_json_lo_enciende_aparte(self):
+        self.assertEqual([l["id"] for l in nl.LOTES if nl.con_azar(l)], ["medidor-llama"])
         self.assertFalse(ne._reglas({})["azar"])
         self.assertTrue(ne._reglas({"lotes_con_azar": True})["azar"])
 

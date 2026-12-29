@@ -21,7 +21,12 @@ A = "a" * 64
 
 class Casos(unittest.TestCase):
     def test_no_estan_abiertos(self):
-        self.assertFalse([l["id"] for l in nl.LOTES if l.get("estreno")])
+        self.assertEqual([l["id"] for l in nl.LOTES if l.get("estreno")], ["medidor-llama"])
+
+    def test_la_replica_espera_a_su_epoca(self):
+        l = next(l for l in nl.LOTES if l["id"] == "medidor-llama")
+        ks = lambda e: [c["k"] for x, c in nl.pendientes(l["modelo"], A, {}, 1798800000, vivo=True, atacante_aparte=True, epoca_azar=e) if x is l]
+        self.assertEqual((ks(None), ks(329), sorted(ks(330)), sorted(ks(335))), ([], [], list(range(6)), list(range(30, 36))))
 
     def test_los_brazos_solo_cambian_lo_que_pasa(self):
         quita = {"votos": [x for v in nl._EST_VOTA.values() for x in v], "relevo": list(nl._EST_QUEDA.values())}
@@ -69,7 +74,8 @@ class Casos(unittest.TestCase):
         """Un nint_nodo de antes ve una memoria imposible y no la baja; el de ahora, solo con 12 GB y un lote suyo abierto."""
         m = next(m for m in json.loads((Path(__file__).parent / "modelos.json").read_text())["modelos"] if m["nombre"] == TODOS[0]["modelo"])
         self.assertEqual((m["min_ram_gb"], nn.min_ram_de(m)), (1024, 12))
-        self.assertFalse(nn._hay_lote(m["nombre"]))
+        with mock.patch.object(nl, "LOTES", [l for l in nl.LOTES if l["modelo"] != m["nombre"]]):
+            self.assertFalse(nn._hay_lote(m["nombre"]))
         self.assertIn("Alma", nn._texto(m["plantilla"], "Alma"))
 
     def test_se_hacen_al_pedirlos_y_no_se_guardan(self):
@@ -133,7 +139,7 @@ class EnUnNodo(unittest.TestCase):
                     nn.crear_clave(d / "clave.pem")
                     return n, nn.cargar_clave(d / "clave.pem")
                 (n, k), (v, vk) = uno("a", Motor()), uno("v", Motor(baila=0.1, quien="b"))
-                n.generar_lote(k, M, "0.0", "cpu")
+                n.generar_lote(k, M, "0.0", "cpu", prioridad=bool(l.get("prioridad")))
                 filas = [f for p in (n.dir / "propios").glob("*.jsonl") for f in nn.leer_jsonl(p)]
                 self.assertEqual(sorted(f["lote"]["k"] for f in filas), list(range(6)))
                 f = filas[0]

@@ -166,11 +166,11 @@ def min_ram_de(m: dict):
     return m.get("min_ram_gb")
 
 
-def _hay_lote(modelo: str) -> bool:
-    """Hay un lote dirigido abierto para ese modelo (nint_lotes)."""
+def _hay_lote(modelo: str, azar: bool = False) -> bool:
+    """Hay un lote dirigido abierto para ese modelo (nint_lotes); con azar=True, uno que se responde con el azar de la red."""
     try:
         import nint_lotes as nl
-        return any(l["modelo"] == modelo and nl.activo(l) for l in nl.LOTES)
+        return any(l["modelo"] == modelo and nl.activo(l) and (not azar or nl.con_azar(l)) for l in nl.LOTES)
     except Exception:
         return False
 
@@ -1222,7 +1222,8 @@ class Nodo:
         for m in modelos:
             if not m.get("solo_lotes"):   # modelo que solo entra en la red para lotes dirigidos (sin pruebas de época)
                 hechas += self._generar_modelo(clave, m, cuantas, orden, clase)
-        for m in modelos:
+        # 29 dic: antes los modelos con un lote con azar abierto: sus casos solo valen en su época; los demás lotes pueden esperar
+        for m in sorted(modelos, key=lambda m: not _hay_lote(m["nombre"], azar=True)):
             if con_gen:
                 hechas += self.generar_lote(clave, m, ov, clase, prioridad=True)
             hechas += self.generar_lote(clave, m, ov, clase)
