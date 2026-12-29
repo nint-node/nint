@@ -26,7 +26,7 @@ class Casos(unittest.TestCase):
     def test_la_replica_espera_a_su_epoca(self):
         l = next(l for l in nl.LOTES if l["id"] == "medidor-llama")
         ks = lambda e: [c["k"] for x, c in nl.pendientes(l["modelo"], A, {}, 1798800000, vivo=True, atacante_aparte=True, epoca_azar=e) if x is l]
-        self.assertEqual((ks(None), ks(329), sorted(ks(330)), sorted(ks(335))), ([], [], list(range(6)), list(range(30, 36))))
+        self.assertEqual((ks(None), ks(299), sorted(ks(300)), sorted(ks(305))), ([], [], list(range(6)), list(range(30, 36))))
 
     def test_los_brazos_solo_cambian_lo_que_pasa(self):
         quita = {"votos": [x for v in nl._EST_VOTA.values() for x in v], "relevo": list(nl._EST_QUEDA.values())}
