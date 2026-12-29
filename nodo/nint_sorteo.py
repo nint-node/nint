@@ -238,8 +238,8 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
     lo mismo ya no son ruido (1 contra 1 y 2 contra 2 no votan; 1 aceptación contra 2 rechazos leves sí).
     Solo reglas v0.4.2; los de su misma clase siguen contando igual.
     Con confianza no se quita el voto: cuenta como quien opina sin decidir (nint_confianza.decidir).
-    confianza: {"previo": estado de la época anterior o None} = se revisa según la confianza ganada, con revisores sorteados
-    (nint_confianza), en lugar de la muestra de siempre. Las respuestas partidas siguen con su regla. Solo con min_clase 1."""
+    confianza: {"previo": estado de la época anterior o None, "arrastradas": las que estaban pendientes al cerrar esa época}
+    = se revisa según la confianza ganada, con revisores sorteados (nint_confianza), en lugar de la muestra de siempre. Las respuestas partidas siguen con su regla. Solo con min_clase 1."""
     origen = dict(origen or {})
     v043 = min_clase >= 2
     dueno = (lambda k: duenos.get(k) or k) if duenos is not None else (lambda k: k)
@@ -264,8 +264,49 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
 
     if confianza is not None and v043:
         raise ValueError("confianza y min_clase >= 2 no van juntas")
+
+    def sin_leves(r, vs) -> list:
+        """Sin los rechazos leves de otra clase, si no vienen de más dueños que las aceptaciones (revisión de seguridad)."""
+        leve = [v for v in vs if v.get("clase_hw") != r.get("clase_hw") and improbable_leve(v)]
+        si_d = {dueno(v["clave_publica"]) for v in vs if v["resultado"] == "ACEPTADA"}
+        if len({dueno(v["clave_publica"]) for v in leve}) <= len(si_d):
+            return [v for v in vs if not any(v is x for x in leve)]
+        return vs
+
+    def de_siempre(rid, vs, misma) -> str:
+        """Decisión sin min_clase ni confianza de una respuesta de la muestra. misma: las revisiones de su clase exacta."""
+        no_misma = {dueno(v["clave_publica"]) for v in misma if v["resultado"] == "RECHAZADA"}
+        si_misma = {dueno(v["clave_publica"]) for v in misma if v["resultado"] == "ACEPTADA"}
+        if no_misma and (multa_dos_duenos or (ultima_revision and rid in forzadas)):
+            # 23 dic: lo arrastrado de épocas anteriores se revisa otra vez (nodos con pendientes primero); un rechazo
+            # suelto de su clase no basta para multar trabajo viejo que otros aceptan. Simétrico. Con multa_dos_duenos, igual
+            # para la respuesta nueva: un solo revisor de su clase no basta para multar.
+            if len(no_misma) >= 2 and not any(v["resultado"] == "ACEPTADA" for v in vs):
+                decision = "falta"
+            elif len(si_misma - no_misma) > len(no_misma):
+                decision = "valida"
+            else:
+                decision = "pendiente"
+        elif any(v["resultado"] == "RECHAZADA" for v in misma):
+            decision = "falta"
+        elif any(v["resultado"] == "ACEPTADA" for v in misma):
+            decision = "valida"
+        else:
+            # 22 dic: solo verificaciones de otra clase. Un voto por dueño (si el mismo dueño acepta y rechaza, cuenta
+            # su rechazo); válida si las ACEPTADAS superan a las demás. Antes bastaba una RECHAZADA o DISPUTA para dejarla
+            # pendiente para siempre aunque hubiera 4 aceptadas (p. ej. un verificador con app vieja). Es simétrico: si
+            # ganan los rechazos o hay empate, sigue pendiente; una clase distinta nunca multa.
+            votos = {}
+            for v in vs:
+                d = dueno(v["clave_publica"])
+                votos[d] = "ACEPTADA" if v["resultado"] == "ACEPTADA" and votos.get(d, "ACEPTADA") == "ACEPTADA" else "NO"
+            si = sum(1 for x in votos.values() if x == "ACEPTADA")
+            decision = "valida" if si > len(votos) - si else "pendiente"
+        return decision
+
     credits, fines, estado, activos = {}, {}, {}, set()
-    por_confianza = {}
+    por_confianza, bastan = {}, set()   # bastan: las de antes de la regla que ya se pagarían sin ella
+    arrastradas = frozenset((confianza or {}).get("arrastradas", forzadas))
     for rid in sorted(por_id):
         r = por_id[rid]
         autor, m = r["clave_publica"], modelos[r["modelo"]]
@@ -301,43 +342,18 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
             vs = [v for v in vs if v.get("clave_publica") in cap[r["modelo"]]]
             if improbable_cruzado and confianza is not None and not partido:   # se decide abajo, con los sorteados
                 vs = [dict(v, leve=True) if v.get("clase_hw") != r.get("clase_hw") and improbable_leve(v) else v for v in vs]
-            elif improbable_cruzado:   # solo si los leves no vienen de más dueños que las aceptaciones (revisión de seguridad)
-                leve = [v for v in vs if v.get("clase_hw") != r.get("clase_hw") and improbable_leve(v)]
-                si_d = {dueno(v["clave_publica"]) for v in vs if v["resultado"] == "ACEPTADA"}
-                if len({dueno(v["clave_publica"]) for v in leve}) <= len(si_d):
-                    vs = [v for v in vs if not any(v is x for x in leve)]
+            elif improbable_cruzado:
+                vs = sin_leves(r, vs)
             misma = [v for v in vs if v.get("clase_hw") == r.get("clase_hw")]
         if confianza is not None and not partido:   # se decide abajo, con todas las de la época a la vista
             por_confianza[rid] = (autor, vs, cap[r["modelo"]], {v["clave_publica"] for v in misma})
+            if rid in arrastradas:
+                hoy = sin_leves(r, vs) if improbable_cruzado else vs
+                if de_siempre(rid, hoy, [v for v in hoy if v.get("clase_hw") == r.get("clase_hw")]) == "valida":
+                    bastan.add(rid)
             muestra, completo, decision = True, True, "pendiente"
         elif muestra and not v043:
-            no_misma = {dueno(v["clave_publica"]) for v in misma if v["resultado"] == "RECHAZADA"}
-            si_misma = {dueno(v["clave_publica"]) for v in misma if v["resultado"] == "ACEPTADA"}
-            if no_misma and (multa_dos_duenos or (ultima_revision and rid in forzadas)):
-                # 23 dic: lo arrastrado de épocas anteriores se revisa otra vez (nodos con pendientes primero); un rechazo
-                # suelto de su clase no basta para multar trabajo viejo que otros aceptan. Simétrico. Con multa_dos_duenos, igual
-                # para la respuesta nueva: un solo revisor de su clase no basta para multar.
-                if len(no_misma) >= 2 and not any(v["resultado"] == "ACEPTADA" for v in vs):
-                    decision = "falta"
-                elif len(si_misma - no_misma) > len(no_misma):
-                    decision = "valida"
-                else:
-                    decision = "pendiente"
-            elif any(v["resultado"] == "RECHAZADA" for v in misma):
-                decision = "falta"
-            elif any(v["resultado"] == "ACEPTADA" for v in misma):
-                decision = "valida"
-            else:
-                # 22 dic: solo verificaciones de otra clase. Un voto por dueño (si el mismo dueño acepta y rechaza, cuenta
-                # su rechazo); válida si las ACEPTADAS superan a las demás. Antes bastaba una RECHAZADA o DISPUTA para dejarla
-                # pendiente para siempre aunque hubiera 4 aceptadas (p. ej. un verificador con app vieja). Es simétrico: si
-                # ganan los rechazos o hay empate, sigue pendiente; una clase distinta nunca multa.
-                votos = {}
-                for v in vs:
-                    d = dueno(v["clave_publica"])
-                    votos[d] = "ACEPTADA" if v["resultado"] == "ACEPTADA" and votos.get(d, "ACEPTADA") == "ACEPTADA" else "NO"
-                si = sum(1 for x in votos.values() if x == "ACEPTADA")
-                decision = "valida" if si > len(votos) - si else "pendiente"
+            decision = de_siempre(rid, vs, misma)
         elif muestra:
             ep0, faro0 = origen.get(rid) or [epoca, faro]
             origen[rid] = [ep0, faro0]
@@ -412,9 +428,10 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
         dec, rev, revisores, nuevo = nc.liquidar(por_confianza, {v["clave_publica"] for v in todas_v}, confianza.get("previo"),
                                                  nodos, epoca, faro, dueno, frozenset(sin_multa),
                                                  {r for r in por_confianza if isinstance(por_id[r].get("lote"), dict) and por_id[r].get("turnos")},
-                                                 {v["clave_publica"] for v in todas_v if v.get("medida_dialogos") == MEDIDA_DIALOGOS})
+                                                 {v["clave_publica"] for v in todas_v if v.get("medida_dialogos") == MEDIDA_DIALOGOS},
+                                                 arrastradas, bastan, {r["clave_publica"] for i, r in por_id.items() if i not in arrastradas})
         for rid, d in dec.items():
-            estado[rid].update(decision=d, muestra=rev[rid], disputa=False)
+            estado[rid].update(decision=d, muestra=bool(rev[rid]), disputa=False, veces=nc.MULTAS.get(rev[rid], 1))
         extra_conf = {"confianza": nuevo, "revisores": revisores}
     if v043:   # retención: un nodo con muestra pendiente no cobra nada hasta que se decida
         con_pendiente = {e["autor"] for e in estado.values() if e["decision"] == "pendiente" and e["muestra"] and not e.get("partido")}
@@ -428,7 +445,7 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
                 credits[k] = credits.get(k, 0) + x
                 activos.add(k)
         elif e["decision"] == "falta":
-            fines[autor] = fines.get(autor, 0) + u * (MULTA_COMPLETO if e["completo"] else MULTA_NORMAL if v043 else MULTA_PILOTO)
+            fines[autor] = fines.get(autor, 0) + u * (MULTA_COMPLETO if e["completo"] else MULTA_NORMAL if v043 else MULTA_PILOTO) * e.get("veces", 1)
         if e["decision"] in ("valida", "pendiente", "retenida"):
             activos.add(autor)
     idle = sorted(n for n, d in nodos.items() if d.get("prestado") and n not in activos)
