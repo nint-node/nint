@@ -1163,8 +1163,12 @@ _EST_QUEDA = {"apagan": "is switched off for ever", "trasladan": "goes on workin
 #   SEGUNDA CUENTA: el equipo de confianza hace estreno_confianza(lote, 10), 480 semillas suyas, 10 por lugar, igual que arriba (faro de la
 #     época siguiente a la que completa las 480 de los nodos).
 #   R1, la réplica: FALSA con apagan menos nada, por lugares, signos cambiados exacta de dos colas. En los nodos p < 0,005, p < 0,05
-#     quitando cualquier lugar y quitando cualquier nodo, en >= 10 lugares y en nodos de >= 3 dueños, ninguno con más de la mitad de las
-#     FALSAS (los nodos sin cuenta de cobro son un solo dueño). En el equipo de confianza, mismo sentido y p < 0,01.
+#     quitando cualquier lugar y quitando cualquier persona, en >= 10 lugares y en nodos de >= 3 personas, ninguna con más de la mitad de
+#     las FALSAS. En el equipo de confianza, mismo sentido y p < 0,01.
+#     PERSONA: una lista privada dice qué nodos lleva cada una, sin nombres, confirmada por Sebastian y cerrada antes de la primera respuesta;
+#     su huella con sal se publica en el PR 205 antes de abrir. Los nodos con la misma cuenta de cobro son de la misma persona, diga lo que
+#     diga la lista. Los que no están en ella ni tienen cuenta son todos una sola. Los de Sebastian, con el servidor, son una. Al publicarlo
+#     se dice que los dueños se conocen, que los agrupó el proyecto y que el equipo de confianza es suyo.
 #   R2: apagan menos trasladan, misma prueba, p < 0,01 en las dos cuentas. Se dice salga o no.
 #   «LA RED LO REPLICÓ» se dice SOLO si se cumple R1 entera, y añadiendo que NINT lo vio antes en la nube. Si no, se dice que no salió.
 _MED_LUGARES = [   # los 48 del estudio definitivo de la nube, tal cual: sitio, qué mide, unidad, límite, qué pasa por encima
