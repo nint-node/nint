@@ -15,34 +15,6 @@
    }
   },
   {
-   "nombre": "qwen2.5-coder:1.5b",
-   "pesos_sha256": "29d8c98fa6b098e200069bfb88b9508dc3e85586d20cba59f8dda9a808165104",
-   "plantilla_sha256": "1e65450c30670713aa47fe23e8b9662bdf4065e81cc8e3cbfaa98924fcc0d320",
-   "sistema_sha256": "66b9ea09bd5b7099cbb4fc820f31b575c0366fa439b08245566692c6784e281e",
-   "num_predict": 48,
-   "plantilla": "<|im_start|>system\nYou are Qwen, created by Alibaba Cloud. You are a helpful assistant.<|im_end|>\n<|im_start|>user\n{p}<|im_end|>\n<|im_start|>assistant\n",
-   "config": {
-    "H": 1536,
-    "L": 28,
-    "I": 8960,
-    "V": 151936
-   }
-  },
-  {
-   "nombre": "qwen2:1.5b-instruct-q4_K_M",
-   "pesos_sha256": "6acb9bb78ee9d70d4d210ebc3903e6719c7ddb9796dd120f962f640530813603",
-   "plantilla_sha256": "62fbfd9ed093d6e5ac83190c86eec5369317919f4b149598d2dbb38900e9faef",
-   "sistema_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-   "num_predict": 48,
-   "plantilla": "<|im_start|>user\n{p}<|im_end|>\n<|im_start|>assistant\n",
-   "config": {
-    "H": 1536,
-    "L": 28,
-    "I": 8960,
-    "V": 151936
-   }
-  },
-  {
    "nombre": "qwen3:4b-instruct-2507-q4_K_M",
    "pesos_sha256": "85e4a5b7b8ef0e48af0e8658f5aaab9c2324c76c1641493f4d1e25fce54b18b9",
    "plantilla_sha256": "40c21f34cf67d8c760ef72f8ad3ae5afad514299d4b06e91dd9a8d705af7b541",
