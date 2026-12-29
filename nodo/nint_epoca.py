@@ -188,7 +188,7 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
     registros, sin_acabar = quitar_incompletas(registros, nodos)
     de_lotes = frozenset()
     if pago_lotes:
-        registros, de_lotes = lotes_de_la_epoca(registros, nodos, abiertas, con_azar)
+        registros, de_lotes = lotes_de_la_epoca(registros, nodos, abiertas, con_azar, solo_nuevas=confianza)
     liq = s.liquidar([r for r in registros if r.get("tipo") == "respuesta"],
                      [r for r in registros if r.get("tipo") == "verificacion"], faro, nodos, mods,
                      frozenset(forzadas) | de_lotes if de_lotes else forzadas,
@@ -461,9 +461,10 @@ def de_lote_valida(r: dict, con_azar=frozenset()) -> bool:
     return m is not None and nl.pagado(m) and nl.caso_de(r) is not None   # solo lotes pagados (casos por nodo)
 
 
-def lotes_de_la_epoca(registros: list, nodos: dict, abiertas=frozenset(), con_azar=frozenset()) -> tuple:
+def lotes_de_la_epoca(registros: list, nodos: dict, abiertas=frozenset(), con_azar=frozenset(), solo_nuevas: bool = False) -> tuple:
     """Respuestas de lote que entran a la época: una por nodo y caso, y como mucho LOTE_POR_EPOCA por nodo y lote
-    (en orden de id; las que vienen pendientes de antes siempre siguen). -> (registros, ids de lote)."""
+    (en orden de id; las que vienen pendientes de antes siempre siguen y ocupan sitio, salvo con solo_nuevas: con
+    "confianza" un lote puede esperar varias épocas a su revisor, y no debe frenar a los siguientes). -> (registros, ids de lote)."""
     de, fuera, vistos, cuenta = set(), set(), set(), {}
     resp = sorted(((sha(s.canon(r)), r) for r in registros if r.get("tipo") == "respuesta"
                    and de_lote_valida(r, con_azar)),
@@ -478,7 +479,7 @@ def lotes_de_la_epoca(registros: list, nodos: dict, abiertas=frozenset(), con_az
             fuera.add(rid)
             continue
         vistos.add(caso)
-        cuenta[grupo] = cuenta.get(grupo, 0) + 1
+        cuenta[grupo] = cuenta.get(grupo, 0) + (rid not in abiertas or not solo_nuevas)
         de.add(rid)
     return [r for r in registros if r.get("tipo") != "respuesta" or sha(s.canon(r)) not in fuera], frozenset(de)
 

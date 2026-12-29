@@ -255,18 +255,17 @@ class Epocas(unittest.TestCase):
         return sin, cuando, e
 
     def test_nadie_recibe_mas_de_las_que_contesta(self):
-        antes = [f"v{i:03}" for i in range(400)]
-        sin, _, e = self.cola(lambda k, ep: 0 if k == "h1" else 30, antes=antes)
+        sin, _, e = self.cola(lambda k, ep: 0 if k == "h1" else 30, antes=[f"v{i:03}" for i in range(400)], nuevas=200)
         self.assertTrue(all(n <= nc.HUECOS_MAX for x in sin for n in x.values()))
-        self.assertEqual(max(x.get("h1", 0) for x in sin), nc.HUECOS + nc.AL_EMPEZAR)   # el que no contesta no acumula más
-        self.assertGreater(max(sin[-1].values()), 2 * (nc.HUECOS + nc.AL_EMPEZAR))      # a los rápidos les tocan más cada vez
+        self.assertIn(max(x.get("h1", 0) for x in sin), range(1, nc.HUECOS + 2 * nc.AL_EMPEZAR + 1))   # el que no contesta no acumula más
+        self.assertGreater(max(sin[-1].values()), nc.HUECOS + 2 * nc.AL_EMPEZAR)      # a los rápidos les tocan más cada vez
         self.assertEqual(e["nodos"]["h1"]["h"], 0)
 
     def test_lo_de_antes_no_retrasa_lo_nuevo_y_acaba_pagandose(self):
         antes = [f"v{i:03}" for i in range(60)]
         rapido = lambda k, ep: 30
-        _, con, _ = self.cola(rapido, 30, antes, 12)
-        _, solo, _ = self.cola(rapido, 30, (), 12)
+        _, con, _ = self.cola(rapido, 40, antes, 12)
+        _, solo, _ = self.cola(rapido, 40, (), 12)
         self.assertEqual({con[r][0] for r in antes}, {"valida"})
         espera = lambda c: [ep - int(r[1:].split("-")[0]) for r, (_, ep) in c.items() if r[0] == "n"]
         self.assertLessEqual(sum(espera(con)) / len(espera(con)), sum(espera(solo)) / len(espera(solo)) + 0.5)

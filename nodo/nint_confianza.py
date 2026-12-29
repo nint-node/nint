@@ -15,16 +15,17 @@
   (repartirse en más claves no da más turnos), un nodo por dueño, nunca el del autor, y con preferencia los que tienen
   confianza y ANTIGUEDAD. Primero le toca a uno; solo se llama a otro si no hay acuerdo o si pasan TURNO épocas sin
   respuesta. Solo deciden las revisiones de los sorteados.
-- Tope por revisor: nadie tiene más de HUECOS + las que contesta por época (como mucho HUECOS_MAX) sin contestar.
+- Tope por revisor: nadie tiene más de HUECOS + el doble de las que contesta por época (como mucho HUECOS_MAX) sin contestar.
   Sin él, lo sorteado a equipos lentos esperaba y volvía a sortearse, y la cola crecía sin parar (medido el 29 dic con las
   épocas 269-280). Si no hay sitio, la respuesta espera sin revisor y se sortea con el faro de la época en que lo haya.
 - Los huecos se dan por orden: PRIMERAS de los nodos sin confianza (una vuelta entre dueños), las elegidas de las tandas (deciden el
   pago de muchas), lo demás de los nodos de confianza, el resto de los que aún no la tienen (por turnos entre dueños), y al
-  final lo que ya estaba pendiente al encender la regla, que así no retrasa lo nuevo.
+  final lo que ya estaba pendiente al encender la regla, que así no retrasa lo nuevo (y solo a
+  quien tenga sin contestar menos de HUECOS + la mitad de lo que contesta por época).
 - Lo de antes se paga en cuanto tenga las revisiones que bastarían sin la regla, o si lo aceptan los sorteados. Nunca se multa ni
   se anula: si no, sigue pendiente.
-- Solo se sortea si quienes tienen hueco suman al menos 1/QUORUM del peso de los que contestan (1/QUORUM_RESTO en lo que no es una
-  elegida); si no, la respuesta espera.
+- Solo se sortea si quienes tienen hueco suman al menos 1/QUORUM del peso de los que contestan
+  (1/QUORUM_TODO para los nodos a los que se revisa todo); si no, la respuesta espera.
 - Diálogos: solo cuentan las revisiones con la medida por partes (nint_sorteo, MEDIDA_DIALOGOS), así que se sortean entre
   quienes la usaron en las últimas ACTIVO épocas; si no hay ninguno, entre todos.
 - Decisión: válida con más ACEPTADAS que RECHAZADAS; mala con dos RECHAZADAS más que ACEPTADAS. Una DISPUTA llama a otro revisor.
@@ -49,8 +50,8 @@ ACTIVO = 24          # solo se sortea entre quienes revisaron algo en las últim
 CADUCA = 168         # épocas (7 días) abierta sin acuerdo de los sorteados que contestaron: se anula, sin multa
 ANTIGUEDAD = 168     # épocas (7 días) que lleva en la red un nodo antes de que le toque revisar a otros
 CORTA = 16           # letras de la clave de un revisor que se guardan en el estado
-HUECOS, HUECOS_MAX = 2, 20   # sorteadas sin contestar que puede tener un revisor: HUECOS + las que contesta por época
-QUORUM, QUORUM_RESTO = 3, 2   # solo se sortea si quienes tienen hueco suman 1/QUORUM del peso de los que contestan (elegidas; resto)
+HUECOS, HUECOS_MAX = 2, 20   # sorteadas sin contestar que puede tener un revisor: HUECOS + el doble de las que contesta por época
+QUORUM, QUORUM_TODO = 3, 2   # solo se sortea si quienes tienen hueco suman 1/QUORUM del peso de los que contestan (el otro, código 3)
 MULTAS = {1: UNA_DE, 3: 2}   # veces el pago: elegidas de una tanda; nodos a los que se revisa todo
 PRIMERAS = 6         # respuestas por época de nodos sin confianza que van delante de todo
 AL_EMPEZAR = 2       # las que se supone que contesta quien aún no se ha medido
@@ -181,7 +182,7 @@ def liquidar(datos: dict, revisaron: set, previo: dict | None, nodos: dict, epoc
     carga = sin_contestar(abiertas)
     for k, x in nd.items():
         x["h"] = max(x["d"] - carga[k], x["h"] // 2 if carga[k] else x["h"])   # solo baja si dejó alguna sin contestar
-    tope = {k: min(HUECOS_MAX, HUECOS + x["h"]) for k, x in nd.items()}
+    tope = {k: min(HUECOS_MAX, HUECOS + 2 * x["h"]) for k, x in nd.items()}
     cuenta = {t: list(x) for t, x in e["tandas"].items()}
     nuevas = {r: d[0] for r, d in datos.items() if r not in abiertas and r not in arrastradas}
     de_antes = sorted(r for r in datos if r not in abiertas and r in arrastradas)
@@ -202,8 +203,8 @@ def liquidar(datos: dict, revisaron: set, previo: dict | None, nodos: dict, epoc
         ep, rev, ya = abiertas[r]
 
         def sortear(ya):
-            k = otro_revisor(r, faro, ya, autor, capaces, est, epoca, dueno, lambda k: carga[k] < tope[k],
-                             QUORUM if rev == 1 else QUORUM_RESTO)
+            libre = lambda k: carga[k] < (min(tope[k], HUECOS + nd[k]["h"] // 2) if rev == 4 else tope[k])
+            k = otro_revisor(r, faro, ya, autor, capaces, est, epoca, dueno, libre, QUORUM_TODO if rev == 3 else QUORUM)
             if k is not None and k not in hechas[r]:
                 carga[k] += 1
             return k

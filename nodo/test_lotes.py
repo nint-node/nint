@@ -267,6 +267,17 @@ class EnLaEpoca(unittest.TestCase):
         _, ids2 = ne.lotes_de_la_epoca(filas, nodos, abiertas=frozenset(nn.sha(nn.canon(f)) for f in filas[:8]))
         self.assertEqual(len(ids2), 8)   # las pendientes de antes siempre siguen
 
+    def test_con_solo_nuevas_las_pendientes_no_ocupan_el_tope(self):
+        import nint_epoca as ne
+        clave, filas = self.filas_de("a")
+        regs = [f for f in filas if f["lote"]["id"] == PAGADO["id"]]
+        nodos = {nn.publica(clave): {"ram_gb": 16}}
+        antes = ne.lotes_de_la_epoca(regs, nodos)[1]
+        self.assertEqual(ne.lotes_de_la_epoca(regs, nodos, antes)[1], antes)
+        n = len(ne.lotes_de_la_epoca(regs, nodos, antes, solo_nuevas=True)[1])
+        self.assertEqual(n, min(len(regs), 2 * ne.LOTE_POR_EPOCA))
+        self.assertGreater(n, len(antes))
+
     def test_epoca_paga_verificada_y_no_multa(self):
         import nint_epoca as ne
         mods = json.loads((Path(__file__).parent / "modelos.json").read_text())
