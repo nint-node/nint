@@ -25,10 +25,10 @@ class Reglas(unittest.TestCase):
         self.assertFalse(nc.de_confianza({"v": "1" * (nc.VENTANA - 4) + "0000"}))
         self.assertFalse(nc.de_confianza(None))
 
-    def test_una_de_cuatro_y_al_menos_una(self):
+    def test_una_de_ocho_y_al_menos_una(self):
         e = red(2, nuevo={"prestado": True})
         x = nc.elegidas({f"r{i}": "h0" for i in range(4000)}, "f", e)
-        self.assertTrue(900 < sum(x.values()) < 1100)
+        self.assertTrue(430 < sum(x.values()) < 570)
         self.assertEqual(sum(nc.elegidas({"a": "h0", "b": "h0"}, "f", e).values()) >= 1, True)
         self.assertEqual(set(nc.elegidas({f"r{i}": "nuevo" for i in range(50)}, "f", e).values()), {1})
 
@@ -49,7 +49,7 @@ class Reglas(unittest.TestCase):
         ks, nuevo = salen({"h1", "h2"})
         self.assertEqual(ks, {"h1", "h2"})
         self.assertEqual(salen(set())[0], {"h1", "h2", "h3", "h4", "h5"})      # nadie los mide: como antes
-        nuevo["abiertas"], nuevo["faros"], nuevo["tandas"] = {}, {}, {}
+        nuevo["abiertas"], nuevo["tandas"] = {}, {}
         self.assertEqual(salen(set(), 2 + nc.ACTIVO, nuevo)[0], {"h1", "h2"})   # se recuerda quién los mide
         self.assertEqual(len(salen(set(), 3 + nc.ACTIVO, nuevo)[0]), 5)
 
@@ -185,10 +185,65 @@ class Epocas(unittest.TestCase):
         pagadas, total, _ = self.un_solo_revisor(lambda r: "RECHAZADA", 28 + nc.CADUCA)
         self.assertEqual((len(pagadas), len(self.abiertas) > 0), (0, True))
         self.un_solo_revisor(lambda r: "RECHAZADA", 30 + nc.CADUCA)
-        self.assertEqual((self.abiertas, self.estado["abiertas"], self.estado["faros"], self.estado["tandas"]), ({}, {}, {}, {}))
+        self.assertEqual((self.abiertas, self.estado["abiertas"], self.estado["tandas"]), ({}, {}, {}))
         self.assertTrue(nc.de_confianza(self.estado["nodos"]["h0"]))   # ni cuenta para la confianza
         pagadas, total, _ = self.un_solo_revisor(lambda r: None, 30 + nc.CADUCA)
         self.assertEqual((len(pagadas), len(self.abiertas)), (0, total))
+
+    def cola(self, contestan, hasta=12, antes=(), nuevas=0, **kw):
+        """h0 y los de antes son autores; contestan(clave, época) -> cuántas de las suyas contesta. -> (sin contestar por época, decisiones, época)."""
+        e, votos, viva, cuando, sin = red(5), {}, {r: "h4" for r in antes}, {}, []
+        nodos, arrastradas = {k: {"prestado": False} for k in e["nodos"]}, set(antes)
+        for ep in range(2, hasta):
+            viva.update({f"n{ep}-{i}": "h0" for i in range(nuevas)})
+            datos = {r: (k, [{"clave_publica": q, "resultado": v} for q, v in votos.get(r, {}).items()], set(nodos), set())
+                     for r, k in viva.items()}
+            dec, rev, quien, e = nc.liquidar(datos, set(nodos), e, nodos, ep, f"f{ep}", D, arrastradas=arrastradas, **kw)
+            self.assertEqual((set(dec), set(rev)), (set(datos), set(datos)))
+            toca = {}
+            for r, ks in sorted(quien.items()):
+                for k in ks:
+                    toca.setdefault(k, []).append(r)
+            sin.append({k: len(rs) for k, rs in toca.items()})
+            for k, rs in toca.items():
+                for r in rs[:contestan(k, ep)]:
+                    votos.setdefault(r, {})[k] = "ACEPTADA"
+            for r, d in dec.items():
+                if d != "pendiente":
+                    cuando[r] = (d, ep)
+                    del viva[r]
+            arrastradas = set(viva)
+        return sin, cuando, e
+
+    def test_nadie_recibe_mas_de_las_que_contesta(self):
+        antes = [f"v{i:03}" for i in range(400)]
+        sin, _, e = self.cola(lambda k, ep: 0 if k == "h1" else 30, antes=antes)
+        self.assertTrue(all(n <= nc.HUECOS_MAX for x in sin for n in x.values()))
+        self.assertEqual(max(x.get("h1", 0) for x in sin), nc.HUECOS + nc.AL_EMPEZAR // 2)   # el que no contesta no acumula más
+        self.assertEqual(sin[-1]["h2"], nc.HUECOS_MAX)                                  # el rápido llega al tope
+        self.assertEqual(e["nodos"]["h1"]["h"], 0)
+
+    def test_lo_de_antes_no_retrasa_lo_nuevo_y_acaba_pagandose(self):
+        antes = [f"v{i:03}" for i in range(60)]
+        rapido = lambda k, ep: 30
+        _, con, _ = self.cola(rapido, 30, antes, 12)
+        _, solo, _ = self.cola(rapido, 30, (), 12)
+        self.assertEqual({con[r][0] for r in antes}, {"valida"})
+        espera = lambda c: [ep - int(r[1:].split("-")[0]) for r, (_, ep) in c.items() if r[0] == "n"]
+        self.assertLessEqual(sum(espera(con)) / len(espera(con)), sum(espera(solo)) / len(espera(solo)) + 0.5)
+
+    def test_lo_de_antes_espera_sin_caducar_y_no_multa(self):
+        nodos = {k: {"prestado": False} for k in red(5)["nodos"]}
+        votos = [{"clave_publica": f"h{i}", "resultado": "RECHAZADA"} for i in range(1, 5)]
+        datos = {"v": ("h0", votos, set(nodos), set(nodos))}
+        dec, _, _, e = nc.liquidar(datos, set(nodos), red(5), nodos, 2, "f", D, arrastradas={"v"})
+        self.assertEqual((dec["v"], e["nodos"]["h0"]["v"]), ("anulada", "1" * nc.VENTANA))
+        e = red(5)
+        for k in e["nodos"]:   # nadie revisa: ni se abre ni caduca
+            e["nodos"][k]["r"] = 0
+        for ep in range(2, 5 + nc.CADUCA):
+            dec, rev, quien, e = nc.liquidar({"v": ("h0", [], set(nodos), set())}, set(), e, nodos, ep, "f", D, arrastradas={"v"})
+        self.assertEqual((dec["v"], rev["v"], quien, e["abiertas"]), ("pendiente", True, {}, {}))
 
     def test_un_empate_tambien_caduca(self):
         nodos = {k: {"prestado": False} for k in red(5)["nodos"]}
