@@ -465,7 +465,7 @@ def lotes_de_la_epoca(registros: list, nodos: dict, abiertas=frozenset(), con_az
     """Respuestas de lote que entran a la época: una por nodo y caso, y como mucho LOTE_POR_EPOCA por nodo y lote
     (en orden de id; las que vienen pendientes de antes siempre siguen y ocupan sitio, salvo con solo_nuevas: con
     "confianza" un lote puede esperar varias épocas a su revisor, y no debe frenar a los siguientes). -> (registros, ids de lote)."""
-    de, fuera, vistos, cuenta = set(), set(), set(), {}
+    de, fuera, vistos, cuenta, vivas = set(), set(), set(), {}, {}
     resp = sorted(((sha(s.canon(r)), r) for r in registros if r.get("tipo") == "respuesta"
                    and de_lote_valida(r, con_azar)),
                   key=lambda x: (x[0] not in abiertas, x[0]))
@@ -475,11 +475,13 @@ def lotes_de_la_epoca(registros: list, nodos: dict, abiertas=frozenset(), con_az
         k, m = r.get("clave_publica"), r["lote"]
         caso = (k, m["id"], m["k"])
         grupo = (k, m["id"], r["azar"]["epoca"] if rid in con_azar else None)   # con azar, el tope es por época del sorteo
-        if rid not in abiertas and (k not in nodos or caso in vistos or cuenta.get(grupo, 0) >= LOTE_POR_EPOCA):
+        if rid not in abiertas and (k not in nodos or caso in vistos or cuenta.get(grupo, 0) >= LOTE_POR_EPOCA
+                                    or solo_nuevas and vivas.get(grupo, 0) >= 3 * LOTE_POR_EPOCA):
             fuera.add(rid)
             continue
         vistos.add(caso)
         cuenta[grupo] = cuenta.get(grupo, 0) + (rid not in abiertas or not solo_nuevas)
+        vivas[grupo] = vivas.get(grupo, 0) + 1
         de.add(rid)
     return [r for r in registros if r.get("tipo") != "respuesta" or sha(s.canon(r)) not in fuera], frozenset(de)
 

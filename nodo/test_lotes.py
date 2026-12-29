@@ -277,6 +277,11 @@ class EnLaEpoca(unittest.TestCase):
         n = len(ne.lotes_de_la_epoca(regs, nodos, antes, solo_nuevas=True)[1])
         self.assertEqual(n, min(len(regs), 2 * ne.LOTE_POR_EPOCA))
         self.assertGreater(n, len(antes))
+        with mock.patch.object(ne, "LOTE_POR_EPOCA", 2):   # y nunca más de 3 veces el tope sin contestar
+            ab = frozenset()
+            for _ in range(5):
+                ab = ne.lotes_de_la_epoca(regs, nodos, ab, solo_nuevas=True)[1]
+            self.assertEqual(len(ab), 6)
 
     def test_epoca_paga_verificada_y_no_multa(self):
         import nint_epoca as ne
