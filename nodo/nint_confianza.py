@@ -17,7 +17,8 @@
   encendido y pasan TURNO épocas sin respuesta (entonces no basta con que acepte uno solo). Solo deciden los sorteados.
 - Encendido: esta época mandó una respuesta nueva o contestó algo que le tocaba. No vale con tener revisiones en los registros:
   las viejas siguen ahí mientras su respuesta esté pendiente (medido el 29 dic: salían 14 revisores y trabajaban de 4 a 8).
-- Tope por revisor: nadie tiene más de HUECOS + las que contesta por época (como mucho HUECOS_MAX) sin contestar: lo que cabe en una época.
+- Tope por revisor: nadie tiene más de HUECOS + vez y media las que contesta por época (como mucho HUECOS_MAX) sin contestar:
+  algo más de lo que hizo, para que suba quien tiene sitio (medido el 29 dic: a los equipos les sobraba tiempo).
   Sin él, lo sorteado a equipos lentos esperaba y volvía a sortearse, y la cola crecía sin parar (medido el 29 dic con las
   épocas 269-280). Si no hay sitio, la respuesta espera sin revisor y se sortea con el faro de la época en que lo haya.
 - Los huecos se dan por orden: PRIMERAS de los nodos sin confianza (una vuelta entre dueños), las elegidas de las tandas (deciden el
@@ -26,11 +27,12 @@
   quien tenga sin contestar menos de HUECOS + la mitad de lo que contesta por época).
 - Lo de antes se paga en cuanto tenga las revisiones que bastarían sin la regla, o si lo aceptan los sorteados. Nunca se multa ni
   se anula: si no, sigue pendiente.
-- Solo se sortea si quienes tienen hueco suman al menos 1/QUORUM del peso de los que contestan
-  (1/QUORUM_TODO para los nodos a los que se revisa todo); si no, la respuesta espera.
+- Solo se sortea si quienes tienen hueco suman al menos 1/QUORUM del peso de los que contestan; si no, la
+  respuesta espera.
 - Diálogos: solo cuentan las revisiones con la medida por partes (nint_sorteo, MEDIDA_DIALOGOS), así que se sortean entre
   quienes la usaron en las últimas ACTIVO épocas; si no hay ninguno, entre todos.
-- Decisión: válida con más ACEPTADAS que RECHAZADAS; mala con dos RECHAZADAS más que ACEPTADAS. Una DISPUTA llama a otro revisor.
+- Decisión: válida con más ACEPTADAS que RECHAZADAS (dos más, si el autor ya pasa de MAX_MALAS malas); mala con dos
+  RECHAZADAS más que ACEPTADAS. Una DISPUTA llama a otro revisor.
 
 El estado va en el manifiesto de la época, así que cualquier firmante lo recalcula:
 {"nodos": {clave: {"v": "1101…" (últimas revisadas), "p": válidas acumuladas, "r": última época en que revisó, "a": época en que entró,
@@ -52,8 +54,8 @@ ACTIVO = 24          # solo se sortea entre quienes revisaron algo en las últim
 CADUCA = 168         # épocas (7 días) abierta sin acuerdo de los sorteados que contestaron: se anula, sin multa
 ANTIGUEDAD = 168     # épocas (7 días) que lleva en la red un nodo antes de que le toque revisar a otros
 CORTA = 16           # letras de la clave de un revisor que se guardan en el estado
-HUECOS, HUECOS_MAX = 2, 20   # sorteadas sin contestar que puede tener un revisor: HUECOS + las que contesta por época
-QUORUM, QUORUM_TODO = 3, 2   # solo se sortea si quienes tienen hueco suman 1/QUORUM del peso de los que contestan (el otro, código 3)
+HUECOS, HUECOS_MAX = 2, 60   # sorteadas sin contestar que puede tener un revisor: HUECOS + vez y media las que contesta por época
+QUORUM = 2           # solo se sortea si quienes tienen hueco suman 1/QUORUM del peso de los que contestan
 MULTAS = {1: UNA_DE, 3: 2}   # veces el pago: elegidas de una tanda; nodos a los que se revisa todo
 PRIMERAS = 8         # respuestas por época de nodos sin confianza que van delante de todo
 AL_EMPEZAR = 2       # las que se supone que contesta quien aún no se ha medido
@@ -129,13 +131,14 @@ def otro_revisor(rid: str, faro: str, ya: list, autor: str, capaces, estado: dic
             return k
 
 
-def decidir(vs: list, ya: list, epoca: int, entro: int, sortear, apagado=lambda k: False) -> tuple:
+def decidir(vs: list, ya: list, epoca: int, entro: int, sortear, apagado=lambda k: False, pide: int = 1) -> tuple:
     """ya: claves sorteadas hasta ahora; sortear(ya) da la siguiente (o None). El sorteo de cada una queda fijado cuando sale.
     -> ("valida" | "mala" | "pendiente", todas las sorteadas, quienes rechazan).
     "leve" (red.json "improbable_cruzado_no_opina"): rechazo de otra clase por una distancia que puede ser ruido del equipo. Quien
     lo da opinó, pero no decide, salvo que haya más sorteados con rechazo leve que con aceptación:
     entonces la respuesta sigue esperando (sin ningún rechazo fuerte nunca es "mala").
-    apagado(clave): no se le espera. Si queda un sorteado encendido por contestar, hacen falta dos aceptaciones."""
+    apagado(clave): no se le espera. Si queda un sorteado encendido por contestar, hacen falta dos aceptaciones.
+    pide: cuántas aceptaciones más que rechazos hacen falta."""
     voto, ya = {}, list(ya)
     for v in vs:
         k, x = v["clave_publica"], v.get("resultado")
@@ -144,7 +147,7 @@ def decidir(vs: list, ya: list, epoca: int, entro: int, sortear, apagado=lambda 
     while True:
         si, leves = sum(voto.get(k) == "A" for k in ya), sum(voto.get(k) == "L" for k in ya)
         contra = [k for k in ya if voto.get(k) in (("Z", "L") if leves > si else ("Z",))]
-        if si > len(contra) and (si > 1 or all(k in voto or apagado(k) for k in ya)):
+        if si >= len(contra) + pide and (si > 1 or all(k in voto or apagado(k) for k in ya)):
             return "valida", ya, []
         if len(contra) >= si + 2 and "Z" in map(voto.get, contra):   # solo con leves no se anula: se llama a otro
             return "mala", ya, contra
@@ -190,7 +193,7 @@ def liquidar(datos: dict, revisaron: set, previo: dict | None, nodos: dict, epoc
     datos = {r: (d[0], d[1], miden(d[2], est, epoca) if r in dialogos else d[2], d[3]) for r, d in datos.items()}
     for k, x in nd.items():
         x["h"] = max(x["d"] - carga[k], x["h"] // 2 if carga[k] else x["h"])   # solo baja si dejó alguna sin contestar
-    tope = {k: min(HUECOS_MAX, HUECOS + x["h"]) for k, x in nd.items()}
+    tope = {k: min(HUECOS_MAX, HUECOS + x["h"] + x["h"] // 2) for k, x in nd.items()}
     cuenta = {t: list(x) for t, x in e["tandas"].items()}
     nuevas = {r: d[0] for r, d in datos.items() if r not in abiertas and r not in arrastradas}
     de_antes = sorted(r for r in datos if r not in abiertas and r in arrastradas)
@@ -212,7 +215,7 @@ def liquidar(datos: dict, revisaron: set, previo: dict | None, nodos: dict, epoc
 
         def sortear(ya):
             libre = lambda k: carga[k] < (min(tope[k], HUECOS + nd[k]["h"] // 2) if rev == 4 else tope[k])
-            k = otro_revisor(r, faro, ya, autor, capaces, est, epoca, dueno, libre, QUORUM_TODO if rev == 3 else QUORUM,
+            k = otro_revisor(r, faro, ya, autor, capaces, est, epoca, dueno, libre, QUORUM,
                              any(k not in hechas[r] and nd[k]["t"] < epoca for k in ya))
             if k is not None and k not in hechas[r]:
                 carga[k] += 1
@@ -220,7 +223,8 @@ def liquidar(datos: dict, revisaron: set, previo: dict | None, nodos: dict, epoc
         if rev == 4 and r in bastan:
             dec[r] = "valida"
             return
-        d, ya, contra = decidir(vs, ya, epoca, ep, sortear, lambda k: nd[k]["t"] < epoca)
+        d, ya, contra = decidir(vs, ya, epoca, ep, sortear, lambda k: nd[k]["t"] < epoca,
+                                1 + (nd[autor]["v"].count("0") > MAX_MALAS))
         abiertas[r][2] = ya
         if rev == 4 and d != "valida":   # sin la regla solo seguiría pendiente
             d = "pendiente"

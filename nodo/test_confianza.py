@@ -97,6 +97,11 @@ class Reglas(unittest.TestCase):
         self.assertEqual(self.decide({"a": "leve", "b": "leve", "c": A}, ya=("a", "b", "c"))[0], "pendiente")
         self.assertEqual(self.decide({"a": "leve", "b": Z, "c": A}, ya=("a", "b", "c"))[0], "pendiente")
 
+    def test_con_muchas_malas_hacen_falta_dos_aceptaciones_mas(self):
+        d = lambda *si: nc.decidir([{"clave_publica": k, "resultado": "ACEPTADA"} for k in si], list("ab"), 1, 1, lambda y: None,
+                                   lambda k: True, 2)[0]
+        self.assertEqual((d("a"), d("a", "b")), ("pendiente", "valida"))
+
     def test_quien_no_fue_sorteado_no_decide(self):
         self.assertEqual(self.decide({"e": "ACEPTADA", "f": "ACEPTADA"}), ("pendiente", ["a"], []))
 
@@ -293,8 +298,8 @@ class Epocas(unittest.TestCase):
     def test_nadie_recibe_mas_de_las_que_contesta(self):
         sin, _, e = self.cola(lambda k, ep: 0 if k == "h1" else 30, antes=[f"v{i:03}" for i in range(400)], nuevas=200)
         self.assertTrue(all(n <= nc.HUECOS_MAX for x in sin for n in x.values()))
-        self.assertIn(max(x.get("h1", 0) for x in sin), range(1, nc.HUECOS + nc.AL_EMPEZAR + 1))   # el que no contesta no acumula más
-        self.assertGreater(max(sin[-1].values()), nc.HUECOS + nc.AL_EMPEZAR)          # a los rápidos les tocan más cada vez
+        self.assertIn(max(x.get("h1", 0) for x in sin), range(1, nc.HUECOS + nc.AL_EMPEZAR * 3 // 2 + 1))   # el que no contesta no acumula más
+        self.assertGreater(max(sin[-1].values()), nc.HUECOS + nc.AL_EMPEZAR * 3 // 2)  # a los rápidos les tocan más cada vez
         self.assertEqual(e["nodos"]["h1"]["h"], 0)
 
     def test_lo_de_antes_no_retrasa_lo_nuevo_y_acaba_pagandose(self):
