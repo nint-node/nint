@@ -150,6 +150,13 @@ class Epocas(unittest.TestCase):
                                   4, apagados=no)
         self.assertEqual(set(dec.values()), {"valida"})
 
+    def test_si_no_hay_nadie_encendido_no_se_reparte_a_todos(self):
+        aut = {f"r{i}": "h0" for i in range(24)}
+        _, _, quien, e = self.pasar(encendida(red(6)), aut, {}, 2, apagados={f"h{i}" for i in range(6)})
+        self.assertEqual({len(ks) for ks in quien.values()}, {1})
+        _, _, quien, _ = self.pasar(e, aut, {}, 3, apagados={f"h{i}" for i in range(5)})   # en cuanto vuelve uno, le toca a él
+        self.assertTrue(all("h5" in ks for ks in quien.values()))
+
     def test_una_tanda_falsa_no_cobra_nada(self):
         aut, votos, e = {f"r{i}": "h0" for i in range(48)}, {}, encendida(red(6))
         malas = set()

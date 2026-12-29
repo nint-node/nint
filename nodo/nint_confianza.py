@@ -106,16 +106,18 @@ def miden(capaces, estado: dict, epoca: int) -> set:
 
 
 def otro_revisor(rid: str, faro: str, ya: list, autor: str, capaces, estado: dict, epoca: int, dueno, hueco=lambda k: True,
-                 quorum: int = 1):
+                 quorum: int = 1, relevo: bool = False):
     """El siguiente sorteado, con peso = trabajo validado, entre los encendidos que revisan, tienen hueco y no son del autor ni de un
     dueño ya sorteado. Todo con enteros: igual en todos los equipos. None si no queda nadie, o si los que tienen hueco suman
-    menos de 1/quorum del peso de los que podrían y están contestando."""
+    menos de 1/quorum del peso de los que podrían y están contestando. relevo: es para sustituir a un apagado, solo vale un encendido."""
     nd = estado["nodos"]
     cand = posibles(autor, capaces, estado, epoca, dueno, ya)
     bastan = lambda ks: ks and len({dueno(k) for k in ks} | {dueno(k) for k in ya}) >= MIN_DUENOS
     fiables = [k for k in cand if de_confianza(nd[k]) and epoca - nd[k]["a"] >= ANTIGUEDAD]
     despiertos = [k for k in fiables if nd[k]["t"] == epoca]
     cand = despiertos if bastan(despiertos) else fiables if bastan(fiables) else [k for k in cand if nd[k]["t"] == epoca] or cand
+    if relevo:
+        cand = [k for k in cand if nd[k]["t"] == epoca]
     peso = lambda ks: sum(max(1, nd[k]["p"]) for k in ks)
     libres = [k for k in cand if hueco(k)]
     if not libres or peso(libres) * quorum < peso([k for k in cand if nd[k]["h"] or k in libres]):
@@ -210,7 +212,8 @@ def liquidar(datos: dict, revisaron: set, previo: dict | None, nodos: dict, epoc
 
         def sortear(ya):
             libre = lambda k: carga[k] < (min(tope[k], HUECOS + nd[k]["h"] // 2) if rev == 4 else tope[k])
-            k = otro_revisor(r, faro, ya, autor, capaces, est, epoca, dueno, libre, QUORUM_TODO if rev == 3 else QUORUM)
+            k = otro_revisor(r, faro, ya, autor, capaces, est, epoca, dueno, libre, QUORUM_TODO if rev == 3 else QUORUM,
+                             any(k not in hechas[r] and nd[k]["t"] < epoca for k in ya))
             if k is not None and k not in hechas[r]:
                 carga[k] += 1
             return k
