@@ -7,6 +7,8 @@ from pathlib import Path
 
 # Solo se usan en otro sistema, dentro de un try o tras mirar la plataforma: en Windows no hacen falta.
 SOLO_OTROS = {"nint_ollama_propio", "nint_puente_mac"}
+# Solo lo tiene el servidor que prepara la época; nint_epoca lo importa dentro de un try y el firmante trabaja sin él.
+SOLO_SERVIDOR = {"nint_forma"}
 
 
 def faltan(carpeta: Path) -> dict:
@@ -17,7 +19,7 @@ def faltan(carpeta: Path) -> dict:
             mods = [a.name for a in n.names] if isinstance(n, ast.Import) else \
                 [n.module or ""] if isinstance(n, ast.ImportFrom) and not n.level else []
             for m in mods:
-                if m.startswith("nint_") and m not in hay and m not in SOLO_OTROS:
+                if m.startswith("nint_") and m not in hay and m not in SOLO_OTROS | SOLO_SERVIDOR:
                     out.setdefault(m, set()).add(f.name)
     return out
 
