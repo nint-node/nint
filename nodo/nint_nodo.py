@@ -1017,7 +1017,7 @@ class Nodo:
 
     def modelos_listos(self) -> list:
         listos = []
-        self.ronda, self.sin_memoria = listos, None
+        self.ronda, self.sin_memoria, self.por_bajar = listos, None, []
         self.soltar_modelos()    # antes de medir: lo que NINT dejó cargado no es memoria ocupada por el dueño
         ram = ram_gb()
         holgura = holgura_gb()   # None salvo en equipos justos (Windows/Linux de menos de 12 GB)
@@ -1040,23 +1040,16 @@ class Nodo:
                 continue   # equipo justo y el dueño está usando la memoria: esta ronda no (o solo los pequeños)
             if m.get("laboratorio") and (self.motor_local or not self.preparar_laboratorio(m)):
                 continue
-            if self.motor_local:
-                try:
-                    self.bajar_gguf(m)
-                except Exception as exc:
-                    self.registrar(f"no se pudo descargar {m['nombre']}: {exc}")
-                    continue
+            if self.motor_local and not (self.dir_pesos() / f"sha256-{m['pesos_sha256']}").exists():
+                self.por_bajar.append(m)
+                continue
             try:
                 h = self.ollama.huella(m["nombre"])
             except Exception as exc:
-                if self.motor_local or not self.bajar_ollama(m):
-                    self.registrar(f"modelo {m['nombre']} no disponible: {exc}")
-                    continue
-                try:
-                    h = self.ollama.huella(m["nombre"])
-                except Exception as exc2:
-                    self.registrar(f"modelo {m['nombre']} no disponible: {exc2}")
-                    continue
+                self.registrar(f"modelo {m['nombre']} no disponible: {exc}")
+                if not self.motor_local:
+                    self.por_bajar.append(m)
+                continue
             esperado = {k: m[k] for k in ("pesos_sha256", "plantilla_sha256", "sistema_sha256") if k in m}
             distinto = {k: h[k] for k, v in esperado.items() if h[k] != v}
             if distinto:
@@ -1067,14 +1060,80 @@ class Nodo:
             self.sin_memoria = {"libre_gb": round(libre, 1), "necesita_gb": round(min(faltan), 1)}
         return listos
 
+    def con_modelos(self) -> list:
+        """Los modelos listos, sin esperar a los que faltan (31 dic): un nodo que estuvo días apagado se encontraba dos
+        modelos nuevos en la lista y los bajaba antes de su primera prueba, horas sin ganar. Ahora los nuevos se bajan en
+        un hilo aparte mientras se trabaja con los que hay. Solo si no hay ninguno se espera al primero."""
+        self.marcar_bajada(None)   # la marca de un ciclo que se cortó
+        listos = self.modelos_listos()
+        faltan, self.bajada = getattr(self, "por_bajar", []), None
+        while not listos and faltan:
+            m = faltan.pop(0)
+            self.marcar_bajada(m, espera=True)
+            try:
+                if self.bajar_modelo(m):
+                    listos = self.modelos_listos()
+                    faltan = [x for x in self.por_bajar if x["nombre"] != m["nombre"]]
+            finally:
+                self.marcar_bajada(None)
+        if listos and faltan:
+            import threading
+
+            def bajar():
+                for m in faltan:
+                    self.marcar_bajada(m, espera=False)
+                    self.bajar_modelo(m)
+                self.marcar_bajada(None)
+            self.bajada = threading.Thread(target=bajar, daemon=True)   # daemon: si el ciclo acaba, se corta; sigue donde iba
+            self.bajada.start()
+        return listos
+
+    def bajar_modelo(self, m: dict) -> bool:
+        if not self.motor_local:
+            return self.bajar_ollama(m)
+        try:
+            self.bajar_gguf(m)
+            return True
+        except Exception as exc:
+            self.registrar(f"no se pudo descargar {m['nombre']}: {exc}")
+            return False
+
+    def marcar_bajada(self, m: dict | None, espera: bool = False):
+        """Para la ventana: qué modelo se baja y si el trabajo está esperando a que llegue."""
+        f = self.dir / "bajando.json"
+        try:
+            if m is None:
+                f.unlink(missing_ok=True)
+            else:
+                escribir_estado(f, json.dumps({"modelo": m["nombre"], "espera": espera, "pid": os.getpid()}))
+        except OSError:
+            pass
+
+    def rematar_bajada(self):
+        """Al acabar el trabajo: si queda tiempo de este ciclo, la descarga lo aprovecha. Lo que falte sigue en el siguiente.
+        Con llama.cpp local la descarga no sabe seguir donde iba: ahí se espera a que acabe, como antes."""
+        b = getattr(self, "bajada", None)
+        if b is not None and b.is_alive():
+            x = leer_estado(self.dir / "bajando.json")
+            if x.get("modelo"):
+                self.marcar_bajada({"nombre": x["modelo"]}, espera=True)
+            b.join(None if self.motor_local else max(0, (self.hasta or time.time() + segundos_ciclo(self.cfg)) - time.time()))
+        self.marcar_bajada(None)
+
     def bajar_ollama(self, m: dict) -> bool:
         """Con Ollama, un modelo de la lista que falta se baja solo (antes solo tenía el nodo lo que puso el
         instalador: un equipo de 31 GB se quedaba sin el 4B). Como mucho un intento cada 6 h por modelo, y solo con
         disco de sobra (el doble de lo que ocupa + 5 GB). La huella se comprueba después, como siempre."""
-        intentos = self.estado.setdefault("bajadas_ollama", {})
-        if time.time() - intentos.get(m["nombre"], 0) < 6 * 3600:
+        # Los intentos van en su fichero (esto corre en un hilo) y solo cuentan los que fallan: la descarga que se corta porque
+        # acabó el ciclo o se apagó el equipo sigue donde iba en el ciclo siguiente (Ollama guarda lo bajado).
+        f = self.dir / "bajadas-fallidas.json"
+        fallos = leer_estado(f)
+        if time.time() - fallos.get(m["nombre"], 0) < 6 * 3600:
             return False
-        intentos[m["nombre"]] = time.time()
+
+        def fallo():
+            fallos[m["nombre"]] = time.time()
+            escribir_estado(f, json.dumps(fallos))
         try:
             import shutil
             libre = shutil.disk_usage(str(Path.home())).free / 1e9
@@ -1082,6 +1141,7 @@ class Nodo:
             libre = None
         if libre is not None and libre < 2 * memoria_modelo_gb(m) + 5:
             self.registrar(f"no bajo {m['nombre']}: solo quedan {libre:.0f} GB de disco")
+            fallo()
             return False
         try:
             self.registrar(f"descargando {m['nombre']} (falta en este equipo)")
@@ -1089,6 +1149,7 @@ class Nodo:
             return True
         except Exception as exc:
             self.registrar(f"no se pudo descargar {m['nombre']}: {exc}")
+            fallo()
             return False
 
     def preparar_laboratorio(self, m: dict) -> bool:
@@ -1849,7 +1910,7 @@ class Nodo:
             if self.motor_nombre:
                 ov = self.motor_nombre
             clase = clase_hardware(self.motor_nombre, self.cfg.get("acelerador"))
-            modelos = self.modelos_listos()
+            modelos = self.con_modelos()
             resumen["modelos"] = [m["nombre"] for m in modelos]
             resumen["votos_escalada"] = self.votar_escaladas(clave, modelos, ov, clase)
             # Trabajo continuo (19 dic): las pruebas no se paran en un número fijo; el ciclo sigue hasta acabar las de la
@@ -1894,6 +1955,7 @@ class Nodo:
             if continuo and not self.sin_tiempo():   # quedó tiempo: más verificaciones ajenas; con sorteo, solo las suyas que no cupieron
                 resumen["verificadas"] += self.verificar_ajenas(clave, modelos, 10**6, ov, clase, *([True] if sorteo else []))
             self.evolucionar_motor(clave, resumen)
+            self.rematar_bajada()
             if self.sin_memoria and not resumen["verificadas"] and not resumen["generadas"]:
                 resumen["sin_memoria"] = self.sin_memoria   # la app lo dice en la ventana (antes seguía en «Trabajando»)
         except Exception as exc:
