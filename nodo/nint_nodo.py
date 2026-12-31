@@ -66,6 +66,24 @@ def leer_jsonl(path: Path):
     return filas
 
 
+def leer_estado(path: Path) -> dict:
+    """Un fichero de estado que se quedó a medias (el equipo se apagó mientras se escribía) no puede parar el nodo para
+    siempre: se empieza uno nuevo."""
+    try:
+        d = json.loads(path.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def escribir_estado(path: Path, texto: str):
+    """Entero o nada, aunque se vaya la luz a mitad."""
+    tmp = path.with_suffix(".tmp")
+    with tmp.open("w", encoding="utf-8") as f:
+        f.write(texto); f.flush(); os.fsync(f.fileno())
+    tmp.replace(path)
+
+
 def anexar(path: Path, fila: dict):
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as f:
@@ -895,7 +913,7 @@ class Nodo:
             self.cfg["modelos"] = self.cfg["modelos"] + [dict(m, laboratorio=True) for m in lab
                                                          if m.get("pesos_sha256") not in fijados]
         self.estado_path = self.dir / "estado.json"
-        self.estado = json.loads(self.estado_path.read_text()) if self.estado_path.exists() else {}
+        self.estado = leer_estado(self.estado_path)
         # Equipos donde Ollama no funciona (p. ej. Mac Intel con macOS 13): llama.cpp local, el mismo
         # binario oficial que ya usa nint_motor, con los GGUF fijados por sha256.
         self.motor_local = None
@@ -941,9 +959,7 @@ class Nodo:
             self.registrar(f"Ollama propio no disponible, sigue el del sistema: {exc}")
 
     def guardar_estado(self):
-        tmp = self.estado_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.estado, indent=1, ensure_ascii=False))
-        tmp.replace(self.estado_path)
+        escribir_estado(self.estado_path, json.dumps(self.estado, indent=1, ensure_ascii=False))
 
     def registrar(self, texto: str):
         anexar(self.dir / "registro.jsonl", {"hora": ahora(), "nodo": self.nombre, "mensaje": texto})
