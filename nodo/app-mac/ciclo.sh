@@ -8,6 +8,8 @@ DATA="${NINT_DATOS:-$HOME/Library/Application Support/NINT}"
 URL="$(cat "$DATA/url")"; C="$DATA/codigo"
 case "$(uname -m)" in arm64) PY="$R/python-arm64/bin/python3" ;; *) PY="$R/python-x86_64/bin/python3" ;; esac
 log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
+# Se corta si en un minuto no llega nada: una descarga colgada (el Mac se durmió, cambió de wifi) pararía todas las rondas.
+bajar() { curl -fsSL --proto =https --connect-timeout 20 --speed-limit 1 --speed-time 60 "$@"; }
 OL="http://127.0.0.1:11435"
 export OLLAMA_HOST=127.0.0.1:11435 OLLAMA_MODELS="$DATA/modelos"
 
@@ -62,9 +64,9 @@ FICHEROS="$(cat "$R/ficheros")"
 P="$DATA/codigo.pendiente"; NOV="$R/nint_novedades.py"
 N="$DATA/codigo.nuevo"; rm -rf "$N"; mkdir -p "$N"
 cp "$DATA/codigo-serie" "$N/.serie" 2>/dev/null || true      # vuelta atrás comprobada sin tocar la serie aceptada
-if curl -fsSL --proto =https -o "$N/SHA256SUMS" "$URL/archivos/SHA256SUMS" 2>/dev/null \
+if bajar -o "$N/SHA256SUMS" "$URL/archivos/SHA256SUMS" 2>/dev/null \
    && ! cmp -s "$N/SHA256SUMS" "$C/SHA256SUMS" && ! cmp -s "$N/SHA256SUMS" "$P/SHA256SUMS" \
-   && { curl -fsSL --proto =https -o "$N/SHA256SUMS.firma" "$URL/archivos/SHA256SUMS.firma" 2>/dev/null \
+   && { bajar -o "$N/SHA256SUMS.firma" "$URL/archivos/SHA256SUMS.firma" 2>/dev/null \
         && "$PY" "$R/nint_codigo_firmado.py" verificar "$N/SHA256SUMS" "$N/SHA256SUMS.firma" --estado "$N/.serie" >/dev/null \
         || { log "lista de huellas sin firma válida: el código no se actualiza"; false; }; }; then
   # Los módulos nuevos del nodo (nint_*.py) que publique la red también se bajan, con su huella, y el resumen
@@ -74,7 +76,7 @@ if curl -fsSL --proto =https -o "$N/SHA256SUMS" "$URL/archivos/SHA256SUMS" 2>/de
   for f in $FICHEROS; do
     # Un fichero de la app que la red aún no publica (no está en la lista FIRMADA) se queda como vino en la app.
     awk -v f="$f" '$2==f {s=1} END {exit !s}' "$N/SHA256SUMS" || continue
-    curl -fsSL --proto =https -o "$N/$f" "$URL/archivos/$f" 2>/dev/null || { ok=0; break; }
+    bajar -o "$N/$f" "$URL/archivos/$f" 2>/dev/null || { ok=0; break; }
     e="$(awk -v f="$f" '$2==f {print $1}' "$N/SHA256SUMS")"; r="$(shasum -a 256 "$N/$f" | awk '{print $1}')"
     [ -n "$e" ] && [ "$e" = "$r" ] || { ok=0; log "huella distinta en $f: no se actualiza"; break; }
   done
