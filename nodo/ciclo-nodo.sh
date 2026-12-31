@@ -97,6 +97,15 @@ fi
 "$PY" "$DIR/nint_nodo.py" --config "$DIR/nodo.json" ciclo >> "$DIR/datos/ciclo.log" 2>&1
 "$PY" "$DIR/nint_enlace.py" --config "$DIR/nodo.json" --url "$URL" sincronizar >> "$DIR/datos/ciclo.log" 2>&1 || true
 # Entrenar el atacante IA entre todos (nint_entrena: vuelve en seguida, el trabajo va aparte a prioridad mínima)
+# Necesita numpy, que el instalador de antes no ponía: se intenta una vez al día, solo en equipos de 8 GB o más (los que
+# pueden entrenar), solo ruedas ya hechas y en segundo plano; si falla, el nodo sigue igual y se reintenta mañana.
+if [ -f "$DIR/nint_entrena.py" ] && ! "$PY" -c 'import numpy' 2>/dev/null \
+   && [ "$(awk '/MemTotal/ {print int($2/1048576+0.5)}' /proc/meminfo 2>/dev/null || echo 0)" -ge 8 ] \
+   && [ "$(cat "$DIR/datos/numpy-intento" 2>/dev/null)" != "$(date -u +%F)" ]; then
+  date -u +%F > "$DIR/datos/numpy-intento"
+  ( nice -n 19 "$PY" -m pip install -q --disable-pip-version-check --only-binary=:all: "numpy>=1.26,<3" \
+      >> "$DIR/datos/ciclo.log" 2>&1 && log "numpy listo: el nodo ya puede ayudar a entrenar al atacante" ) &
+fi
 [ -f "$DIR/nint_entrena.py" ] && { "$PY" "$DIR/nint_entrena.py" --config "$DIR/nodo.json" --url "$URL" paso >> "$DIR/datos/ciclo.log" 2>&1 || true; }
 # Ventana del nodo en Linux (nint_ventana_linux.py, llega con la lista firmada): «NINT» en el menú de aplicaciones,
 # una sola vez, si el equipo tiene escritorio y Tk (python3-tk). Sin Tk no se hace nada: el nodo trabaja igual.
