@@ -16,6 +16,7 @@ Uso: python3 nint_nodo.py --config nodo.json ciclo | clave | estado
 import argparse
 import datetime as dt
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -23,6 +24,7 @@ import platform
 import re
 import sys
 import time
+import urllib.error
 import urllib.request
 
 from cryptography.hazmat.primitives import serialization
@@ -529,6 +531,22 @@ def _ram_total():
     except Exception:
         return None
     return None
+
+def fallo_de_red(exc: Exception) -> tuple:
+    """(¿se cortó la red u Ollama?, texto del fallo). Ollama cuenta sus cortes como un error 500 con el motivo en el
+    cuerpo. Lo que no se reconoce como corte cuenta como error de verdad (sin disco, modelo que no existe...)."""
+    texto = str(exc)
+    if not isinstance(exc, urllib.error.HTTPError):
+        return isinstance(exc, (OSError, http.client.HTTPException)), texto   # Ollama no contesta o se paró
+    try:
+        texto = str(json.loads(exc.read())["error"])
+    except Exception:
+        pass
+    if exc.code < 500 or re.search(r"no space|disk|quota", texto, re.I):
+        return False, texto
+    return bool(re.search(r"dial tcp|lookup |connection|connect:|network|timeout|deadline|\bEOF\b|handshake|max retries|stalled"
+                          r"|manifest: (429|5\d\d)", texto, re.I)), texto
+
 
 class Ollama:
     def __init__(self, url: str):
@@ -1122,7 +1140,7 @@ class Nodo:
 
     def bajar_ollama(self, m: dict) -> bool:
         """Con Ollama, un modelo de la lista que falta se baja solo (antes solo tenía el nodo lo que puso el
-        instalador: un equipo de 31 GB se quedaba sin el 4B). Como mucho un intento cada 6 h por modelo, y solo con
+        instalador: un equipo de 31 GB se quedaba sin el 4B). Tras un fallo espera 6 h (20 min si fue la red), y solo con
         disco de sobra (el doble de lo que ocupa + 5 GB). La huella se comprueba después, como siempre."""
         # Los intentos van en su fichero (esto corre en un hilo) y solo cuentan los que fallan: la descarga que se corta porque
         # acabó el ciclo o se apagó el equipo sigue donde iba en el ciclo siguiente (Ollama guarda lo bajado).
@@ -1131,8 +1149,8 @@ class Nodo:
         if time.time() - fallos.get(m["nombre"], 0) < 6 * 3600:
             return False
 
-        def fallo():
-            fallos[m["nombre"]] = time.time()
+        def fallo(espera=6 * 3600):
+            fallos[m["nombre"]] = time.time() - (6 * 3600 - espera)   # la hora, corrida para que falte solo «espera»
             escribir_estado(f, json.dumps(fallos))
         try:
             import shutil
@@ -1148,8 +1166,9 @@ class Nodo:
             self.ollama.llamar("/api/pull", {"model": m["nombre"], "stream": False}, timeout=7200)
             return True
         except Exception as exc:
-            self.registrar(f"no se pudo descargar {m['nombre']}: {exc}")
-            fallo()
+            red, texto = fallo_de_red(exc)
+            self.registrar(f"no se pudo descargar {m['nombre']}: {texto}")
+            fallo(20 * 60 if red else 6 * 3600)
             return False
 
     def preparar_laboratorio(self, m: dict) -> bool:
