@@ -235,7 +235,9 @@ class Pasos(unittest.TestCase):
     def test_freno_y_fallo(self):
         r = Red(self.RARA).corre(30)
         x = (r.n, [], frozenset(), {}, DUENOS, set(DUENOS), SI)
-        with mock.patch.object(nd, "FRENO", True):
+        with mock.patch.object(nd, "FRENO_DESDE", r.n + 1):
+            self.assertEqual(nd.avanzar_sin_parar(r.e, *x), nd.avanzar(r.e, *x))   # la que ya está propuesta no cambia
+        with mock.patch.object(nd, "FRENO_DESDE", r.n):
             e = nd.avanzar_sin_parar(r.e, *x)
             self.assertIsNone(nd.avanzar_sin_parar(None, *x))
         self.assertEqual((e["abiertos"], e["recientes"], e["parado"]), ([], r.e["recientes"], nd.VERSION))

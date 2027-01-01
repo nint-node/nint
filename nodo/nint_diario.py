@@ -37,7 +37,8 @@ from collections.abc import Sequence
 import nint_rarezas as nr
 
 VERSION = 1              # subirla reanuda una cuenta parada por un fallo
-FRENO = False            # True: no se abre ni sigue nada, pero lo que espera se revisa y se paga. Parar así, no quitando la marca de red.json
+FRENO_DESDE = None       # último recurso, si la orden de apagar no entra: desde esta época no se abre ni sigue nada, pero lo que espera se revisa y se
+                         # paga. Con el número de la siguiente a la ya propuesta, esa se calcula igual y se puede firmar
 IAS = {"l": nr.MODELO, "q": "qwen3:4b-instruct-2507-q4_K_M"}   # a quién se prueba: primero la primera, y las demás con lo comprobado
 ESCRITOR = "qwen3:4b-instruct-2507-q4_K_M"   # quién inventa
 PASOS = ("inventar", "probar", "repetir")
@@ -471,7 +472,7 @@ def _sin_cada_dueno(buenos: dict, duenos: dict) -> list:
 def avanzar_sin_parar(previo: dict | None, n: int, *lo_demas) -> dict | None:
     """avanzar, pero un fallo aquí no puede dejar sin cobrar a nadie (como nint_rarezas.avanzar_sin_parar)."""
     try:
-        if not FRENO:
+        if FRENO_DESDE is None or n < FRENO_DESDE:
             return avanzar(previo, n, *lo_demas)
     except Exception:
         pass
