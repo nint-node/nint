@@ -862,6 +862,25 @@ def pid_fondo(d: Path) -> int:
         return 0
 
 
+def fuera_de_la_ronda(args: list, cgroup: str = "/proc/self/cgroup", correr=subprocess.run) -> list:
+    """Linux con systemd de usuario: la ronda y la vigía son servicios «oneshot», y cuando acaban systemd cierra todo lo que
+    lanzaron, también con start_new_session (1 ene: el préstamo moría al acabar cada ronda, a los 21 minutos, y quien dirigía
+    Qwen 4 perdía la respuesta a medias). «systemd-run --scope» pone el proceso en su propio grupo, con el mismo pid, el
+    mismo entorno y la misma prioridad. En cualquier otro caso (cron, Mac, sin systemd-run, o si falla), args tal cual."""
+    if not sys.platform.startswith("linux"):
+        return args
+    try:
+        ruta = Path(cgroup).read_text().strip().splitlines()[-1].split(":", 2)[2]
+        if "/user@" not in ruta or not ruta.endswith(".service"):
+            return args
+        envuelve = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--"]
+        if correr([*envuelve, "true"], stdin=subprocess.DEVNULL, capture_output=True, timeout=20).returncode == 0:
+            return [*envuelve, *args]
+    except (OSError, IndexError, subprocess.SubprocessError):
+        pass
+    return args
+
+
 def lanzar_fondo(config: Path, d: Path, url_ordenes: str = URL_ORDENES, papel: str = "servir"):
     # La ruta de la configuración, absoluta: el proceso de fondo corre en otra carpeta (d).
     args = [sys.executable, str(Path(__file__).resolve()), papel, "--config", str(Path(config).resolve()),
@@ -873,6 +892,7 @@ def lanzar_fondo(config: Path, d: Path, url_ordenes: str = URL_ORDENES, papel: s
         kw["creationflags"] = 0x00000008 | 0x00000200 | 0x08000000 | 0x00004000
     else:
         kw["start_new_session"] = True
+        args = fuera_de_la_ronda(args)
     p = subprocess.Popen(args, **kw)
     (d / "fondo.pid").write_text(str(p.pid))
     (d / "fondo.papel").write_text(papel)
@@ -1152,7 +1172,8 @@ def servir(config: Path, url_ordenes: str = URL_ORDENES):
                 if fin["ya"]:
                     break
                 time.sleep(2)
-            b = motivo_bateria(_dir(config))
+            dn = _dir(config)   # la pausa: en los datos (apps) o en la carpeta del nodo (Linux)
+            b = motivo_bateria(dn) or ("en pausa" if (dn / "pausa").exists() or (dn.parent / "pausa").exists() else None)
             if memoria_apretada(_pids(procs)) or b:
                 if not b:
                     _marcar_memoria(config, "préstamo")

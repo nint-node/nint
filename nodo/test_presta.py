@@ -400,6 +400,25 @@ class DescargaPartida(unittest.TestCase):
         self.assertEqual(prop["coordinador"]["clave"], "d" * 64)   # 52 GB < 50 + 4: solo vale el de 60
 
 
+class FueraDeLaRonda(unittest.TestCase):
+    """Linux: el préstamo no puede morir con la ronda que lo lanzó (systemd cierra todo el grupo de un «oneshot»)."""
+
+    def _con(self, ruta, rc=0, plataforma="linux"):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(P.sys, "platform", plataforma):
+            f = Path(t) / "cgroup"; f.write_text(f"0::{ruta}\n")
+            return P.fuera_de_la_ronda(["py", "servir"], str(f), lambda *a, **k: subprocess.CompletedProcess(a, rc))
+
+    def test_solo_desde_un_servicio_de_usuario(self):
+        u = "/user.slice/user-1000.slice/user@1000.service/app.slice/"
+        r = self._con(u + "nint-nodo-red.service")
+        self.assertEqual((r[0], r[-2:]), ("systemd-run", ["py", "servir"])); self.assertIn("--scope", r)
+        for otro in (self._con(u + "nint-nodo-red.service", rc=1), self._con(u + "run-r1.scope"), self._con("/system.slice/cron.service"),
+                     self._con(u + "nint-nodo-red.service", plataforma="darwin")):
+            self.assertEqual(otro, ["py", "servir"])
+        self.assertEqual(P.fuera_de_la_ronda(["py"], "/no/existe"), ["py"])
+
+
 class Dispositivos(unittest.TestCase):
     def test_reparto_capas(self):
         devs = [("MTL0", "Apple M1 (5461 MiB, 5460 MiB free)"), ("BLAS", "x"),
