@@ -139,6 +139,9 @@ echo "$URL" > "$DIR/url"
 [ -x "$DIR/venv/bin/python" ] || "$PYBASE" -m venv "$DIR/venv" || falla "$(t 'no se pudo crear el entorno de Python (venv)' 'could not create the Python environment (venv)')"
 "$DIR/venv/bin/python" -m pip install -q --disable-pip-version-check --only-binary=:all: "cryptography>=42,<52" certifi \
   || falla "$(t 'no se pudieron instalar las bibliotecas de Python' 'could not install the Python libraries')"
+# numpy: para ayudar a entrenar al atacante IA (nint_entrena). Opcional: si no hay rueda para este equipo, el nodo funciona
+# igual y ciclo-nodo.sh lo reintenta una vez al día.
+"$DIR/venv/bin/python" -m pip install -q --disable-pip-version-check --only-binary=:all: "numpy>=1.26,<3" 2>/dev/null || true
 
 say "$(t '5/6 Clave del nodo y alta en la red' '5/6 Node key and joining the network')"
 [ -f "$DIR/nodo.json" ] || cat > "$DIR/nodo.json" <<J
