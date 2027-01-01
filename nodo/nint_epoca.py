@@ -309,7 +309,7 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
         if previo is not None or {*nd.IAS.values(), nd.ESCRITOR} <= set(mods):
             cobraron = {k for x in resultados_prev for k, c in x.get("credits", {}).items() if int(c) > 0 and k in nodos}
             sigue = nd.avanzar_sin_parar(previo, n, registros, abiertas, liq["detalle"], s.duenos_de(nodos), cobraron, s.firma_valida,
-                                         *((red, diario) if isinstance(diario, str) else ()))
+                                         *((red, diario, _mas_diez(cierre_de(emision, hora))) if isinstance(diario, str) else ()))
             extra_ret = {**extra_ret, **({"diario": sigue} if sigue else {})}
     manifest = {"epoch": n, "network": red, "previous": tip_prev, "asset_id": ASSET,
                 "credit_cap": sum(resumen["credits"].values()), "faro": faro,
@@ -897,6 +897,12 @@ def cierre_de(params: dict | None, hora) -> str | None:
         return None
     t0 = dt.datetime.fromisoformat(params["arranque"].replace("Z", "+00:00"))
     return (t0 + dt.timedelta(hours=hora + 1)).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _mas_diez(hora: str | None) -> str | None:
+    import datetime as dt
+    f = "%Y-%m-%dT%H:%M:%SZ"
+    return hora and (dt.datetime.strptime(hora, f) + dt.timedelta(minutes=10)).strftime(f)
 
 
 def hora_actual(params: dict) -> int:

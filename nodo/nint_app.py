@@ -209,10 +209,11 @@ def main():
                 fila = firmar(clave, nd.orden(json.loads(pedir(url + "/v1/red"))["network"], mia, hora, a.voto == "si"))
                 r = json.loads(pedir(url + "/v1/registros", json.dumps(fila).encode()))
                 out["enviada"] = r.get("guardados") == 1
-            o = json.loads(pedir(url + "/v1/generador")).get("diario", {}).get("orden")
-            out["ahora"] = "sin instalar" if o is None else "frenada" if o["freno"] else "encendida" if o["busca"] else "apagada"
-            if o and o["freno"]:
-                out["motivo"] = o["freno"]
+            x = json.loads(pedir(url + "/v1/generador")).get("diario", {})
+            o, parada = x.get("orden"), x.get("parada")
+            out["ahora"] = "sin instalar" if o is None else "apagada" if not o["busca"] else "frenada" if parada else "encendida"
+            if parada:
+                out["motivo"] = parada
         elif a.orden == "proponer":
             cid = json.loads(pedir(url + "/v1/red"))["chain_id"]
             try:

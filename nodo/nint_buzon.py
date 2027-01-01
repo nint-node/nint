@@ -506,11 +506,12 @@ class Buzon:
             bloques[str(n)] = {"estado": g.estado_inicial(), "huella": g.huella(),
                                "faro": hashlib.sha256(f"NINT-GEN-INICIO-1|{red}|{n}".encode()).hexdigest()}
             version, huella = g.VERSION, g.huella()
+        import nint_diario
         rarezas = next((x["manifest"]["rarezas"] for x in epocas[-1:] if x.get("manifest", {}).get("rarezas")), None)
         diario = next((x["manifest"]["diario"] for x in epocas[-1:] if x.get("manifest", {}).get("diario")), None)
         return {"chain_id": self.red()["chain_id"], "version": version, "huella": huella, "bloques": bloques,
                 **({"diario": {"abiertos": [t["lote"] for t in diario["abiertos"]], "epoca": diario["epoca"], "recientes": diario["recientes"],
-                               **({"orden": diario["orden"]} if "orden" in diario else {})}}
+                               **({"orden": diario["orden"], "parada": nint_diario.parada(diario)} if "orden" in diario else {})}}
                    if diario else {}),   # nint_diario
                 **({"rarezas": {c: rarezas[c] for c in ("abierto", "epoca", "recientes")}} if rarezas else {})}   # nint_rarezas
 
