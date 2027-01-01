@@ -11,7 +11,7 @@ No hace nada si: no hay numpy, el equipo tiene menos de 8 GB, el nodo está tras
 ENCENDIDO por defecto (decisión de Sebastian, 16 dic), con aviso en las novedades de la app. Sigue las reglas del nodo:
 en pausa, con batería por debajo del 40 % (o con batería y «solo enchufado») o prestando memoria no empieza,
 y si ya entrenaba lo para (lo retoma en el siguiente ciclo)."""
-import argparse, base64, datetime as dt, hashlib, importlib.util, json, os, ssl, subprocess, sys, time, urllib.error, urllib.request
+import argparse, base64, datetime as dt, hashlib, importlib.util, json, os, shutil, ssl, subprocess, sys, time, urllib.error, urllib.request
 from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
@@ -88,6 +88,16 @@ def prestando() -> bool:
         return any(n in out for n in ("rpc-server", "llama-server"))
     except Exception:
         return False
+
+
+def fuera_de_la_ronda(cmd: list, entorno=None, hay=shutil.which) -> list:
+    """En Linux con systemd la ronda del nodo es un servicio «oneshot»: al acabar, systemd mata todo lo que quede en su
+    grupo, también el entrenamiento que se lanzó aparte. Con «systemd-run --user --scope» va en su propio grupo y
+    sigue hasta terminar. Con cron, Mac o Windows no hace falta y el mandato queda igual."""
+    entorno = os.environ if entorno is None else entorno
+    if sys.platform.startswith("linux") and entorno.get("INVOCATION_ID") and hay("systemd-run"):
+        return ["systemd-run", "--user", "--scope", "--quiet", "--collect", *cmd]
+    return cmd
 
 
 def motivo_equipo(datos: Path, presta: bool = True) -> str | None:
@@ -212,8 +222,9 @@ class Tarea:
         else:
             kw["start_new_session"] = True
             kw["preexec_fn"] = lambda: os.nice(19)
-        p = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--config", str(self.config),
-                              "--url", self.url, "trabajar", "--ronda", str(rdir / "ronda.json")], **kw)
+        cmd = [sys.executable, str(Path(__file__).resolve()), "--config", str(self.config),
+               "--url", self.url, "trabajar", "--ronda", str(rdir / "ronda.json")]
+        p = subprocess.Popen(fuera_de_la_ronda(cmd), **kw)
         self.est = {"ronda": ronda["ronda"], "pid": p.pid, "desde": time.time(), "subido": False, "intentos": intentos,
                     "hueco": ronda.get("hueco") is True, "prestaba": prestando()}
         self.guardar()

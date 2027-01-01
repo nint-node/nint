@@ -207,6 +207,19 @@ class Tarea(unittest.TestCase):
         r = E.paso(Path("/no/existe/nodo.json"), "http://127.0.0.1:9")
         self.assertFalse(r["entrena"]); self.assertIn("error", r)
 
+class FueraDeLaRonda(unittest.TestCase):
+    """Linux + systemd: el entrenamiento va en su propio grupo para que no muera al acabar la ronda (oneshot)."""
+    def test_con_systemd_va_en_su_scope(self):
+        import sys as _s
+        import nint_entrena as E
+        if not _s.platform.startswith("linux"):
+            self.skipTest("solo Linux")
+        cmd = ["python", "x.py"]
+        self.assertEqual(E.fuera_de_la_ronda(cmd, {"INVOCATION_ID": "abc"}, hay=lambda n: "/usr/bin/" + n)[:5],
+                         ["systemd-run", "--user", "--scope", "--quiet", "--collect"])
+        self.assertEqual(E.fuera_de_la_ronda(cmd, {}, hay=lambda n: "/usr/bin/" + n), cmd)          # cron: igual
+        self.assertEqual(E.fuera_de_la_ronda(cmd, {"INVOCATION_ID": "abc"}, hay=lambda n: None), cmd)  # sin systemd-run
+
 
 if __name__ == "__main__":
     unittest.main()

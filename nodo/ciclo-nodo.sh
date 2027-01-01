@@ -115,14 +115,20 @@ tope 3600 "$PY" "$DIR/nint_enlace.py" --config "$DIR/nodo.json" --url "$URL" sin
 tope 10800 "$PY" "$DIR/nint_nodo.py" --config "$DIR/nodo.json" ciclo >> "$DIR/datos/ciclo.log" 2>&1
 tope 3600 "$PY" "$DIR/nint_enlace.py" --config "$DIR/nodo.json" --url "$URL" sincronizar >> "$DIR/datos/ciclo.log" 2>&1 || true
 # Entrenar el atacante IA entre todos (nint_entrena: vuelve en seguida, el trabajo va aparte a prioridad mínima)
-# Necesita numpy, que el instalador de antes no ponía: se intenta una vez al día, solo en equipos de 8 GB o más (los que
-# pueden entrenar), solo ruedas ya hechas y en segundo plano; si falla, el nodo sigue igual y se reintenta mañana.
+# Necesita numpy, que el instalador de antes no ponía: se intenta una vez al día, solo en equipos de 8 GB o más (los que pueden
+# entrenar) y solo estas ruedas exactas de PyPI (sus huellas van firmadas con este fichero). Aquí mismo y con tope de tiempo: en
+# segundo plano, systemd lo cortaría a medias al acabar la ronda. Si falla, el nodo sigue igual y se reintenta mañana.
 if [ -f "$DIR/nint_entrena.py" ] && ! "$PY" -c 'import numpy' 2>/dev/null \
    && [ "$(awk '/MemTotal/ {print int($2/1048576+0.5)}' /proc/meminfo 2>/dev/null || echo 0)" -ge 8 ] \
    && [ "$(cat "$DIR/datos/numpy-intento" 2>/dev/null)" != "$(date -u +%F)" ]; then
   date -u +%F > "$DIR/datos/numpy-intento"
-  ( nice -n 19 "$PY" -m pip install -q --disable-pip-version-check --only-binary=:all: "numpy>=1.26,<3" \
-      >> "$DIR/datos/ciclo.log" 2>&1 && log "numpy listo: el nodo ya puede ayudar a entrenar al atacante" ) &
+  cat > "$DIR/datos/numpy-requisitos.txt" <<'N'
+numpy==2.2.6 ; python_version < '3.14' --hash=sha256:efd28d4e9cd7d7a8d39074a4d44c63eda73401580c5c76acda2ce969e0a38e83 --hash=sha256:fc7b73d02efb0e18c000e9ad8b83480dfcd5dfd11065997ed4c6747470ae8915 --hash=sha256:74d4531beb257d2c3f4b261bfb0fc09e0f9ebb8842d82a7b4209415896adc680 --hash=sha256:8fc377d995680230e83241d8a96def29f204b5782f371c532579b4f20607a289 --hash=sha256:b64d8d4d17135e00c8e346e0a738deb17e754230d7e0810ac5012750bbd85a5a --hash=sha256:ba10f8411898fc418a521833e014a77d3ca01c15b0c6cdcce6a0d2897e6dbbdf --hash=sha256:bd48227a919f1bafbdda0583705e547892342c26fb127219d60a5c36882609d1 --hash=sha256:9551a499bf125c1d4f9e250377c1ee2eddd02e01eac6644c080162c0c51778ab --hash=sha256:f2618db89be1b4e05f7a1a847a9c1c0abd63e63a1607d892dd54668dd92faf87 --hash=sha256:fd83c01228a688733f1ded5201c678f0c53ecc1006ffbc404db9f7a899ac6249 --hash=sha256:37c0ca431f82cd5fa716eca9506aefcabc247fb27ba69c5062a6d3ade8cf8f49 --hash=sha256:fe27749d33bb772c80dcd84ae7e8df2adc920ae8297400dabec45f0dedb3f6de --hash=sha256:f92729c95468a2f4f15e9bb94c432a9229d0d50de67304399627a943201baa2f --hash=sha256:1bc23a79bfabc5d056d106f9befb8d50c31ced2fbc70eedb8155aec74a45798f --hash=sha256:e3143e4451880bed956e706a3220b4e5cf6172ef05fcc397f6f36a550b1dd868 --hash=sha256:b4f13750ce79751586ae2eb824ba7e1e8dba64784086c98cdbbcc6a42112ce0d
+numpy==2.3.5 ; python_version >= '3.14' --hash=sha256:727fd05b57df37dc0bcf1a27767a3d9a78cbbc92822445f32cc3436ba797337b --hash=sha256:fffe29a1ef00883599d1dc2c51aa2e5d80afe49523c261a74933df395c15c520 --hash=sha256:8f7f0e05112916223d3f438f293abf0727e1181b5983f413dfa2fefc4098245c --hash=sha256:2e2eb32ddb9ccb817d620ac1d8dae7c3f641c1e5f55f531a33e8ab97960a75b8
+N
+  tope 300 nice -n 19 "$PY" -m pip install -q --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes \
+    -r "$DIR/datos/numpy-requisitos.txt" >> "$DIR/datos/ciclo.log" 2>&1 && "$PY" -c 'import numpy' 2>/dev/null \
+    && log "numpy listo: el nodo ya puede ayudar a entrenar al atacante" || log "numpy no se pudo instalar: se reintenta mañana"
 fi
 [ -f "$DIR/nint_entrena.py" ] && { tope 600 "$PY" "$DIR/nint_entrena.py" --config "$DIR/nodo.json" --url "$URL" paso >> "$DIR/datos/ciclo.log" 2>&1 || true; }
 # Ventana del nodo en Linux (nint_ventana_linux.py, llega con la lista firmada): «NINT» en el menú de aplicaciones,

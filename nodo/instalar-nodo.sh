@@ -139,9 +139,14 @@ echo "$URL" > "$DIR/url"
 [ -x "$DIR/venv/bin/python" ] || "$PYBASE" -m venv "$DIR/venv" || falla "$(t 'no se pudo crear el entorno de Python (venv)' 'could not create the Python environment (venv)')"
 "$DIR/venv/bin/python" -m pip install -q --disable-pip-version-check --only-binary=:all: "cryptography>=42,<52" certifi \
   || falla "$(t 'no se pudieron instalar las bibliotecas de Python' 'could not install the Python libraries')"
-# numpy: para ayudar a entrenar al atacante IA (nint_entrena). Opcional: si no hay rueda para este equipo, el nodo funciona
+# numpy: para ayudar a entrenar al atacante IA (nint_entrena), solo estas ruedas exactas de PyPI. Opcional: si no hay rueda para este equipo, el nodo funciona
 # igual y ciclo-nodo.sh lo reintenta una vez al día.
-"$DIR/venv/bin/python" -m pip install -q --disable-pip-version-check --only-binary=:all: "numpy>=1.26,<3" 2>/dev/null || true
+cat > "$DIR/numpy-requisitos.txt" <<'N'
+numpy==2.2.6 ; python_version < '3.14' --hash=sha256:efd28d4e9cd7d7a8d39074a4d44c63eda73401580c5c76acda2ce969e0a38e83 --hash=sha256:fc7b73d02efb0e18c000e9ad8b83480dfcd5dfd11065997ed4c6747470ae8915 --hash=sha256:74d4531beb257d2c3f4b261bfb0fc09e0f9ebb8842d82a7b4209415896adc680 --hash=sha256:8fc377d995680230e83241d8a96def29f204b5782f371c532579b4f20607a289 --hash=sha256:b64d8d4d17135e00c8e346e0a738deb17e754230d7e0810ac5012750bbd85a5a --hash=sha256:ba10f8411898fc418a521833e014a77d3ca01c15b0c6cdcce6a0d2897e6dbbdf --hash=sha256:bd48227a919f1bafbdda0583705e547892342c26fb127219d60a5c36882609d1 --hash=sha256:9551a499bf125c1d4f9e250377c1ee2eddd02e01eac6644c080162c0c51778ab --hash=sha256:f2618db89be1b4e05f7a1a847a9c1c0abd63e63a1607d892dd54668dd92faf87 --hash=sha256:fd83c01228a688733f1ded5201c678f0c53ecc1006ffbc404db9f7a899ac6249 --hash=sha256:37c0ca431f82cd5fa716eca9506aefcabc247fb27ba69c5062a6d3ade8cf8f49 --hash=sha256:fe27749d33bb772c80dcd84ae7e8df2adc920ae8297400dabec45f0dedb3f6de --hash=sha256:f92729c95468a2f4f15e9bb94c432a9229d0d50de67304399627a943201baa2f --hash=sha256:1bc23a79bfabc5d056d106f9befb8d50c31ced2fbc70eedb8155aec74a45798f --hash=sha256:e3143e4451880bed956e706a3220b4e5cf6172ef05fcc397f6f36a550b1dd868 --hash=sha256:b4f13750ce79751586ae2eb824ba7e1e8dba64784086c98cdbbcc6a42112ce0d
+numpy==2.3.5 ; python_version >= '3.14' --hash=sha256:727fd05b57df37dc0bcf1a27767a3d9a78cbbc92822445f32cc3436ba797337b --hash=sha256:fffe29a1ef00883599d1dc2c51aa2e5d80afe49523c261a74933df395c15c520 --hash=sha256:8f7f0e05112916223d3f438f293abf0727e1181b5983f413dfa2fefc4098245c --hash=sha256:2e2eb32ddb9ccb817d620ac1d8dae7c3f641c1e5f55f531a33e8ab97960a75b8
+N
+"$DIR/venv/bin/python" -m pip install -q --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes \
+  -r "$DIR/numpy-requisitos.txt" 2>/dev/null || true
 
 say "$(t '5/6 Clave del nodo y alta en la red' '5/6 Node key and joining the network')"
 [ -f "$DIR/nodo.json" ] || cat > "$DIR/nodo.json" <<J
