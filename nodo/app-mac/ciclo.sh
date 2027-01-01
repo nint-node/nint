@@ -8,6 +8,8 @@ DATA="${NINT_DATOS:-$HOME/Library/Application Support/NINT}"
 URL="$(cat "$DATA/url")"; C="$DATA/codigo"
 case "$(uname -m)" in arm64) PY="$R/python-arm64/bin/python3" ;; *) PY="$R/python-x86_64/bin/python3" ;; esac
 log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
+# Se corta si en un minuto no llega nada: una descarga colgada (el Mac se durmió, cambió de wifi) pararía todas las rondas.
+bajar() { curl -fsSL --proto =https --connect-timeout 20 --speed-limit 1 --speed-time 60 "$@"; }
 OL="http://127.0.0.1:11435"
 export OLLAMA_HOST=127.0.0.1:11435 OLLAMA_MODELS="$DATA/modelos"
 
@@ -62,9 +64,9 @@ FICHEROS="$(cat "$R/ficheros")"
 P="$DATA/codigo.pendiente"; NOV="$R/nint_novedades.py"
 N="$DATA/codigo.nuevo"; rm -rf "$N"; mkdir -p "$N"
 cp "$DATA/codigo-serie" "$N/.serie" 2>/dev/null || true      # vuelta atrás comprobada sin tocar la serie aceptada
-if curl -fsSL --proto =https -o "$N/SHA256SUMS" "$URL/archivos/SHA256SUMS" 2>/dev/null \
+if bajar -o "$N/SHA256SUMS" "$URL/archivos/SHA256SUMS" 2>/dev/null \
    && ! cmp -s "$N/SHA256SUMS" "$C/SHA256SUMS" && ! cmp -s "$N/SHA256SUMS" "$P/SHA256SUMS" \
-   && { curl -fsSL --proto =https -o "$N/SHA256SUMS.firma" "$URL/archivos/SHA256SUMS.firma" 2>/dev/null \
+   && { bajar -o "$N/SHA256SUMS.firma" "$URL/archivos/SHA256SUMS.firma" 2>/dev/null \
         && "$PY" "$R/nint_codigo_firmado.py" verificar "$N/SHA256SUMS" "$N/SHA256SUMS.firma" --estado "$N/.serie" >/dev/null \
         || { log "lista de huellas sin firma válida: el código no se actualiza"; false; }; }; then
   # Los módulos nuevos del nodo (nint_*.py) que publique la red también se bajan, con su huella, y el resumen
@@ -74,7 +76,7 @@ if curl -fsSL --proto =https -o "$N/SHA256SUMS" "$URL/archivos/SHA256SUMS" 2>/de
   for f in $FICHEROS; do
     # Un fichero de la app que la red aún no publica (no está en la lista FIRMADA) se queda como vino en la app.
     awk -v f="$f" '$2==f {s=1} END {exit !s}' "$N/SHA256SUMS" || continue
-    curl -fsSL --proto =https -o "$N/$f" "$URL/archivos/$f" 2>/dev/null || { ok=0; break; }
+    bajar -o "$N/$f" "$URL/archivos/$f" 2>/dev/null || { ok=0; break; }
     e="$(awk -v f="$f" '$2==f {print $1}' "$N/SHA256SUMS")"; r="$(shasum -a 256 "$N/$f" | awk '{print $1}')"
     [ -n "$e" ] && [ "$e" = "$r" ] || { ok=0; log "huella distinta en $f: no se actualiza"; break; }
   done
@@ -118,7 +120,8 @@ if [ -f "$DATA/datos/trasladado.json" ]; then log "este nodo funciona ahora en o
 ML="$DATA/datos/motor.log"
 if [ -f "$ML" ] && [ "$(wc -c < "$ML")" -gt 20000000 ]; then tail -c 1000000 "$ML" > "$ML.1"; : > "$ML"; fi
 
-# 2. Motor: si no responde, se relanza; modelo de la red descargado si falta.
+# 2. Motor: si no responde, se relanza. Aquí solo se baja un modelo si no hay ninguno; los demás que falten los baja
+# nint_nodo.py mientras trabaja con los que hay (antes la ronda esperaba a todos, a veces horas sin trabajar).
 # (Variante llama.cpp: no hay Ollama; nint_nodo.py arranca llama-server y baja el modelo él mismo.)
 if [ -f "$R/motor_local" ]; then :
 elif ! curl -fsS "$OL/api/version" >/dev/null 2>&1; then
@@ -127,9 +130,13 @@ elif ! curl -fsS "$OL/api/version" >/dev/null 2>&1; then
     || launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/org.nint.motor.plist" 2>/dev/null || (nohup "$R/motor/ollama" serve >> "$DATA/datos/motor.log" 2>&1 &)
   for _ in $(seq 1 30); do curl -fsS "$OL/api/version" >/dev/null 2>&1 && break; sleep 2; done
 fi
-[ -f "$R/motor_local" ] || for m in $("$PY" -c 'import json,sys; g=round(int(sys.argv[2])/1024**3); [print(x["nombre"]) for x in json.load(open(sys.argv[1]))["modelos"] if g >= float(x.get("min_ram_gb") or 0)]' "$C/modelos.json" "$(sysctl -n hw.memsize)"); do
-  "$R/motor/ollama" show "$m" >/dev/null 2>&1 || { log "descargando el modelo $m"; "$R/motor/ollama" pull "$m" >/dev/null 2>&1 || log "no se pudo descargar $m"; }
-done
+if [ ! -f "$R/motor_local" ]; then
+  MODELOS="$("$PY" -c 'import json,sys; g=round(int(sys.argv[2])/1024**3); [print(x["nombre"]) for x in json.load(open(sys.argv[1]))["modelos"] if g >= float(x.get("min_ram_gb") or 0)]' "$C/modelos.json" "$(sysctl -n hw.memsize)")"
+  HAY=""; for m in $MODELOS; do "$R/motor/ollama" show "$m" >/dev/null 2>&1 && { HAY=1; break; }; done
+  [ -n "$HAY" ] || for m in $MODELOS; do
+    log "descargando el modelo $m"; "$R/motor/ollama" pull "$m" >/dev/null 2>&1 && break; log "no se pudo descargar $m"
+  done
+fi
 
 # 3. Trabajo del nodo (NINT_SOLO_BAJAR=1: prueba sin subir nada a la red).
 cd "$DATA"

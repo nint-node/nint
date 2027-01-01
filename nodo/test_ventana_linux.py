@@ -61,3 +61,14 @@ def test_menu(tmp_path, monkeypatch):
     assert "nint_ventana_linux.py" in txt and "Icon=" in txt and (tmp_path / "datos" / "icono-nint.png").exists()
     L.quitar_menu()
     assert not (tmp_path / "xdg" / "applications" / "nint.desktop").exists()
+
+
+def test_descargando_solo_si_no_puede_trabajar(tmp_path, monkeypatch):
+    L = cargar(tmp_path, monkeypatch)
+    (tmp_path / "datos/clave.pem").write_text("x"); L.poner_estado(clave="k")
+    monkeypatch.setattr(L, "_ciclo_en_marcha", lambda: True); monkeypatch.setattr(L, "_bateria", lambda: (False, None))
+    for marca, fase in (({"modelo": "m", "espera": True}, "downloading"), ({"modelo": "m", "espera": False}, "working"), (None, "working")):
+        f = tmp_path / "datos/bajando.json"
+        f.write_text(json.dumps(marca)) if marca else f.unlink()
+        L._cache["t"] = 0
+        assert L.leer_estado()["fase"] == fase

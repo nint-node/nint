@@ -230,7 +230,8 @@ P
 elif command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
   U="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"; mkdir -p "$U"
   printf '[Unit]\nDescription=Nodo NINT\n[Service]\nType=oneshot\nNice=10\nIOSchedulingClass=idle\nExecStart=/bin/bash %s/ciclo-nodo.sh\n' "$DIR" > "$U/nint-nodo-red.service"
-  printf '[Unit]\nDescription=Nodo NINT cada 20 minutos\n[Timer]\nOnBootSec=2min\nOnUnitActiveSec=20min\nPersistent=true\n[Install]\nWantedBy=timers.target\n' > "$U/nint-nodo-red.timer"
+  # Sin «Persistent=true»: con él, si la sesión se abre más de 2 min después de encender, systemd no lanza ninguna ronda.
+  printf '[Unit]\nDescription=Nodo NINT cada 20 minutos\n[Timer]\nOnBootSec=2min\nOnUnitActiveSec=20min\n[Install]\nWantedBy=timers.target\n' > "$U/nint-nodo-red.timer"
   systemctl --user daemon-reload && systemctl --user enable --now nint-nodo-red.timer
   # Que trabaje también tras reiniciar sin iniciar sesión (en un escritorio normal no pide contraseña).
   loginctl enable-linger "$(id -un)" 2>/dev/null || true
