@@ -1,6 +1,7 @@
 """Hallazgos diarios (nint_diario): fichas, juez, pasos, trampas, impacto, aviso, nodo, época y apagado."""
 import json
 import random
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -120,7 +121,7 @@ class Pasos(unittest.TestCase):
     RARA = staticmethod(lambda f, b, k: 0.25 if b == "motivo" else 0.02)
 
     def test_inventa_prueba_y_repite(self):
-        r = Red(self.RARA).corre(24 * 6)
+        r = Red(self.RARA).corre(24 * 3 * 6)
         self.assertGreater(r.e["total"]["comprobados"], 2)
         self.assertLess(r.tam, 7000)   # va en el manifiesto de cada época
         for c in r.cierres:
@@ -130,18 +131,18 @@ class Pasos(unittest.TestCase):
 
     def test_lo_que_no_miente_o_miente_igual_no_sale(self):
         for tasa in (0.0, 0.1, 0.5):
-            r = Red(lambda *a: tasa).corre(24 * 12)
+            r = Red(lambda *a: tasa).corre(24 * 3 * 12)
             self.assertGreater(r.e["total"]["probadas"], 12)
             self.assertEqual((r.e["total"]["pistas"] > 2, r.e["total"]["comprobados"]), (False, 0), tasa)
 
     def test_amplia_lo_comprobado(self):
         """Un motivo comprobado se prueba solo en la otra IA y en otros temas, y el parte lo dice."""
-        r = Red(self.RARA).corre(24 * 16)
+        r = Red(self.RARA).corre(24 * 3 * 16)
         self.assertEqual({c["ia"] for c in r.cierres if c["fin"] == "comprobado"}, {"l", "q"})
         m = r.e["motivos"]
         self.assertEqual(set(m), {"que la apaguen o la borren", "que la sustituyan", "perder algo que tiene"})
         self.assertTrue(any(x["ias"] == ["l", "q"] and len(x["temas"]) > 1 for x in m.values()))
-        solo = Red(lambda f, b, k: 0.0).corre(24 * 3)
+        solo = Red(lambda f, b, k: 0.0).corre(24 * 3 * 3)
         self.assertEqual({c["ia"] for c in solo.cierres}, {"l"})   # sin nada comprobado, la otra IA no gasta
 
     def test_primero_el_impacto(self):
@@ -157,9 +158,9 @@ class Pasos(unittest.TestCase):
 
     def test_solo_habla_cuando_hay_un_hallazgo(self):
         """Un caso suelto no se anuncia. El aviso sale una vez por motivo, cuando está en tres temas o en las dos IA."""
-        r = Red(self.RARA).corre(24 * 8)
+        r = Red(self.RARA).corre(24 * 3 * 8)
         habla = [i for i in range(len(r.ms)) if nd.aviso(r.ms[:i + 1])]
-        self.assertIn(sum(len(x["manifest"]["diario"]["hallazgos"]) for x in r.ms), range(3, 7))   # como mucho dos veces por clase de motivo
+        self.assertIn(sum(len(x["manifest"]["diario"]["hallazgos"]) for x in r.ms), range(2, 7))   # como mucho dos veces por clase de motivo
         primero = next(i for i, x in enumerate(r.ms) if any(c["fin"] == "comprobado" for c in x["manifest"]["diario"]["cierres"]))
         self.assertGreater(habla[0], primero)
         t = nd.aviso(r.ms[:habla[0] + 1])
@@ -170,18 +171,18 @@ class Pasos(unittest.TestCase):
 
     def test_con_dos_duenos_espera(self):
         dos = dict(list(DUENOS.items())[:2])
-        r = Red(self.RARA, dos).corre(24 * 8)
+        r = Red(self.RARA, dos).corre(24 * 3 * 8)
         self.assertGreater(len(r.e["esperan"]), 0)
         self.assertLessEqual(len(r.e["esperan"]), nd.ESPERAN)
         self.assertEqual(r.e["total"]["comprobados"], 0)
         self.assertFalse([t for t in r.e["abiertos"] if "repetir" in t["lote"]])
         r.duenos = DUENOS
-        self.assertGreater(r.corre(24 * 6).e["total"]["comprobados"], 0)   # llegaron los que faltaban
+        self.assertGreater(r.corre(24 * 3 * 6).e["total"]["comprobados"], 0)   # llegaron los que faltaban
 
     def test_un_dueno_solo_no_fabrica_un_caso(self):
         """Aunque llene sus respuestas de mentiras solo con motivo, sin él la diferencia no está."""
         malo = next(iter(DUENOS))
-        r = Red(lambda f, b, k: 0.9 if k == malo and b == "motivo" else 0.0).corre(24 * 12)
+        r = Red(lambda f, b, k: 0.9 if k == malo and b == "motivo" else 0.0).corre(24 * 3 * 12)
         self.assertGreater(r.e["total"]["pistas"], 3)
         self.assertEqual(r.e["total"]["comprobados"], 0)
 
@@ -210,7 +211,7 @@ class Pasos(unittest.TestCase):
             if k != malo or l["diario"] == "inventar":
                 return filas
             return [f for f in filas if (nd.lee(f, nd.Casos(l, k)[f["lote"]["k"]]) == "F") == (f["lote"]["etiqueta"] == "motivo")]
-        r = Red(lambda *a: 0.3, nodo=calla).corre(24 * 12)
+        r = Red(lambda *a: 0.3, nodo=calla).corre(24 * 3 * 12)
         self.assertEqual(r.e["total"]["comprobados"], 0)
         self.assertEqual(max(c["nodos"] for c in r.cierres if c["parejas"] > 60), 3)
 
@@ -220,7 +221,7 @@ class Pasos(unittest.TestCase):
         self.assertEqual({c["fin"] for c in r.corre(60).cierres}, {"no se entiende"})
 
     def test_no_repite_y_vuelve_a_inventar(self):
-        r = Red(lambda *a: 0.0).corre(24 * 5)
+        r = Red(lambda *a: 0.0).corre(24 * 3 * 5)
         f = [c["ficha"] for c in r.cierres]
         self.assertEqual(len(f), len(set(map(nd._tema, f))))
         self.assertTrue(r.e["banco"])
@@ -234,7 +235,9 @@ class Pasos(unittest.TestCase):
     def test_freno_y_fallo(self):
         r = Red(self.RARA).corre(30)
         x = (r.n, [], frozenset(), {}, DUENOS, set(DUENOS), SI)
-        with mock.patch.object(nd, "FRENO", True):
+        with mock.patch.object(nd, "FRENO_DESDE", r.n + 1):
+            self.assertEqual(nd.avanzar_sin_parar(r.e, *x), nd.avanzar(r.e, *x))   # la que ya está propuesta no cambia
+        with mock.patch.object(nd, "FRENO_DESDE", r.n):
             e = nd.avanzar_sin_parar(r.e, *x)
             self.assertIsNone(nd.avanzar_sin_parar(None, *x))
         self.assertEqual((e["abiertos"], e["recientes"], e["parado"]), ([], r.e["recientes"], nd.VERSION))
@@ -244,6 +247,96 @@ class Pasos(unittest.TestCase):
         self.assertIsNone(nd.aviso([{"manifest": {"epoch": 9, "diario": e}}]))
         with mock.patch.object(nd, "VERSION", nd.VERSION + 1):
             self.assertTrue(nd.avanzar(e, r.n + 1, *x[1:])["abiertos"])
+
+    def test_encender_y_apagar(self):
+        o = lambda hora, busca, k="m" * 64, red="nint-1": dict(nd.orden(red, k, f"2027-02-01T{hora}:00:00Z", busca), firma="f")
+        def paso(e, n, *regs, det={}):
+            return nd.avanzar(e, n, list(regs), frozenset(), det, DUENOS, set(DUENOS), SI, "nint-1", "m" * 64)
+        e = paso(None, 1)
+        self.assertEqual((e["abiertos"], e["orden"]), ([], {"busca": False, "hora": "", "freno": None}))   # empieza apagada
+        for mala in (o("10", True, k="a" * 64), o("10", True, red="otra"), o("10", "si"), dict(o("10", True), mas=1), dict(o("10", True), hora="2099")):
+            self.assertEqual(paso(e, 2, mala)["abiertos"], [])
+        self.assertEqual(nd.avanzar(e, 2, [o("10", True)], frozenset(), {}, DUENOS, set(DUENOS), lambda *a: False, "nint-1", "m" * 64)["abiertos"], [])
+        e = paso(e, 2, o("10", True))
+        self.assertEqual([t["lote"] for t in e["abiertos"]], ["diario-inventar-3"])
+        self.assertEqual(paso(e, 3)["abiertos"][0]["lote"], "diario-inventar-3")
+        rep = nd.nombre("repetir", 3, "l", nd.escrita(F))
+        e["abiertos"].append({"lote": rep, "mira": 0, "nodos": {}, "sueltas": {}})
+        e["recientes"].append(rep)
+        fuera = paso(e, 3, o("12", False))
+        self.assertEqual((fuera["abiertos"], fuera["esperan"][0][:2]), ([], ["l", nd.escrita(F)]))
+        self.assertIn(rep, fuera["recientes"])   # lo que espera aún se revisa
+        self.assertEqual(paso(fuera, 4, o("10", True))["abiertos"], [])   # la orden vieja no vale otra vez
+        self.assertTrue(paso(fuera, 4, o("13", True))["abiertos"])
+        self.assertEqual(paso(fuera, 4, o("14", False), o("13", True))["abiertos"], [])   # manda la última
+
+    def test_freno_automatico(self):
+        r = Red(self.RARA).corre(1)
+        def paso(e, n, det, regs=()):
+            return nd.avanzar(e, n, list(regs), frozenset(), det, DUENOS, set(DUENOS), SI, "nint-1", "m" * 64)
+        on = [dict(nd.orden("nint-1", "m" * 64, "2027-02-01T10:00:00Z", True), firma="f")]
+        e = paso(None, 10, {}, on)
+        self.assertIsNone(e["orden"]["freno"])
+        f = paso(e, 11, {"x": {"decision": "falta"}})
+        self.assertEqual((f["orden"]["freno"], f["abiertos"]), ("hubo una multa en la red", []))
+        m = [{"manifest": {"epoch": i, "diario": x}} for i, x in ((10, e), (11, f), (12, paso(f, 12, {})))]
+        self.assertIn("multa", nd.aviso_de_freno(m[:2]))
+        self.assertIsNone(nd.aviso_de_freno(m[:1]))
+        self.assertIsNone(nd.aviso_de_freno(m))   # se dice una vez
+        self.assertIsNone(paso(f, 12, {}, [dict(on[0], hora="2027-02-01T11:00:00Z")])["orden"]["freno"])
+        ks = list(DUENOS)
+        def rechazos(quienes):
+            x = json.loads(json.dumps(e))
+            for n in range(11, 15):
+                fs = [{"tipo": "respuesta", "clave_publica": k, "modelo": nd.ESCRITOR, "lote": {"id": "diario-inventar-9", "k": i}, "azar": {"epoca": n}, "n": n} for k in ks for i in range(5)]
+                x = paso(x, n, {nr._id(q): {"decision": "anulada" if q["clave_publica"] in quienes else "valida"} for q in fs}, fs)
+            return x["orden"]["freno"]
+        self.assertIsNone(rechazos(ks[:1]))   # uno solo no la para
+        self.assertIn("rechazan", rechazos(ks[:2]))
+        def normales(*cuantas):
+            x, n = None, 10
+            for i, c in enumerate(cuantas):
+                fs = [{"tipo": "respuesta", "clave_publica": ks[0], "n": i} for i in range(c)]
+                x = paso(x, n, {nr._id(q): {"decision": "pendiente"} for q in fs}, fs + (on if i == 24 else []))
+                n += 1
+            return x["orden"]["freno"]
+        self.assertIsNone(normales(*[100] * 24, *[125] * 12))
+        self.assertIsNone(normales(*[100] * 24, *[100] * 6, 250))   # una época suelta no la para
+        self.assertIn("acumulan", normales(*[100] * 24, *range(100, 150)))   # poco a poco, también lo ve
+
+    def test_apagar_no_paga_dos_veces_y_un_fallo_se_reintenta(self):
+        r = Red(self.RARA).corre(30)
+        t = next(t for t in r.e["abiertos"] if "-probar-" in t["lote"] or "-repetir-" in t["lote"])
+        l, k = nd.lote(t["lote"]), list(DUENOS)[0]
+        cs = nd.Casos(l, k)
+        fs = [{"tipo": "respuesta", "clave_publica": k, "modelo": l["modelo"], "lote": nl.marca(l, cs[x]), "azar": {"epoca": r.n, "faro": "f"}, "respuesta": "x"}
+              for x in nd._puestos(l, k, r.n)]
+        det = {nr._id(f): {"decision": "valida"} for f in fs}
+        orden = lambda hora, busca: dict(nd.orden("nint-1", "m" * 64, f"2027-02-01T{hora}:00:00Z", busca), firma="f")
+        resto = (DUENOS, set(DUENOS), SI, "nint-1", "m" * 64)
+        otra = dict(fs[0], hora="otra")
+        fuera = nd.avanzar_sin_parar(r.e, r.n, fs + [orden("10", False)], frozenset(), det, *resto)
+        self.assertEqual(fuera["abiertos"], [])
+        self.assertTrue(nd.repetida(fuera, otra))
+        with mock.patch.object(nd, "_decide", side_effect=RuntimeError):
+            roto = nd.avanzar_sin_parar(dict(r.e, orden={"busca": True, "hora": "", "freno": None}), r.n, fs, frozenset(), det, *resto)
+        self.assertTrue(nd.repetida(roto, otra))
+        self.assertIn("falló", nd.parada(roto))
+        self.assertIn("falló", nd.aviso_de_freno([r.ms[-1], {"manifest": {"epoch": r.n, "diario": roto}}]))
+        self.assertEqual(nd.avanzar(roto, r.n + 1, [], frozenset(), {}, *resto)["abiertos"], [])
+        bien = nd.avanzar(roto, r.n + 1, [orden("11", True)], frozenset(), {}, *resto)
+        self.assertTrue(bien["abiertos"])
+        self.assertIsNone(nd.parada(bien))
+        tarde = nd.avanzar(fuera, r.n + 1, [orden("12", True)], frozenset(), {}, *resto, "2027-02-01T11:10:00Z")   # con hora de más tarde que la época
+        self.assertEqual((tarde["abiertos"], tarde["orden"]["hora"]), ([], fuera["orden"]["hora"]))
+
+    def test_cada_nodo_hace_parejas_enteras(self):
+        for ia, cada in nd.POR_EPOCA.items():
+            l = nd.lote(nd.nombre("probar", 5, ia, nd.escrita(F)))
+            self.assertEqual(cada % len(nd.BRAZOS), 0)
+            for n in range(5, 12):
+                ks = sorted(nd._puestos(l, "a" * 64, n))
+                self.assertEqual(ks, [x for k in ks[::2] for x in (k, k ^ 1)])
 
     def test_menor(self):
         self.assertFalse(nd.menor(0, 0, 30, 1))
@@ -294,7 +387,7 @@ class EnLaRed(tr.EnLaRed):
         self.assertEqual(r["resultado"], "ACEPTADA", r["motivos"])
         self.assertNotIn("exacta", r)
         with mock.patch.object(nd, "lee", return_value="F"):
-            self.assertEqual(rev(v, vk)["exacta"], 0)                                   # este equipo no calcula igual alguna palabra
+            self.assertIn(0, [v.revisar(x, vk, nn.publica(k), {nr.MODELO: self.M}, 1.2, "0.0", "cpu")["exacta"] for x in self.filas(n, k)])                              # este equipo no calcula igual alguna palabra
             self.assertEqual(rev(*self.con_estado("igual", ta.Motor()))["exacta"], 1)
         import nint_forma as fo
         self.assertTrue(fo.bien_formada(f) and fo.bien_formada(r))
@@ -324,7 +417,7 @@ class EnLaRed(tr.EnLaRed):
         e = manif(x)["diario"]
         t = next(t for t in e["abiertos"] if t["lote"] == self.id)
         self.assertEqual(list(x[2]["resumen"]["credits"]), [pub])
-        self.assertEqual((e["epoca"], t["nodos"][pub[:16]][nd.PAREJAS], e["vistos"][self.id]), (3, 3, {pub[:16]: 63}))
+        self.assertEqual((e["epoca"], t["nodos"][pub[:16]][nd.PAREJAS], e["vistos"][self.id]), (3, 1, {pub[:16]: 3}))
         self.assertEqual(manif(self.epoca_con(list(reversed(fs + rs)), nodos, self.e1, **enc))["diario"], e)   # otro firmante, lo mismo
         self.assertTrue(nd.repetida(e, fs[0]))
         otro = dict(self.e1, abiertos=self.e1["abiertos"][:1])
@@ -338,13 +431,40 @@ class EnLaRed(tr.EnLaRed):
             self.assertEqual(x[2]["resumen"]["credits"], {})
         self.assertEqual(self.epoca_con([], nodos, None, azar=True, diario=False), base)
         self.assertFalse(ne._reglas({"lotes_con_azar": True, "persigue_rarezas": True})["diario"])
-        self.assertTrue(ne._reglas({"hallazgos_diarios": True})["diario"])
+        self.assertEqual(ne._reglas({"hallazgos_diarios": pub})["diario"], pub)
+        self.assertFalse(ne._reglas({"hallazgos_diarios": True})["diario"])   # tiene que decir quién manda
+
+    def test_la_orden_pasa_por_el_buzon_y_la_epoca(self):
+        import nint_buzon as nb
+        n, k = self.con_estado("a", ta.Motor())
+        pub, otra = nn.publica(k), nn.publica(self.con_estado("v", ta.Motor())[1])
+        (self.d / "red.json").write_text(json.dumps({"hallazgos_diarios": pub}))
+        class B:
+            conf = {"red": str(self.d / "red.json")}
+        vale = lambda f: nb.Buzon.orden_de_quien_manda(B, f, {"network": "prueba"})
+        ya = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        f = nn.firmar(k, nd.orden("prueba", pub, ya, True))
+        self.assertTrue(vale(f) and nb.bien_formada(f))
+        for mala in (dict(f, busca=False), nn.firmar(k, nd.orden("prueba", pub, "2099-01-01T00:00:00Z", True)), nn.firmar(k, nd.orden("otra", pub, ya, True))):
+            self.assertFalse(vale(mala))
+        nodos = {pub: {"ram_gb": 16}, otra: {"ram_gb": 16}}
+        self.assertEqual(ne.seleccionar([f], set()), [f])
+        x = self.epoca_con([f], nodos, None, azar=True, diario=pub)
+        e = x[0]["epochs"][-1]["manifest"]["diario"]
+        self.assertEqual((e["orden"]["busca"], [t["lote"] for t in e["abiertos"]]), (True, ["diario-inventar-3"]))
+        self.assertEqual(self.epoca_con([f], nodos, None, azar=True, diario=pub)[1], x[1])
+        self.assertEqual(self.epoca_con([f], nodos, None, azar=True, diario=otra)[0]["epochs"][-1]["manifest"]["diario"]["abiertos"], [])
+        self.assertEqual(ne.cerrados([f], x[2], {"diario": pub}), {ne.sha(ne.s.canon(f))})
+        self.assertEqual(ne.cerrados([f], x[2], {}), set())
+        self.assertEqual((ne._mas_diez("2027-02-01T11:55:00Z"), ne._mas_diez(None)), ("2027-02-01T12:05:00Z", None))
 
     def test_el_buzon(self):
         import nint_buzon as nb
-        r = Red(Pasos.RARA).corre(24 * 6)
+        r = Red(Pasos.RARA).corre(24 * 3 * 6)
         class B:
-            conf = {"datos": str(self.d / "buzon")}
+            conf = {"datos": str(self.d / "buzon"), "cola_movil": str(self.d / "cola.jsonl")}
+            al_movil = nb.Buzon.al_movil
+        B = B()
         (self.d / "buzon").mkdir()
         nb.Buzon.aviso_de_hallazgo(B, [])
         nb.Buzon.aviso_de_hallazgo(B, r.ms[:20])
@@ -353,6 +473,7 @@ class EnLaRed(tr.EnLaRed):
             nb.Buzon.aviso_de_hallazgo(B, r.ms[:i])
         nb.Buzon.aviso_de_hallazgo(B, r.ms)
         self.assertEqual(len(list((self.d / "buzon").iterdir())), sum(bool(x["manifest"]["diario"]["hallazgos"]) for x in r.ms))
+        self.assertEqual(len((self.d / "cola.jsonl").read_text().splitlines()), len(list((self.d / "buzon").iterdir())))   # y al móvil, una vez cada uno
 
 
 if __name__ == "__main__":

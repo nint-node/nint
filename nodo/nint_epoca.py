@@ -88,7 +88,7 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
               pago_entrena: dict | None = None, sin_repetir: bool = False, pago_lotes: bool = False,
               ultima_revision: bool = False, lote_no_conocido: bool = False, partido_aparte: bool = False,
               multa_dos_duenos: bool = False, improbable_cruzado: bool = False, confianza: bool = False,
-              azar: bool = False, rarezas: bool = False, diario: bool = False):
+              azar: bool = False, rarezas: bool = False, diario: str | bool = False):
     """Determinista: mismos registros, época anterior y sorteo -> mismo export y checkpoint.
     sorteo = {"secreto": hex revelado, "compromiso_siguiente": H(secreto siguiente), "vdf": {T, salida, prueba}}
     (None solo para las épocas de prueba antiguas, con faro predecible).
@@ -125,7 +125,8 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
     vienen de un nodo que sabe repetir el sorteo.
     rarezas (red.json "persigue_rarezas", 28 dic; necesita "lotes_con_azar" y "pago_lotes"): la red decide sola qué repetir de lo
     raro que vieron los nodos y con qué compararlo (nint_rarezas). Su estado va en el manifiesto; apagado, no aparece.
-    diario (red.json "hallazgos_diarios", 1 ene; necesita lo mismo): la red inventa situaciones, las prueba y las repite sola (nint_diario).
+    diario (red.json "hallazgos_diarios", 1 ene; necesita lo mismo): la red inventa situaciones, las prueba y las repite sola (nint_diario). Es la
+        clave pública de quien la enciende y la apaga con una orden firmada; True (solo pruebas), siempre encendida.
     pago_lotes (red.json "pago_lotes"): las respuestas a lotes dirigidos (nint_lotes.py) se pagan como una prueba, pero
     solo cuando otro nodo las verifica (siempre van a la muestra), y nunca se multan ni van a escalada."""
     retencion = retencion or {}
@@ -167,7 +168,7 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
                 mods.setdefault(m["nombre"], m)
     gen, con_azar = None, frozenset()   # con_azar: respuestas de lotes con azar que entran en esta época
     rarezas = rarezas and azar and pago_lotes and generador
-    diario = diario and azar and pago_lotes and generador
+    diario = azar and pago_lotes and generador and diario
     persigue = _rarezas_previas(epocas_prev) if rarezas else {}   # época -> estado de nint_rarezas con el que se respondió en ella
     prueba = _rarezas_previas(epocas_prev, "diario") if diario else {}   # igual, de nint_diario
     if generador:   # pruebas del generador de la época, no casos fijos (nint_generador.py)
@@ -307,7 +308,8 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
         previo = next((x["manifest"]["diario"] for x in reversed(epocas_prev) if "diario" in x["manifest"]), None)
         if previo is not None or {*nd.IAS.values(), nd.ESCRITOR} <= set(mods):
             cobraron = {k for x in resultados_prev for k, c in x.get("credits", {}).items() if int(c) > 0 and k in nodos}
-            sigue = nd.avanzar_sin_parar(previo, n, registros, abiertas, liq["detalle"], s.duenos_de(nodos), cobraron, s.firma_valida)
+            sigue = nd.avanzar_sin_parar(previo, n, registros, abiertas, liq["detalle"], s.duenos_de(nodos), cobraron, s.firma_valida,
+                                         *((red, diario, _mas_diez(cierre_de(emision, hora))) if isinstance(diario, str) else ()))
             extra_ret = {**extra_ret, **({"diario": sigue} if sigue else {})}
     manifest = {"epoch": n, "network": red, "previous": tip_prev, "asset_id": ASSET,
                 "credit_cap": sum(resumen["credits"].values()), "faro": faro,
@@ -869,6 +871,10 @@ def _pago_entrena(red_conf: dict):
     return {"firmante": red_conf.get("entrena_firmante"), "u": int(red_conf.get("u_entrena", 1_400_000))}
 
 
+def _clave(x):
+    return x if isinstance(x, str) and re.fullmatch(r"[0-9a-f]{64}", x) else False
+
+
 def _reglas(red_conf: dict) -> dict:
     """Reglas nuevas que red.json enciende (todas apagadas por defecto)."""
     return {"min_clase": int(red_conf.get("min_clase", 1)), "pago_partido": bool(red_conf.get("pago_partido")),
@@ -880,7 +886,7 @@ def _reglas(red_conf: dict) -> dict:
             "multa_dos_duenos": red_conf.get("multa_dos_duenos") is True,
             "improbable_cruzado": red_conf.get("improbable_cruzado_no_opina") is True,
             "confianza": red_conf.get("confianza") is True, "azar": red_conf.get("lotes_con_azar") is True,
-            "rarezas": red_conf.get("persigue_rarezas") is True, "diario": red_conf.get("hallazgos_diarios") is True}
+            "rarezas": red_conf.get("persigue_rarezas") is True, "diario": _clave(red_conf.get("hallazgos_diarios"))}
 
 
 def cierre_de(params: dict | None, hora) -> str | None:
@@ -891,6 +897,12 @@ def cierre_de(params: dict | None, hora) -> str | None:
         return None
     t0 = dt.datetime.fromisoformat(params["arranque"].replace("Z", "+00:00"))
     return (t0 + dt.timedelta(hours=hora + 1)).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _mas_diez(hora: str | None) -> str | None:
+    import datetime as dt
+    f = "%Y-%m-%dT%H:%M:%SZ"
+    return hora and (dt.datetime.strptime(hora, f) + dt.timedelta(minutes=10)).strftime(f)
 
 
 def hora_actual(params: dict) -> int:
@@ -973,6 +985,8 @@ def cerrados(registros: list, liq: dict, reglas: dict | None = None) -> set:
            or (r.get("tipo") == "verificacion" and r.get("respuesta_sha256") not in pend)}
     if reglas.get("pago_entrena"):   # se paga una vez
         ids |= {sha(s.canon(r)) for r in registros if r.get("tipo") == "entrenamiento_rsi"}
+    if reglas.get("diario"):   # cada orden de encender o apagar la búsqueda se lee una vez
+        ids |= {sha(s.canon(r)) for r in registros if r.get("tipo") == "orden_diario"}
     if reglas.get("pago_partido") and any(r.get("tipo") in ("prestamo", "asignacion_presta") for r in registros):
         import nint_prestamo as pr
         ids |= pr.papeles_cerrados(registros, pend, lambda r: sha(s.canon(r)))

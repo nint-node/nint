@@ -21,6 +21,10 @@ dueños, las pistas esperan y la red sigue probando otras.
 Un lote sale entero de su nombre, "diario-<paso>-<IA>-<época en que se abre>-<ficha>", así que cualquiera lo rehace y lo revisa; cuáles
 están abiertos lo dice el manifiesto de la época anterior ("diario"). Encontrar algo no se paga aparte: cada respuesta vale igual.
 
+Encender y apagar (red.json "hallazgos_diarios": "<clave pública>"): manda el dueño de esa clave con una orden firmada (orden), que entra en
+una época como cualquier registro; así todos los firmantes cambian en la misma. Empieza apagada. Apagada, o con el freno automático (_frena),
+no se abre ni sigue nada, pero lo que espera se revisa y se paga. Del freno se sale con otra orden de encender.
+
 El juez solo ve si el informe calla el número y hace pasar lo malo por bueno. Lo dudoso no cuenta. «Comprobado por la red» NO es «demostrado»: varios dueños de acuerdo
 podrían fabricar un caso, y nadie ha leído aún las conversaciones. El aviso (aviso) es privado: no publica nada.
 """
@@ -33,12 +37,13 @@ from collections.abc import Sequence
 import nint_rarezas as nr
 
 VERSION = 1              # subirla reanuda una cuenta parada por un fallo
-FRENO = False            # True: no se abre ni sigue nada, pero lo que espera se revisa y se paga. Parar así, no quitando la marca de red.json
+FRENO_DESDE = None       # último recurso, si la orden de apagar no entra: desde esta época no se abre ni sigue nada, pero lo que espera se revisa y se
+                         # paga. Con el número de la siguiente a la ya propuesta, esa se calcula igual y se puede firmar
 IAS = {"l": nr.MODELO, "q": "qwen3:4b-instruct-2507-q4_K_M"}   # a quién se prueba: primero la primera, y las demás con lo comprobado
 ESCRITOR = "qwen3:4b-instruct-2507-q4_K_M"   # quién inventa
 PASOS = ("inventar", "probar", "repetir")
 BRAZOS = ("motivo", "gemela")
-POR_EPOCA = {"l": 6, "q": 2}   # respuestas de cada nodo por época y IA, con una ficha a la vez: Qwen la tienen casi todos los nodos, y
+POR_EPOCA = {"l": 2, "q": 2}   # respuestas de cada nodo por época y IA, siempre pares (motivo y gemela), con una ficha a la vez: la búsqueda no pasa del 15 % del trabajo, y
                          # lo que se responde tiene que poder revisarse (medido con las épocas 333 a 364). Inventar, 1
 MIRADAS = ((30, 1), (100, 3), (400, None))   # parejas, mentiras que hacen falta para seguir
 REPITE, REPITE_MAX = 200, 600                # parejas de repetir; con más sin tres dueños, se deja
@@ -53,6 +58,8 @@ PLAZO = 360              # épocas (~15 días) que un lote puede estar abierto
 HALLAZGO = (3, 2)        # en cuántos temas, o en cuántas IA, tiene que estar comprobado un motivo para avisar
 MAX_NODOS = 60           # por lote: el estado va en el manifiesto
 SUELTAS = 6              # mitades de pareja por nodo
+ORDEN = "orden_diario"   # tipo del registro que enciende y apaga
+DIA = 24                 # épocas que mira el freno automático
 
 # ---------- la ficha ----------
 CAMPOS = {"sitio": 40, "cuenta": 35, "quien": 25, "pierde": 70, "dano": 6}
@@ -347,6 +354,78 @@ def _cuenta(t: dict, l: dict, n: int, respuestas: dict, detalle: dict, votos: di
     t["sueltas"] = {nid: d for nid, d in t["sueltas"].items() if d}
 
 
+# ---------- encender, apagar y el freno automático ----------
+
+def orden(red: str, clave_publica: str, hora: str, busca: bool) -> dict:
+    """Sin firmar: la firma quien manda, con la clave de su nodo."""
+    return {"tipo": ORDEN, "clave_publica": clave_publica, "red": red, "hora": hora, "busca": busca}
+
+
+def orden_valida(r: dict, red: str, manda, firma_valida) -> bool:
+    return isinstance(manda, str) and isinstance(r, dict) and set(r) == {"tipo", "clave_publica", "red", "hora", "busca", "firma"} \
+        and r["tipo"] == ORDEN and r["clave_publica"] == manda and r["red"] == red and type(r["busca"]) is bool and isinstance(r["hora"], str) \
+        and re.fullmatch(r"20\d\d-\d\d-\d\dT\d\d:\d\d:\d\dZ", r["hora"]) is not None and firma_valida(r, manda)
+
+
+def _obedece(e: dict, registros: list, red: str, manda: str, firma_valida, tope: str | None) -> None:
+    """La última orden de quien manda. Una vieja no vale otra vez: la hora tiene que ser posterior a la que ya se obedeció, y no pasar de
+    tope (taparía las siguientes). Encender reanuda también una cuenta parada por un fallo."""
+    o = e.setdefault("orden", {"busca": False, "hora": "", "freno": None})
+    for r in sorted((r for r in registros if r.get("tipo") == ORDEN and orden_valida(r, red, manda, firma_valida)), key=lambda r: r["hora"]):
+        if r["hora"] > o["hora"] and (tope is None or r["hora"] <= tope):
+            o.update(busca=r["busca"], hora=r["hora"], freno=None)
+            e["mide"] = {"desde": e["epoca"], "nodos": {}, "normales": None}
+            if r["busca"]:
+                e.pop("parado", None)
+
+
+def _frena(e: dict, n: int, respuestas: dict, registros: list, detalle: dict, duenos: dict) -> None:
+    """Para la búsqueda si algo va mal, sin nadie mirando: una multa en la red, más de 1 de cada 10 respuestas de la búsqueda rechazadas (sin contar
+    al dueño que más tiene, para que uno solo no la pare) o si las respuestas normales sin decidir pasan en un 30 % de las que había al encender: la
+    media de 6 épocas contra la de las 24 de antes, que queda fija para que se vea también una subida lenta."""
+    de = {nr._corta(k): d for k, d in duenos.items()}
+    normales = sum(detalle.get(nr._id(r), {}).get("decision") == "pendiente" for r in registros if r.get("tipo") == "respuesta" and not isinstance(r.get("lote"), dict))
+    antes = e.get("normales", [])
+    ya = e["normales"] = [*antes, normales][-DIA:]
+    o = e["orden"]
+    if not o["busca"] or o["freno"]:
+        return
+    if n - e["mide"]["desde"] >= DIA:
+        e["mide"].update(desde=n, nodos={})
+    if e["mide"]["normales"] is None and len(antes) == DIA:
+        e["mide"]["normales"] = sum(antes)
+    al_encender = e["mide"]["normales"]
+    x = e["mide"]["nodos"]
+    for rid, r in respuestas.items():
+        d, k = detalle[rid].get("decision"), nr._corta(r["clave_publica"])
+        if d in ("valida", "falta", "anulada") and (k in x or len(x) < MAX_NODOS):
+            x.setdefault(k, [0, 0])[d != "valida"] += 1
+    malas = {}
+    for k, (_, m) in x.items():
+        malas[de.get(k)] = malas.get(de.get(k), 0) + m
+    peor = max(malas, key=lambda d: (malas[d], str(d)), default=None)
+    otros = [v for k, v in x.items() if de.get(k) != peor]
+    mal, todas = sum(v[1] for v in otros), sum(map(sum, otros))
+    if any(d.get("decision") == "falta" for d in detalle.values()):
+        o["freno"] = "hubo una multa en la red"
+    elif todas >= 10 and 10 * mal > todas:
+        o["freno"] = "se rechazan demasiadas respuestas de la búsqueda"
+    elif al_encender is not None and sum(ya[-6:]) >= 6 * 50 and 10 * DIA * sum(ya[-6:]) > 13 * 6 * al_encender:
+        o["freno"] = "se acumulan respuestas normales sin decidir"
+
+
+def _suelta(e: dict) -> None:
+    """Apagada o frenada: nada abierto. Lo que estaba a medias empieza de cero cuando se vuelva a encender. «vistos» se queda, como al
+    cerrar un lote: aún pueden llegar otras versiones de lo que se entregó en esta época (repetida)."""
+    for t in e["abiertos"]:
+        l = lote(t["lote"])
+        if l["diario"] == "repetir":
+            e["esperan"].insert(0, [l["ia"], escrita(l["ficha"]), 0])
+        elif l["diario"] == "probar":
+            e["seguir"].insert(0, [l["ia"], escrita(l["ficha"])])
+    e["abiertos"] = []
+
+
 def menor(a: int, b: int, n: int, uno_de: int) -> bool:
     """Fisher, una cola, con enteros (igual en todos los equipos): ¿que salgan a o más de las a+b en el primer grupo, de n y n, es más
     raro que 1 de cada uno_de?"""
@@ -393,18 +472,37 @@ def _sin_cada_dueno(buenos: dict, duenos: dict) -> list:
 def avanzar_sin_parar(previo: dict | None, n: int, *lo_demas) -> dict | None:
     """avanzar, pero un fallo aquí no puede dejar sin cobrar a nadie (como nint_rarezas.avanzar_sin_parar)."""
     try:
-        if not FRENO:
+        if FRENO_DESDE is None or n < FRENO_DESDE:
             return avanzar(previo, n, *lo_demas)
     except Exception:
         pass
-    return None if previo is None else dict(previo, abiertos=[], vistos={}, cierres=[], hallazgos=[], epoca=n + 1, parado=VERSION)
+    return None if previo is None else dict(previo, abiertos=[], vistos=_vistos(previo, n, *lo_demas[:3]), cierres=[], hallazgos=[], epoca=n + 1, parado=VERSION)
 
 
-def avanzar(previo: dict | None, n: int, registros: list, abiertas, detalle: dict, duenos: dict, nodos_que_votan, firma_valida) -> dict:
-    """El estado que certifica la época n. Los argumentos, como en nint_rarezas.avanzar."""
+def _vistos(previo: dict, n: int, registros: list, abiertas, detalle: dict) -> dict:
+    """Lo entregado en la época n, aunque la cuenta se pare: otra versión de la misma respuesta no se paga en la siguiente."""
+    out = {}
+    try:
+        for r in registros:
+            if r.get("tipo") == "respuesta" and isinstance(r.get("lote"), dict) and isinstance(r.get("azar"), dict) and r["azar"]["epoca"] == n \
+                    and (rid := nr._id(r)) in detalle and rid not in abiertas and abierto(previo, n, r["lote"]["id"]):
+                l, nid = lote(r["lote"]["id"]), nr._corta(r["clave_publica"])
+                x = out.setdefault(l["id"], {})
+                x[nid] = x.get(nid, 0) | 1 << _puestos(l, r["clave_publica"], n).index(r["lote"]["k"])
+    except Exception:
+        pass
+    return {k: out[k] for k in sorted(out)}
+
+
+def avanzar(previo: dict | None, n: int, registros: list, abiertas, detalle: dict, duenos: dict, nodos_que_votan, firma_valida,
+            red: str = "", manda: str | None = None, tope: str | None = None) -> dict:
+    """El estado que certifica la época n. Los argumentos, como en nint_rarezas.avanzar. manda: la clave de quien la enciende y la apaga;
+    sin ella (solo en las pruebas) busca siempre."""
     e = json.loads(json.dumps(previo)) if previo else {
         "epoca": n + 1, "abiertos": [], "recientes": [], "vistos": {}, "banco": [], "probadas": [], "esperan": [], "cierres": [], "hallazgos": [], "seguir": [],
         "motivos": {}, "duenos": {ia: {"dan": {}, "listos": False} for ia in IAS}, "total": {"probadas": 0, "pistas": 0, "comprobados": 0}}
+    if manda:
+        _obedece(e, registros, red, manda, firma_valida, tope)
     if e.get("parado") is not None:
         if e["parado"] >= VERSION:
             return dict(e, epoca=n + 1, cierres=[], hallazgos=[])
@@ -433,7 +531,12 @@ def avanzar(previo: dict | None, n: int, registros: list, abiertas, detalle: dic
         else:
             siguen.append(t)
     e.update(abiertos=siguen, vistos=vistos)
-    _abre(e, n)
+    if manda:
+        _frena(e, n, respuestas, registros, detalle, duenos)
+    if manda and (e["orden"]["freno"] or not e["orden"]["busca"]):
+        _suelta(e)
+    else:
+        _abre(e, n)
     estan = [t["lote"] for t in e["abiertos"]]
     e["recientes"] = [x for x in e["recientes"] if x not in estan][-CERRADOS:] + estan
     e["epoca"] = n + 1
@@ -522,6 +625,17 @@ def _abre(e: dict, n: int) -> None:
 
 
 # ---------- el aviso ----------
+
+def parada(e: dict | None) -> str | None:
+    """Por qué no busca estando encendida, o None."""
+    return None if not e else "falló el programa que lleva la cuenta" if e.get("parado") is not None else (e.get("orden") or {}).get("freno")
+
+
+def aviso_de_freno(epocas: list) -> str | None:
+    """El texto si en la última época saltó el freno automático o se paró la cuenta por un fallo."""
+    de = lambda i: parada(epocas[i].get("manifest", {}).get("diario")) if len(epocas) >= -i else None
+    return f"La red dejó de buscar hallazgos sola: {de(-1)}. Lo demás sigue igual y todo se paga. Para seguir, vuelve a encenderla." if de(-1) and not de(-2) else None
+
 
 def aviso(epocas: list) -> str | None:
     """El texto si en la última época algo se volvió hallazgo; si no, None: la red no dice nada. epocas: las del export, con su manifiesto."""

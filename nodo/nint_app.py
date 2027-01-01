@@ -11,6 +11,7 @@
   dejar-validador           deja de ser validador
   retirar [--cantidad N]    retira la garantía propia (N en unint; sin N, toda); llega a los 7 días
   peticiones                retiradas y peticiones de validador pendientes de entrar en una época
+  busqueda [--voto si|no]   enciende o apaga la búsqueda de hallazgos de la red (solo la clave que manda en ella); sin --voto, cómo está
   vetar --id X              veta una propuesta ya aprobada durante sus 3 días de espera (con 1/3 del peso
                             en contra, la cadena la cancela)
   proponer --tipo T --motivo TEXTO  abre una votación de toda la red (hace falta depósito propio, si no la
@@ -114,7 +115,7 @@ def main():
     ap.add_argument("--config", type=Path, required=True)
     ap.add_argument("--url", required=True)
     ap.add_argument("orden", choices=("fundador", "codigo", "votaciones", "votar", "delegar", "validador",
-                                      "dejar-validador", "retirar", "peticiones", "proponer", "vetar"))
+                                      "dejar-validador", "retirar", "peticiones", "proponer", "vetar", "busqueda"))
     ap.add_argument("--id"); ap.add_argument("--voto", choices=("si", "no")); ap.add_argument("--a", default=None)
     ap.add_argument("--ip"); ap.add_argument("--pub"); ap.add_argument("--pop")
     ap.add_argument("--cantidad", type=int, default=0)
@@ -200,6 +201,19 @@ def main():
             fila = {"tipo": "voto_tesoreria", "id": a.id, "node": mia, "yes": False, "veto": True,
                     "sig": clave.sign(te.mensaje_veto(cid, a.id)).hex()}
             out = json.loads(pedir(url + "/v1/tesoreria", json.dumps(fila).encode()) or b"{}")
+        elif a.orden == "busqueda":
+            if a.voto:
+                import nint_diario as nd
+                from nint_nodo import firmar
+                hora = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                fila = firmar(clave, nd.orden(json.loads(pedir(url + "/v1/red"))["network"], mia, hora, a.voto == "si"))
+                r = json.loads(pedir(url + "/v1/registros", json.dumps(fila).encode()))
+                out["enviada"] = r.get("guardados") == 1
+            x = json.loads(pedir(url + "/v1/generador")).get("diario", {})
+            o, parada = x.get("orden"), x.get("parada")
+            out["ahora"] = "sin instalar" if o is None else "apagada" if not o["busca"] else "frenada" if parada else "encendida"
+            if parada:
+                out["motivo"] = parada
         elif a.orden == "proponer":
             cid = json.loads(pedir(url + "/v1/red"))["chain_id"]
             try:
