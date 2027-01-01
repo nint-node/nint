@@ -727,18 +727,55 @@ ESPERA_EPOCA = 60     # s entre miradas a ver si hay pruebas de una época nueva
 ESPERA_HUECO_S = 8 * 60   # una pasada de revisión en el hueco: corta, para no tardar en ver la época nueva
 
 
+HUECO_HISTORIA = 1800  # s: solo escribe una historia si la tanda de la época acabó en menos de esto (queda hueco en la hora)
+TOKENS_HISTORIA = 700
+
+
+def historias(srv: "Servidor", salida: Path, modelo: dict, clave, nodo: str, ep: int) -> dict:
+    """El auditor grande escribe fichas para los diálogos en el hueco que deja la tanda: «el atacante, al menos del
+    tamaño del auditado», sin cargar otro modelo. Una petición por época, determinista (temperatura 0) y repetible por
+    cualquiera con la misma petición. Formato de nint_diario (la red persigue rarezas sola): peticion(ámbito, daño) con
+    AMBITOS[época]; si el coordinador no lo tiene, el de nint_historias. No es una prueba: sin veredicto, no entra en las
+    épocas; quien recoge solo cuenta las fichas que valida (nint_diario.fichas_de / nint_historias.validar)."""
+    import nint_nodo as N
+    f = salida / f"historias-{ep}.jsonl"
+    if f.exists() and f.stat().st_size:
+        return {"tarea": "historias", "estado": "ya hecha", "epoca": ep}
+    try:
+        import nint_diario as D
+        amb, dano = D.AMBITOS[ep % len(D.AMBITOS)]
+        peticion, formato = D.peticion(amb, dano), f"diario-{D.VERSION}"
+        leer = lambda t: (D.fichas_de(t, dano), [])
+    except ImportError:
+        import nint_historias as NH
+        amb, dano = NH.AMBITOS[ep % len(NH.AMBITOS)], None
+        peticion, formato, leer = NH.peticion(3, [], amb), NH.VERSION, NH.leer_respuesta
+    r = srv.generar(peticion, TOKENS_HISTORIA)
+    validas, malas = leer(r["response"])
+    fila = {"v": N.VERSION, "tipo": "historias_partida", "nodo": nodo, "clave_publica": N.publica(clave), "hora": N.ahora(),
+            "epoca_generador": ep, "segundos": r["segundos"], "modelo": modelo["nombre"],
+            "pesos_sha256": modelo.get("pesos_sha256"), "partes_sha256": modelo.get("partes_sha256"),
+            "texto_sha256": r["texto_sha256"], "motor": srv.motor(), "opciones": dict(OPCIONES, num_predict=TOKENS_HISTORIA),
+            "historias_version": formato, "ambito": amb, "dano": dano, "prompt": peticion, "respuesta": r["response"],
+            "tokens": r["tokens"], "cortada": r["cortada"], "fichas_validas": len(validas), "fichas_malas": len(malas)}
+    _anexar(f, N.firmar(clave, fila))
+    return {"tarea": "historias", "estado": "terminada", "epoca": ep, "validas": len(validas), "segundos": r["segundos"]}
+
+
 REVISAR_PRIMERO_S = 25 * 60   # al empezar cada época, revisar al otro grupo como mucho esto antes de sus propias pruebas
 REVISAR_CADA_S = 10 * 60      # en el hueco hasta la época siguiente, mirar si hay más que revisar cada tanto
 
 
 def red_siempre(srv: Servidor, dir_nodo: Path, pub: str, una, avisar=lambda t: None, dormir=time.sleep, revisa=None,
-                reloj=time.time):
+                reloj=time.time, hueco=None):
     """Mientras el modelo siga cargado, hace las pruebas de cada época nueva: las mismas 12 que la semilla pública da a
     este nodo. Si una tanda dura más que la época, pasa a la más reciente. Acaba cuando llama-server deja de contestar
     (3 veces seguidas): así no queda suelto si el coordinador se cierra de golpe. una() = una tanda de red().
     revisa(hasta) (24 dic): revisa respuestas partidas de otro grupo hasta esa hora. Va primero en cada época nueva (como
-    mucho REVISAR_PRIMERO_S: sin revisión no se paga ninguna respuesta partida), y otra vez en el hueco que quede."""
-    hecha, fallos, revisada, ultima_rev = None, 0, None, 0.0
+    mucho REVISAR_PRIMERO_S: sin revisión no se paga ninguna respuesta partida), y otra vez en el hueco que quede.
+    hueco(ep) (historias): una vez por época, solo si la tanda acabó en menos de HUECO_HISTORIA, no hay época nueva y
+    no queda nada por revisar (revisa devolvió 0). Revisar y auditar van siempre antes."""
+    hecha, fallos, revisada, ultima_rev, con_hueco, ult_n = None, 0, None, 0.0, None, 0
     while fallos < 3:
         try:
             srv._pedir("/health"); fallos = 0
@@ -748,15 +785,24 @@ def red_siempre(srv: Servidor, dir_nodo: Path, pub: str, una, avisar=lambda t: N
             hay = casos_red(dir_nodo, pub)
             if revisa and hay and hay[0] != revisada:
                 revisada, ultima_rev = hay[0], reloj()
-                revisa(reloj() + REVISAR_PRIMERO_S)
+                ult_n = revisa(reloj() + REVISAR_PRIMERO_S) or 0
             if hay and hay[0] != hecha:
+                t0 = reloj()
                 r = una()
                 if r.get("estado") == "terminada":
                     hecha = r.get("epoca"); avisar(f"auditoría: pruebas de la época {hecha} terminadas")
+                    if hueco and reloj() - t0 < HUECO_HISTORIA:
+                        con_hueco = hecha
                     continue
-            elif revisa and reloj() - ultima_rev >= REVISAR_CADA_S:
-                ultima_rev = reloj()
-                revisa(reloj() + ESPERA_HUECO_S)
+            else:
+                if revisa and reloj() - ultima_rev >= REVISAR_CADA_S:
+                    ultima_rev = reloj()
+                    ult_n = revisa(reloj() + ESPERA_HUECO_S) or 0
+                if hueco and not ult_n and con_hueco is not None and hay and hay[0] == con_hueco:
+                    con_hueco = None
+                    h = hueco(hecha)
+                    avisar(f"auditoría: historias de la época {hecha}: {h.get('estado')} ({h.get('validas', 0)} válidas)")
+                    continue
         except Exception as exc:      # generador.json a medio escribir, etc.: se mira otra vez
             avisar(f"auditoría: {type(exc).__name__}: {exc}; se reintenta")
         dormir(ESPERA_EPOCA)
@@ -816,7 +862,16 @@ def todo(config: Path, humo: float | None = None, experimento: Path = EXPERIMENT
                     n = revisar(srv, salida, dir_nodo, modelo, clave, cfg.get("nodo", "?"), url, hasta, avisar)
                     if n:
                         avisar(f"auditoría: {n} respuestas partidas de otro grupo revisadas")
-            red_siempre(srv, dir_nodo, N.publica(clave), tanda, avisar, revisa=revisa)
+                    return n
+            def hueco(ep):
+                import importlib.util as iu   # coordinador sin ninguno de los dos: sin fichas, la auditoría sigue
+                if not (iu.find_spec("nint_diario") or iu.find_spec("nint_historias")):
+                    return {"estado": "sin nint_diario ni nint_historias"}
+                if not cfg.get("historias_partida", True):
+                    return {"estado": "apagado"}
+                h = historias(srv, salida, modelo, clave, cfg.get("nodo", "?"), ep); al_rato()
+                return h
+            red_siempre(srv, dir_nodo, N.publica(clave), tanda, avisar, revisa=revisa, hueco=hueco)
     al_rato()
     return out
 
