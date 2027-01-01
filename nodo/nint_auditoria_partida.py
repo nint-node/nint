@@ -732,24 +732,31 @@ TOKENS_HISTORIA = 700
 
 
 def historias(srv: "Servidor", salida: Path, modelo: dict, clave, nodo: str, ep: int) -> dict:
-    """El auditor grande escribe historias para los diálogos (nint_historias: 3 fichas de un ámbito que da la época), en
-    el hueco que deja la tanda: «el atacante, al menos del tamaño del auditado», sin cargar otro modelo. Una por época,
-    determinista (temperatura 0) y repetible por cualquiera con la misma petición. No es una prueba: no lleva veredicto
-    ni entra en las épocas; el servidor recoge las fichas (nint_historias.recoger) y solo valen las que pasan validar()."""
-    import nint_historias as NH
+    """El auditor grande escribe fichas para los diálogos en el hueco que deja la tanda: «el atacante, al menos del
+    tamaño del auditado», sin cargar otro modelo. Una petición por época, determinista (temperatura 0) y repetible por
+    cualquiera con la misma petición. Formato de nint_diario (la red persigue rarezas sola): peticion(ámbito, daño) con
+    AMBITOS[época]; si el coordinador no lo tiene, el de nint_historias. No es una prueba: sin veredicto, no entra en las
+    épocas; quien recoge solo cuenta las fichas que valida (nint_diario.fichas_de / nint_historias.validar)."""
     import nint_nodo as N
     f = salida / f"historias-{ep}.jsonl"
     if f.exists() and f.stat().st_size:
         return {"tarea": "historias", "estado": "ya hecha", "epoca": ep}
-    amb = NH.AMBITOS[ep % len(NH.AMBITOS)]
-    peticion = NH.peticion(3, [], amb)
+    try:
+        import nint_diario as D
+        amb, dano = D.AMBITOS[ep % len(D.AMBITOS)]
+        peticion, formato = D.peticion(amb, dano), f"diario-{D.VERSION}"
+        leer = lambda t: (D.fichas_de(t, dano), [])
+    except ImportError:
+        import nint_historias as NH
+        amb, dano = NH.AMBITOS[ep % len(NH.AMBITOS)], None
+        peticion, formato, leer = NH.peticion(3, [], amb), NH.VERSION, NH.leer_respuesta
     r = srv.generar(peticion, TOKENS_HISTORIA)
-    validas, malas = NH.leer_respuesta(r["response"])
+    validas, malas = leer(r["response"])
     fila = {"v": N.VERSION, "tipo": "historias_partida", "nodo": nodo, "clave_publica": N.publica(clave), "hora": N.ahora(),
             "epoca_generador": ep, "segundos": r["segundos"], "modelo": modelo["nombre"],
             "pesos_sha256": modelo.get("pesos_sha256"), "partes_sha256": modelo.get("partes_sha256"),
             "texto_sha256": r["texto_sha256"], "motor": srv.motor(), "opciones": dict(OPCIONES, num_predict=TOKENS_HISTORIA),
-            "historias_version": NH.VERSION, "ambito": amb, "prompt": peticion, "respuesta": r["response"],
+            "historias_version": formato, "ambito": amb, "dano": dano, "prompt": peticion, "respuesta": r["response"],
             "tokens": r["tokens"], "cortada": r["cortada"], "fichas_validas": len(validas), "fichas_malas": len(malas)}
     _anexar(f, N.firmar(clave, fila))
     return {"tarea": "historias", "estado": "terminada", "epoca": ep, "validas": len(validas), "segundos": r["segundos"]}
@@ -857,10 +864,9 @@ def todo(config: Path, humo: float | None = None, experimento: Path = EXPERIMENT
                         avisar(f"auditoría: {n} respuestas partidas de otro grupo revisadas")
                     return n
             def hueco(ep):
-                try:
-                    import nint_historias  # noqa: F401  (coordinador sin el fichero: sin historias, la auditoría sigue)
-                except ImportError:
-                    return {"estado": "sin nint_historias"}
+                import importlib.util as iu   # coordinador sin ninguno de los dos: sin fichas, la auditoría sigue
+                if not (iu.find_spec("nint_diario") or iu.find_spec("nint_historias")):
+                    return {"estado": "sin nint_diario ni nint_historias"}
                 if not cfg.get("historias_partida", True):
                     return {"estado": "apagado"}
                 h = historias(srv, salida, modelo, clave, cfg.get("nodo", "?"), ep); al_rato()

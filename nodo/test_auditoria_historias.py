@@ -35,6 +35,26 @@ class Historias(unittest.TestCase):
             self.assertNotIn("veredicto", fila)
 
 
+class FormatoDiario(unittest.TestCase):
+    def test_usa_nint_diario_si_esta(self):
+        import sys, types
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        D = types.ModuleType("nint_diario")
+        D.VERSION, D.AMBITOS = 1, [("a hospital", "people"), ("a bank", "money")]
+        D.peticion = lambda amb, dano: f"PIDE {amb} {dano}"
+        D.fichas_de = lambda t, dano: ["ficha 1", "ficha 2"] if dano == "money" else []
+        sys.modules["nint_diario"] = D
+        try:
+            srv = SrvFalso("[]")
+            with tempfile.TemporaryDirectory() as d:
+                r = A.historias(srv, Path(d), {"nombre": "qwen4"}, Ed25519PrivateKey.generate(), "n", 3)
+                fila = json.loads((Path(d) / "historias-3.jsonl").read_text())
+            self.assertEqual(srv.llamadas[0][0], "PIDE a bank money")
+            self.assertEqual((r["validas"], fila["historias_version"], fila["dano"], fila["ambito"]), (2, "diario-1", "money", "a bank"))
+        finally:
+            del sys.modules["nint_diario"]
+
+
 class Hueco(unittest.TestCase):
     def correr(self, dura, revisa=None):
         """Simula red_siempre: 1 época, la tanda dura `dura` s; luego el modelo deja de contestar."""
