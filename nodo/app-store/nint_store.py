@@ -1003,14 +1003,14 @@ def desactivar_gpu(motivo: str):
 
 
 def probar_gpu():
-    """Una vez por versión: con la tarjeta activa, el primer modelo tiene que contestar. Si no, se apaga
+    """Una vez por versión: con la tarjeta activa, el primer modelo ya bajado tiene que contestar. Si no, se apaga
     la tarjeta y el motor vuelve a arrancar con el procesador."""
     if not gpu_activa() or leer_estado().get("gpu_probada") == VERSION:
         return
-    modelos = lista_modelos()
-    if not modelos:
+    modelo = next((m["nombre"] for m in lista_modelos() if modelo_bajado(m["nombre"])), None)
+    if modelo is None:
         return
-    datos = json.dumps({"model": modelos[0]["nombre"], "prompt": "1+1=", "stream": False,
+    datos = json.dumps({"model": modelo, "prompt": "1+1=", "stream": False,
                         "options": {"num_predict": 1, "temperature": 0}}).encode()
     try:
         req = urllib.request.Request(OL + "/api/generate", data=datos, headers={"Content-Type": "application/json"})
@@ -1149,7 +1149,13 @@ def motor_vivo() -> bool:
         return False
 
 
+def modelo_bajado(nombre: str) -> bool:
+    return subprocess.run([str(OLLAMA), "show", nombre], env=ENV, capture_output=True, creationflags=SIN_VENTANA).returncode == 0
+
+
 def motor():
+    """El motor en marcha y al menos un modelo para trabajar. Los demás que falten los baja nint_nodo mientras trabaja con
+    los que hay (con_modelos): antes la ronda esperaba aquí a todos, y un fallo al bajar uno nuevo la dejaba sin trabajar."""
     if not motor_vivo():
         DATOS.mkdir(parents=True, exist_ok=True)
         if not OLLAMA.exists():
@@ -1171,10 +1177,11 @@ def motor():
                 return motor()                          # una vez más, ya solo con el procesador
             raise Fallo("engine", "el motor no respondió en 90 s (ver motor.log)")
     poner_al_dia_modelos()
-    for m in lista_modelos():
-        r = subprocess.run([str(OLLAMA), "show", m["nombre"]], env=ENV, capture_output=True, creationflags=SIN_VENTANA)
-        if r.returncode == 0:
-            continue
+    modelos = lista_modelos()
+    if not any(modelo_bajado(m["nombre"]) for m in modelos):
+        if not modelos:
+            return
+        m = modelos[0]
         e = leer_estado()
         if not e.get("espera_hecha"):
             # Muchos equipos a la vez (una clase, una empresa) no bajan el modelo todos en el mismo minuto.

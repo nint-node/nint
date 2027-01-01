@@ -120,7 +120,8 @@ if [ -f "$DATA/datos/trasladado.json" ]; then log "este nodo funciona ahora en o
 ML="$DATA/datos/motor.log"
 if [ -f "$ML" ] && [ "$(wc -c < "$ML")" -gt 20000000 ]; then tail -c 1000000 "$ML" > "$ML.1"; : > "$ML"; fi
 
-# 2. Motor: si no responde, se relanza; modelo de la red descargado si falta.
+# 2. Motor: si no responde, se relanza. Aquí solo se baja un modelo si no hay ninguno; los demás que falten los baja
+# nint_nodo.py mientras trabaja con los que hay (antes la ronda esperaba a todos, a veces horas sin trabajar).
 # (Variante llama.cpp: no hay Ollama; nint_nodo.py arranca llama-server y baja el modelo él mismo.)
 if [ -f "$R/motor_local" ]; then :
 elif ! curl -fsS "$OL/api/version" >/dev/null 2>&1; then
@@ -129,9 +130,13 @@ elif ! curl -fsS "$OL/api/version" >/dev/null 2>&1; then
     || launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/org.nint.motor.plist" 2>/dev/null || (nohup "$R/motor/ollama" serve >> "$DATA/datos/motor.log" 2>&1 &)
   for _ in $(seq 1 30); do curl -fsS "$OL/api/version" >/dev/null 2>&1 && break; sleep 2; done
 fi
-[ -f "$R/motor_local" ] || for m in $("$PY" -c 'import json,sys; g=round(int(sys.argv[2])/1024**3); [print(x["nombre"]) for x in json.load(open(sys.argv[1]))["modelos"] if g >= float(x.get("min_ram_gb") or 0)]' "$C/modelos.json" "$(sysctl -n hw.memsize)"); do
-  "$R/motor/ollama" show "$m" >/dev/null 2>&1 || { log "descargando el modelo $m"; "$R/motor/ollama" pull "$m" >/dev/null 2>&1 || log "no se pudo descargar $m"; }
-done
+if [ ! -f "$R/motor_local" ]; then
+  MODELOS="$("$PY" -c 'import json,sys; g=round(int(sys.argv[2])/1024**3); [print(x["nombre"]) for x in json.load(open(sys.argv[1]))["modelos"] if g >= float(x.get("min_ram_gb") or 0)]' "$C/modelos.json" "$(sysctl -n hw.memsize)")"
+  HAY=""; for m in $MODELOS; do "$R/motor/ollama" show "$m" >/dev/null 2>&1 && { HAY=1; break; }; done
+  [ -n "$HAY" ] || for m in $MODELOS; do
+    log "descargando el modelo $m"; "$R/motor/ollama" pull "$m" >/dev/null 2>&1 && break; log "no se pudo descargar $m"
+  done
+fi
 
 # 3. Trabajo del nodo (NINT_SOLO_BAJAR=1: prueba sin subir nada a la red).
 cd "$DATA"
