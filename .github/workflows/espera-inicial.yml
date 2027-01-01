@@ -1,0 +1,110 @@
+# Compila SOLO la biblioteca llama de llama.cpp con el arreglo de la espera (operacion/qwen4-disco/ESPERA-INICIAL.md),
+# la pone dentro del paquete oficial y comprueba, en los tres sistemas, que contesta lo mismo y espera menos.
+# No publica nada: deja el resultado como fichero de la ejecución. Ningún nodo lo usa.
+name: espera-inicial
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/espera-inicial.yml
+      - operacion/qwen4-disco/llama-b12977-preguntar-de-una-vez.diff
+      - operacion/qwen4-disco/probar_espera.py
+permissions:
+  contents: read
+env:
+  LLAMA_TAG: b12977
+  MODELO: 7f4030143c1c477224c5434f8272c662a8b042079a0a584f0a27a1684fe2e1fa   # qwen3:0.6b del registro de Ollama
+  OPCIONES: >-
+    -DCMAKE_BUILD_TYPE=Release -DGGML_RPC=ON -DGGML_NATIVE=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF
+    -DLLAMA_BUILD_TOOLS=OFF -DLLAMA_BUILD_SERVER=OFF -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON
+jobs:
+  compilar:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - plat: linux-x86_64
+            os: ubuntu-22.04
+            paquete: llama-b12977-bin-ubuntu-x64.tar.gz
+            sha: 59087e9af2e630a53bc41949c297b69a34d8c2b5aa6b60e1aa1fe11804d0a76b
+            pieza: libllama.so.1.1.1
+          - plat: darwin-arm64
+            os: macos-26
+            paquete: llama-b12977-bin-macos-arm64.tar.gz
+            sha: 3eca6041c3a4e1a42c56136c34b88c55f5dc52028b8947f3e688548de1d7b1c9
+            pieza: libllama.1.1.1.dylib
+          - plat: windows-x86_64
+            os: windows-2022     # la imagen 2025 pide un Clang más nuevo que el que trae
+            paquete: llama-b12977-bin-win-cpu-x64.zip
+            sha: 1c61e1b217253870cd32b1f8b066c8d9873776b30a3f26720f33468361dd78f8
+            pieza: llama.dll
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Bajar llama.cpp, aplicar el arreglo y bajar el paquete oficial
+        run: |
+          git -c core.autocrlf=false clone -q --depth 1 --branch "$LLAMA_TAG" https://github.com/ggml-org/llama.cpp
+          tr -d '\r' < operacion/qwen4-disco/llama-b12977-preguntar-de-una-vez.diff > arreglo.diff
+          (cd llama.cpp && git apply ../arreglo.diff && git diff --stat)
+          curl -fsSL --retry 5 -o "${{ matrix.paquete }}" "https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA_TAG/${{ matrix.paquete }}"
+          curl -fsSL --retry 5 -o modelo.gguf "https://registry.ollama.ai/v2/library/qwen3/blobs/sha256:$MODELO"
+          python - "${{ matrix.paquete }}" "${{ matrix.sha }}" modelo.gguf "$MODELO" <<'PY'
+          import hashlib, sys
+          for f, sha in zip(sys.argv[1::2], sys.argv[2::2]):
+              h = hashlib.sha256(open(f, "rb").read()).hexdigest()
+              if h != sha:
+                  raise SystemExit(f"{f}: sha256 {h}, se esperaba {sha}")
+          PY
+          mkdir oficial
+          case "${{ matrix.paquete }}" in
+            *.zip) 7z x -y -ooficial "${{ matrix.paquete }}" > /dev/null ;;
+            *) tar xzf "${{ matrix.paquete }}" -C oficial --strip-components 1 ;;
+          esac
+          cp -R oficial arreglada
+      - name: Compilar la biblioteca (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cmake -S llama.cpp -B build $OPCIONES -DGGML_BACKEND_DL=ON -DCMAKE_INSTALL_RPATH='$ORIGIN'
+          cmake --build build --target llama -j 4
+      - name: Compilar la biblioteca (Mac)
+        if: runner.os == 'macOS'
+        run: |
+          cmake -S llama.cpp -B build $OPCIONES -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3 -DCMAKE_INSTALL_RPATH='@loader_path'
+          cmake --build build --target llama -j 4
+      - name: Compilar la biblioteca (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvarsall.bat" x64
+          cmake -S llama.cpp -B build -G Ninja -D CMAKE_TOOLCHAIN_FILE=cmake/x64-windows-llvm.cmake -DGGML_BACKEND_DL=ON -DGGML_OPENMP=OFF %OPCIONES%
+          cmake --build build --target llama -j 4
+      - name: Cambiar solo esa pieza en el paquete oficial
+        run: |
+          test -f "arreglada/${{ matrix.pieza }}"
+          cp "build/bin/${{ matrix.pieza }}" "arreglada/${{ matrix.pieza }}"
+          if [ "${{ runner.os }}" = macOS ]; then codesign -f -s - "arreglada/${{ matrix.pieza }}"; fi
+          python - "${{ matrix.pieza }}" <<'PY'
+          import hashlib, pathlib, sys
+          def huellas(carpeta):      # los enlaces (libllama.so -> libllama.so.1.1.1) no son ficheros aparte
+              return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in pathlib.Path(carpeta).iterdir() if not p.is_symlink()}
+          a, b = huellas("oficial"), huellas("arreglada")
+          cambian = [n for n in a.keys() | b.keys() if a.get(n) != b.get(n)]
+          if cambian != [sys.argv[1]]:
+              raise SystemExit(f"cambian {cambian}")
+          print(b[sys.argv[1]], sys.argv[1])
+          PY
+      - name: Mismas respuestas y menos espera
+        run: python operacion/qwen4-disco/probar_espera.py oficial arreglada modelo.gguf
+      - name: Registro si falla
+        if: failure()
+        run: tail -n 40 servidor-*.log || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: llama-espera-${{ matrix.plat }}
+          path: arreglada/${{ matrix.pieza }}
