@@ -635,7 +635,22 @@ def avanzar_sin_parar(previo: dict | None, n: int, *lo_demas) -> dict | None:
             return avanzar(previo, n, *lo_demas)
     except Exception:
         pass
-    return None if previo is None else dict(previo, abierto=None, epoca=n + 1, vistos={}, parado=VERSION)
+    return None if previo is None else dict(previo, abierto=None, epoca=n + 1, vistos=_vistos(previo, n, *lo_demas[:3]), parado=VERSION)
+
+
+def _vistos(previo: dict, n: int, registros: list, abiertas, detalle: dict) -> dict:
+    """Lo entregado en la época n, aunque la cuenta se pare: otra versión de la misma respuesta no se paga en la siguiente."""
+    out = {}
+    try:
+        l = abierto(previo, n)
+        for r in registros if l else ():
+            if r.get("tipo") == "respuesta" and isinstance(r.get("lote"), dict) and r["lote"].get("id") == l["id"] and isinstance(r.get("azar"), dict) \
+                    and r["azar"]["epoca"] == n and (rid := _id(r)) in detalle and rid not in abiertas:
+                nid = _corta(r["clave_publica"])
+                out[nid] = out.get(nid, 0) | 1 << _puestos(l, r["clave_publica"], n).index(r["lote"]["k"])
+    except Exception:
+        pass
+    return {k: out[k] for k in sorted(out)}
 
 
 def _reanuda(e: dict) -> None:
