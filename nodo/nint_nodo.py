@@ -1647,9 +1647,8 @@ class Nodo:
                                               t["tokens"], lambda: _a_tiempo(plazo))}
         if con_azar and lote_v.get("diario") in ("probar", "repetir") and not motivos:   # lo mismo en nint_diario, de una sola respuesta
             import nint_diario as nd
-            import nint_rarezas as nr
             if nd.lee(fila, nl.caso_de(fila)) == "F":
-                decide = {"exacta": nr.exacta(self.ollama, m["nombre"], _texto(m["plantilla"], fila["prompt"]),
+                decide = {"exacta": nd.exacta(self.ollama, m["nombre"], _texto(m["plantilla"], fila["prompt"]),
                                               az.semilla(fila["azar"]["faro"], lote_v["id"], fila["clave_publica"], fila["lote"]["k"], 0),
                                               fila["tokens"], lambda: _a_tiempo(plazo))}
         disputa = propio_veredicto is not None and propio_veredicto != fila.get("veredicto")
