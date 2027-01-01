@@ -331,9 +331,9 @@ def precargar(d: Path, config: Path, pre: dict, cache: Path, fin: dict, abrir=No
         def seguir():
             if fin["ya"]:
                 raise RuntimeError("apagado")
-            b = motivo_bateria(_dir(config))
-            if b or (_dir(config) / "pausa").exists():
-                raise RuntimeError(b or "en pausa")
+            b = motivo_parar(config)
+            if b:
+                raise RuntimeError(b)
         registrar(d, f"descarga directa: baja él las capas {capas[0]}-{capas[1] - 1} ({falta:.1f} GB)")
         t0 = ahora()
         n = bajar_por_trozos(d, "presta", man, pesos, esta,
@@ -540,16 +540,49 @@ def motivo_memoria(d: Path) -> str | None:
     return None
 
 
+def motivo_dueno(config: Path) -> str | None:
+    """Lo que el dueño (o su nodo) decidió y para el préstamo al momento, también con uno en marcha: None o el motivo. En
+    Linux el préstamo ya no muere con cada ronda (fuera_de_la_ronda), así que cada bucle largo lo mira él mismo. Los
+    ficheros valen en los datos (apps) y en la carpeta del nodo (Linux)."""
+    d = _dir(config)
+    hay = lambda n: (d / n).exists() or (d.parent / n).exists()
+    if (d / "trasladado.json").exists():
+        return "trasladado a otro equipo"
+    if hay("pausa"):
+        return "en pausa"
+    if (d / "pausa-actualizacion").exists():
+        return "en pausa: falta aceptar la actualización"
+    try:
+        no = bool(json.loads(Path(config).read_text()).get("no_prestar"))
+    except (OSError, ValueError, AttributeError):
+        no = False
+    return "el dueño desactivó prestar memoria" if no or hay("no-prestar") else None
+
+
+def motivo_parar(config: Path) -> str | None:
+    return motivo_dueno(config) or motivo_bateria(_dir(config))
+
+
+def huella_codigo() -> str:
+    """sha256 de los programas que mantienen el préstamo. Si cambia en disco, el proceso se apaga y vuelve con el nuevo."""
+    h = hashlib.sha256()
+    for n in ("nint_presta.py", "nint_encierro.py"):
+        try:
+            h.update(hashlib.sha256((Path(__file__).resolve().parent / n).read_bytes()).digest())
+        except OSError:
+            h.update(b"-")
+    return h.hexdigest()
+
+
 def puede_prestar(config: Path, o: dict, orden: dict) -> str | None:
     """None si puede; si no, el motivo (en palabras simples, va al registro)."""
     d = _dir(config)
     cfg = json.loads(config.read_text())
     if cfg.get("sin_descargar_motores") and not cfg.get("rpc_exe"):
         return "esta app no trae el trozo de llama.cpp (llegará con una versión de la tienda)"
-    if (d / "pausa").exists() or (d.parent / "pausa").exists():
-        return "en pausa"
-    if cfg.get("no_prestar") or (d.parent / "no-prestar").exists():
-        return "el dueño desactivó prestar memoria"
+    dueno = motivo_dueno(config)
+    if dueno:
+        return dueno
     ram = ram_total_gb()
     minimo = float(orden.get("min_ram_gb", o.get("min_ram_gb", 8)))
     if ram is None or round(ram) < minimo:
@@ -579,10 +612,9 @@ def puede_coordinar(config: Path, o: dict, orden: dict) -> str | None:
     cfg = json.loads(config.read_text())
     if cfg.get("sin_descargar_motores") and not (cfg.get("rpc_exe") and cfg.get("llama_exe")):
         return "esta app no trae llama.cpp (llegará con una versión de la tienda)"
-    if (d / "pausa").exists() or (d.parent / "pausa").exists():
-        return "en pausa"
-    if cfg.get("no_prestar") or (d.parent / "no-prestar").exists():
-        return "el dueño desactivó prestar memoria"
+    dueno = motivo_dueno(config)
+    if dueno:
+        return dueno
     m = orden["modelo"]
     md = _d(config) / "modelos"
     md.mkdir(exist_ok=True)
@@ -1045,6 +1077,7 @@ def servir(config: Path, url_ordenes: str = URL_ORDENES):
             pass
     procs = {"rpc": None, "ssh": None}
     fin = {"ya": False}
+    codigo = huella_codigo()
 
     def apagar(*_):
         fin["ya"] = True
@@ -1097,9 +1130,9 @@ def servir(config: Path, url_ordenes: str = URL_ORDENES):
             def seguir_bajada():
                 if fin["ya"]:
                     raise RuntimeError("apagado")
-                b = motivo_bateria(_dir(config))
-                if b or (_dir(config) / "pausa").exists():
-                    raise RuntimeError(b or "en pausa")
+                b = motivo_parar(config)
+                if b:
+                    raise RuntimeError(b)
             t0 = ahora()
             def en_cache(t):
                 f = cache / "rpc" / nt.huella_hueco(man["pesos_sha256"], t["n"], t["b"])
@@ -1172,8 +1205,7 @@ def servir(config: Path, url_ordenes: str = URL_ORDENES):
                 if fin["ya"]:
                     break
                 time.sleep(2)
-            dn = _dir(config)   # la pausa: en los datos (apps) o en la carpeta del nodo (Linux)
-            b = motivo_bateria(dn) or ("en pausa" if (dn / "pausa").exists() or (dn.parent / "pausa").exists() else None)
+            b = motivo_parar(config)
             if memoria_apretada(_pids(procs)) or b:
                 if not b:
                     _marcar_memoria(config, "préstamo")
@@ -1185,6 +1217,8 @@ def servir(config: Path, url_ordenes: str = URL_ORDENES):
                     break
             if ahora() - ultima_lectura > REVISAR_CADA:
                 ultima_lectura = ahora()
+                if huella_codigo() != codigo:
+                    registrar(d, "programa nuevo: el préstamo se apaga y vuelve con él"); break
                 o2 = leer_ordenes(url_ordenes)
                 if o2 is not None and not mi_orden(o2, pub):
                     registrar(d, "la red ya no pide memoria a este equipo"); break
@@ -1593,6 +1627,7 @@ def coordinar(config: Path, url_ordenes: str = URL_ORDENES, orden_fija: dict | N
     procs = {}
     procs_aparte = {}   # los que pueden terminar sin que el coordinador pare (la auditoría)
     fin = {"ya": False}
+    codigo = huella_codigo()
 
     def apagar(*_):
         fin["ya"] = True
@@ -1626,7 +1661,7 @@ def coordinar(config: Path, url_ordenes: str = URL_ORDENES, orden_fija: dict | N
         def seguir():
             if fin["ya"]:
                 return "apagado"
-            return motivo_bateria(_dir(config)) or (("en pausa" if (_dir(config) / "pausa").exists() else None))
+            return motivo_parar(config)
         md = d / "modelos"; md.mkdir(exist_ok=True)
         t0 = ahora()
         man = None
@@ -1756,6 +1791,9 @@ def coordinar(config: Path, url_ordenes: str = URL_ORDENES, orden_fija: dict | N
                         break
             except Exception:
                 pass
+            b = motivo_parar(config)
+            if b:
+                raise RuntimeError(b)
             if ahora() > limite:
                 raise RuntimeError("llama-server no terminó de cargar a tiempo")
             time.sleep(3)
@@ -1782,13 +1820,15 @@ def coordinar(config: Path, url_ordenes: str = URL_ORDENES, orden_fija: dict | N
             caidos = [n for n, p in procs.items() if p.poll() is not None]
             if caidos:
                 registrar(d, f"se cayó {', '.join(caidos)}: el coordinador se apaga y vuelve a arrancar en el próximo ciclo"); break
-            b = motivo_bateria(_dir(config))
+            b = motivo_parar(config)
             if b or memoria_apretada(_pids(procs)):
                 if not b:
                     _marcar_memoria(config, "coordinador")
                 registrar(d, f"el dueño necesita el equipo ({b or 'memoria'}): coordinador apagado"); break
             if not orden_fija and ahora() - ultima > REVISAR_CADA:
                 ultima = ahora()
+                if huella_codigo() != codigo:
+                    registrar(d, "programa nuevo: el coordinador se apaga y vuelve con él"); break
                 o2 = leer_ordenes(url_ordenes)
                 sin_hasta = lambda x: x and {k: v for k, v in x.items() if k != "hasta"}   # renovar el plazo no reinicia
                 if o2 is not None and sin_hasta(mi_orden(o2, pub)) != sin_hasta(orden):

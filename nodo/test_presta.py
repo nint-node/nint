@@ -419,6 +419,107 @@ class FueraDeLaRonda(unittest.TestCase):
         self.assertEqual(P.fuera_de_la_ronda(["py"], "/no/existe"), ["py"])
 
 
+class ElDuenoPara(unittest.TestCase):
+    """Cada bucle largo para solo con lo que decide el dueño (o con un programa nuevo), sin esperar a la ronda."""
+    PARAN = {"pausa": "datos/pausa", "pausa_nodo": "pausa", "no_prestar": "no-prestar", "traslado": "datos/trasladado.json",
+             "actualizar": "datos/pausa-actualizacion"}
+
+    def setUp(self):
+        self.t = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, self.t, True)
+        (self.t / "datos").mkdir(); self.cfg = self.t / "nodo.json"
+        self.cfg.write_text(json.dumps({"dir": "datos", "presta_sin_tunel": True, "no_auditar_partido": True}))
+        self.clave = crear_clave(self.t / "datos" / "clave.pem")
+
+    def test_motivo(self):
+        self.assertIsNone(P.motivo_dueno(self.cfg))
+        for f in self.PARAN.values():
+            (self.t / f).write_text(""); self.assertTrue(P.motivo_dueno(self.cfg), f); (self.t / f).unlink()
+        self.cfg.write_text('{"dir": "datos", "no_prestar": true}'); self.assertTrue(P.motivo_dueno(self.cfg))
+
+    def _bucle(self, papel, al_dormir):
+        """Corre servir() o coordinar() con programas de mentira; al_dormir(n) se llama en cada espera de 2 s del bucle."""
+        import types
+        from unittest import mock
+        n, vivos, real = [0], [], subprocess.Popen
+        web = ("import http.server as h,sys\nclass M(h.BaseHTTPRequestHandler):\n def do_GET(s): s.send_response(200); s.end_headers()\n"
+               " def log_message(s,*a): pass\nh.HTTPServer(('127.0.0.1',int(sys.argv[1])),M).serve_forever()")
+
+        def popen(args, **kw):
+            a = [sys.executable, "-c", web, args[args.index("--port") + 1]] if "--port" in args else [sys.executable, "-c", "import time; time.sleep(60)"]
+            p = real(a, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); vivos.append(p); return p
+
+        def dormir(s):
+            n[0] += 1; time.sleep(0.05 if s == 3 else 0.001)
+            if n[0] > 3000:
+                raise AssertionError("el bucle no para")
+            if s == 2:
+                al_dormir(n[0])
+        reloj = types.SimpleNamespace(**{**vars(time), "sleep": dormir})
+        orden = {"puerto": 50101} if papel == "servir" else \
+            {"papel": "coordinador", "modelo": {"nombre": "m", "sha256": "0" * 64, "tamaño": 1}, "trozos": [{"puerto": 50101, "memoria_gb": 1}]}
+        o = {"ssh": {"host": "h", "clave_host": "k", "usuario": "u"}, "prestamistas": {self.clave: orden}}
+        md = self.t / "datos" / "presta" / "modelos"; md.mkdir(parents=True, exist_ok=True); (md / f"{P.id_modelo(orden['modelo'])}.ok").write_text("1") if papel != "servir" else None
+        cambios = dict(time=reloj, leer_ordenes=lambda *a: o, mi_orden=lambda *a: orden, ssh_exe=lambda: "ssh", clave_ssh=lambda *a: ("k", "p"),
+                       buscar_rpc=lambda *a: "rpc", buscar_llama=lambda *a: "llama", bajar_modelo=lambda *a, **k: self.t / "m.gguf", encerrar=lambda c, *a: c,
+                       vivo_rpc=lambda p: True, dispositivos=lambda *a: [("MTL0", 1)], reparto_capas=lambda *a: (["MTL0"], [1]),
+                       memoria_apretada=lambda *a: False, motivo_bateria=lambda *a: None, mantener_despierto=lambda *a: None, REVISAR_CADA=0)
+        with mock.patch.multiple(P, **cambios), mock.patch.object(P.subprocess, "Popen", popen), mock.patch.object(P.signal, "signal"):
+            (P.servir if papel == "servir" else P.coordinar)(self.cfg)
+        self.assertTrue(vivos); self.assertTrue(all(p.poll() is not None for p in vivos))
+        reg = "".join(f.read_text() for f in (self.t / "datos" / "presta").glob("*.log"))
+        shutil.rmtree(self.t / "datos" / "presta"); return n[0], reg
+
+    def test_los_dos_bucles(self):
+        for papel in ("servir", "coordinar"):
+            for nombre, f in self.PARAN.items():
+                with self.subTest(papel=papel, para=nombre):
+                    vueltas, reg = self._bucle(papel, lambda n: n > 40 and (self.t / f).write_text(""))
+                    self.assertGreater(vueltas, 40); self.assertIn(P.motivo_dueno(self.cfg), reg); (self.t / f).unlink()
+
+    def test_programa_nuevo(self):
+        from unittest import mock
+        for papel in ("servir", "coordinar"):
+            h = ["a"]
+            with self.subTest(papel=papel), mock.patch.object(P, "huella_codigo", lambda: h[0]):
+                vueltas, reg = self._bucle(papel, lambda n: n > 70 and h.__setitem__(0, "b"))
+                self.assertGreater(vueltas, 70); self.assertIn("programa nuevo", reg)
+
+    def test_las_descargas(self):
+        """seguir() de quien dirige, seguir_bajada() de quien presta por trozos y seguir() de precargar() se cortan con la pausa."""
+        from unittest import mock
+        import nint_trozos as nt
+        m = mock.patch.object(P.signal, "signal"); m.start(); self.addCleanup(m.stop)
+        (self.t / "pausa").write_text(""); d = self.t / "datos" / "presta"; (d / "cache" / "rpc").mkdir(parents=True)
+        visto = []
+
+        def baja(d_, papel, man, pesos, esta, hacer, seguir, **k):
+            try:
+                seguir()
+            except RuntimeError as e:
+                visto.append((papel, str(e))); raise
+            raise AssertionError("la bajada siguió con la pausa puesta")
+        pre = {"manifiesto": {"url": "https://x/y", "sha256": "0" * 64}, "capas": [0, 2]}
+        man = {"pesos_sha256": "0" * 64, "capas": 2}
+        comun = dict(leer_manifiesto=lambda *a, **k: man, bajar_por_trozos=baja, motivo_bateria=lambda *a: None)
+        pesos = [{"n": "a", "b": 2 ** 20, "f": "f"}]
+        with mock.patch.multiple(P, **comun, disco_libre_gb=lambda *a: 999), mock.patch.object(nt, "de_trozo_real", lambda *a: pesos):
+            P.precargar(d, self.cfg, pre, d / "cache" / "rpc", {"ya": False})
+        o = {"ssh": {"host": "h", "clave_host": "k", "usuario": "u"}}
+        with mock.patch.multiple(P, **comun, leer_ordenes=lambda *a: o, mi_orden=lambda *a: dict(pre, puerto=50101), ssh_exe=lambda: "ssh",
+                                 clave_ssh=lambda *a: ("k", "p"), buscar_rpc=lambda *a: "rpc", raros_cache=lambda *a: [], asegurar_propios=lambda *a: 0), \
+                mock.patch.object(nt, "de_trozo", lambda *a: pesos):
+            P.servir(self.cfg)
+        self.assertEqual(visto, [("presta", "en pausa")] * 2)
+        dice = []
+        orden = {"papel": "coordinador", "modelo": {"nombre": "m", "sha256": "0" * 64, "tamaño": 1}, "trozos": []}
+
+        def modelo(m, md, seguir, **k):
+            dice.append(seguir()); raise RuntimeError("fin de la prueba")
+        with mock.patch.multiple(P, leer_ordenes=lambda *a: o, mi_orden=lambda *a: orden, bajar_modelo=modelo, motivo_bateria=lambda *a: None):
+            P.coordinar(self.cfg)
+        self.assertEqual(dice, ["en pausa"])
+
+
 class Dispositivos(unittest.TestCase):
     def test_reparto_capas(self):
         devs = [("MTL0", "Apple M1 (5461 MiB, 5460 MiB free)"), ("BLAS", "x"),
