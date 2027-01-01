@@ -85,7 +85,7 @@ DISTRIBUIDOS = {"instalar-nodo.sh", "instalar-nodo.ps1", "ciclo_nodo.py", "buzon
                 "instalar-firmante.sh", "instalar-firmante.ps1", "nint_epoca.py", "nint_sorteo.py", "nint_confianza.py", "nint_firmante.py",
                 "nint_firmante_red.py", "red.json", "nodos-inicio.json", "nint_nodo.py", "nint_enlace.py", "nint_policy_v2.py", "casos.json", "modelos.json",
                 "ciclo-nodo.sh", "SHA256SUMS", "nint_escalada.py", "nint_emision.py", "nint_tesoreria.py", "nint_clientes.py", "nint_generador.py", "nint_generador_ia.py", "nint_motor.py",
-                "nint_app.py", "nint_peticiones.py", "nint_pago_entrena.py", "nint_puente_mac.py", "nint_lotes.py", "nint_azar.py", "nint_rarezas.py", "nint_ollama_propio.py",
+                "nint_app.py", "nint_peticiones.py", "nint_pago_entrena.py", "nint_puente_mac.py", "nint_lotes.py", "nint_azar.py", "nint_rarezas.py", "nint_diario.py", "nint_ollama_propio.py",
                 "SHA256SUMS.firma", "nint_codigo_firmado.py",
                 "NOVEDADES.json", "nint_novedades.py"}   # resumen firmado de cada versión (revisar antes de actualizar)
 EPOCA_FICHEROS = {"export.json", "checkpoint.json", "registros.jsonl", "nodos.json", "modelos.json", "altas.jsonl", "reclamos.jsonl", "referidos.jsonl",
@@ -507,7 +507,10 @@ class Buzon:
                                "faro": hashlib.sha256(f"NINT-GEN-INICIO-1|{red}|{n}".encode()).hexdigest()}
             version, huella = g.VERSION, g.huella()
         rarezas = next((x["manifest"]["rarezas"] for x in epocas[-1:] if x.get("manifest", {}).get("rarezas")), None)
+        diario = next((x["manifest"]["diario"] for x in epocas[-1:] if x.get("manifest", {}).get("diario")), None)
         return {"chain_id": self.red()["chain_id"], "version": version, "huella": huella, "bloques": bloques,
+                **({"diario": {"abiertos": [t["lote"] for t in diario["abiertos"]], "epoca": diario["epoca"], "recientes": diario["recientes"]}}
+                   if diario else {}),   # nint_diario
                 **({"rarezas": {c: rarezas[c] for c in ("abierto", "epoca", "recientes")}} if rarezas else {})}   # nint_rarezas
 
     def aviso_de_rareza(self, epocas: list) -> None:
@@ -520,6 +523,17 @@ class Buzon:
         texto = nr.aviso(estado)
         if texto:
             (Path(self.conf["datos"]) / "rareza-aviso.txt").write_text(texto + "\n")
+
+    def aviso_de_hallazgo(self, epocas: list) -> None:
+        """Lo mismo con lo que la red inventó, comprobó y amplió sola (nint_diario): un fichero privado cada vez que hay un hallazgo, y nada
+        si no lo hay. Se miran las últimas épocas por si el buzón se saltó alguna."""
+        if not any(x.get("manifest", {}).get("diario") for x in epocas[-1:]):
+            return
+        import nint_diario as nd
+        for i in range(max(0, len(epocas) - 48), len(epocas)):
+            texto, ruta = nd.aviso(epocas[:i + 1]), Path(self.conf["datos"]) / f"hallazgo-{epocas[i]['manifest']['epoch']}.txt"
+            if texto and not ruta.exists():
+                ruta.write_text(texto + "\n", encoding="utf-8")
 
     # --- Hallazgos públicos (web y app) ------------------------------------------------------------
     def hallazgos(self) -> dict:
@@ -543,7 +557,9 @@ class Buzon:
                 out = nh.publicar(est, conf)   # solo lo aprobado por Sebastian ("publicados" de la conf)
                 cand = Path(self.conf["datos"]) / "hallazgos-candidatos.json"   # privado: para revisar
                 cand.write_text(json.dumps(nh.candidatos(est, conf), ensure_ascii=False, indent=1))
-                self.aviso_de_rareza(leer_json(ep / str(hechas[-1]) / "export.json", {}).get("epochs", []))
+                exportadas = leer_json(ep / str(hechas[-1]) / "export.json", {}).get("epochs", [])
+                self.aviso_de_rareza(exportadas)
+                self.aviso_de_hallazgo(exportadas)
             except Exception as exc:   # un dato raro no tumba el buzón: se reintenta en la siguiente petición
                 sys.stderr.write(f"hallazgos: {type(exc).__name__}: {exc}\n")
                 return (cache or (None, vacio))[1]

@@ -1418,6 +1418,9 @@ def casos(lote: dict, clave_publica: str | None = None):
     if lote.get("rareza"):   # paso abierto por la red (nint_rarezas): se hacen al pedirlos
         import nint_rarezas as nr
         return nr.Casos(lote, clave_publica)
+    if lote.get("diario"):   # y los de los hallazgos diarios (nint_diario)
+        import nint_diario as nd
+        return nd.Casos(lote, clave_publica)
     ck = (lote["id"], clave_publica if "por_nodo" in lote else None)
     if ck in _cache:
         return _cache[ck]
@@ -1495,12 +1498,12 @@ def _turno(lote: dict) -> int:
 
 
 def pendientes(modelo: str, clave_publica: str, hechos: dict, ahora: float | None = None, vivo: bool = False,
-               atacante_aparte: bool = False, epoca_azar: int | None = None, rareza: dict | None = None) -> list:
+               atacante_aparte: bool = False, epoca_azar: int | None = None, rareza: dict | None = None, diario=()) -> list:
     """(lote, caso) que este nodo puede hacer con ese modelo, en un orden propio (sha de lote|k|clave) para que nodos
     distintos empiecen por casos distintos y el lote se reparta. hechos: id -> lista de k ya respondidos por este nodo.
-    rareza: el lote que la red tiene abierto por su cuenta (nint_rarezas), detrás de los demás."""
+    rareza: el lote que la red tiene abierto por su cuenta (nint_rarezas), detrás de los demás. diario: los de nint_diario."""
     out = []
-    for l in sorted(LOTES, key=_turno) + ([rareza] if rareza else []):
+    for l in sorted(LOTES, key=_turno) + ([rareza] if rareza else []) + list(diario):
         if l["modelo"] != modelo or not activo(l, ahora) or (l.get("vivo") and not vivo):   # un nodo viejo no sabe jugarlo
             continue
         if modelo_atacante(l) and not atacante_aparte:   # un nint_nodo de antes escribiría a Sam con el mismo modelo
@@ -1725,4 +1728,10 @@ def lote_de(r: dict):
         except ImportError:
             return None
         return nr.lote(m["id"])
+    if str(m.get("id")).startswith("diario-"):
+        try:
+            import nint_diario as nd
+        except ImportError:
+            return None
+        return nd.lote(m["id"])
     return por_id(azar=True).get(m.get("id"))
