@@ -105,5 +105,8 @@ Los nodos inventan situaciones, las prueban, repiten lo que sale y avisan solo c
 - **Aviso**: el buzón escribe `hallazgo-<época>.txt` en su carpeta de datos, en privado, solo si hay un hallazgo. El manifiesto de la época sí es público, y el resultado también está ahí. Comprobado por la red no es demostrado: antes de contarlo hay que leer las conversaciones.
 - **Dónde está el estado**: en el manifiesto de cada época (`diario`). `cierres` lleva todo lo que acabó en ella, también lo que no salió.
 - **Si la cuenta falla**, como en las rarezas: se paga igual y queda `parado` hasta otra `VERSION`.
-- **Para pararlo**: publicar `nint_diario` con `FRENO = True`, sin quitar la marca de `red.json` mientras quede algo sin revisar.
-- **Para encenderlo**: los nodos necesitan la app con este código. Después, `"hallazgos_diarios": true` en `red.json` de todos los firmantes a la vez, con `lotes_con_azar` y `pago_lotes`. `modelos.json` tiene que llevar Llama y Qwen3 4B.
+- **Instalarla**: los nodos necesitan la app con este código y `modelos.json` tiene que llevar Llama y Qwen3 4B. Después, `"hallazgos_diarios": "<clave pública del nodo que manda>"` en `red.json` de todos los firmantes a la vez, con `lotes_con_azar` y `pago_lotes`. Así queda instalada y apagada.
+- **Encenderla y apagarla**: el dueño de esa clave, con una orden firmada que entra en la época: `nint_app.py busqueda --voto si|no`, o doble clic en `operacion/BUSCAR-HALLAZGOS.command` en su Mac. No hay que publicar ni firmar código. Apagada, lo que espera se revisa y se paga.
+- **Freno automático**: se para sola si hay una multa en la red, si se rechaza más de 1 de cada 10 respuestas de la búsqueda (sin contar al dueño con más rechazos) o si las respuestas normales sin decidir suben de golpe más de un 20 % sobre las 24 épocas anteriores. No ve una época que se quede sin firmas.
+- **Al móvil**: con `"cola_movil"` en la configuración del buzón, los hallazgos y el freno van a la cola del servicio de avisos.
+- **Último recurso**: publicar `nint_diario` con `FRENO = True`, sin quitar la clave de `red.json` mientras quede algo sin revisar.

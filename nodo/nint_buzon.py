@@ -509,7 +509,8 @@ class Buzon:
         rarezas = next((x["manifest"]["rarezas"] for x in epocas[-1:] if x.get("manifest", {}).get("rarezas")), None)
         diario = next((x["manifest"]["diario"] for x in epocas[-1:] if x.get("manifest", {}).get("diario")), None)
         return {"chain_id": self.red()["chain_id"], "version": version, "huella": huella, "bloques": bloques,
-                **({"diario": {"abiertos": [t["lote"] for t in diario["abiertos"]], "epoca": diario["epoca"], "recientes": diario["recientes"]}}
+                **({"diario": {"abiertos": [t["lote"] for t in diario["abiertos"]], "epoca": diario["epoca"], "recientes": diario["recientes"],
+                               **({"orden": diario["orden"]} if "orden" in diario else {})}}
                    if diario else {}),   # nint_diario
                 **({"rarezas": {c: rarezas[c] for c in ("abierto", "epoca", "recientes")}} if rarezas else {})}   # nint_rarezas
 
@@ -532,8 +533,21 @@ class Buzon:
         import nint_diario as nd
         for i in range(max(0, len(epocas) - 48), len(epocas)):
             texto, ruta = nd.aviso(epocas[:i + 1]), Path(self.conf["datos"]) / f"hallazgo-{epocas[i]['manifest']['epoch']}.txt"
-            if texto and not ruta.exists():
-                ruta.write_text(texto + "\n", encoding="utf-8")
+            for texto, ruta in ((texto, ruta), (nd.aviso_de_freno(epocas[:i + 1]), ruta.with_name(f"freno-{epocas[i]['manifest']['epoch']}.txt"))):
+                if texto and not ruta.exists():
+                    ruta.write_text(texto + "\n", encoding="utf-8")
+                    self.al_movil(texto, epocas[i]["manifest"]["epoch"])
+
+    def al_movil(self, texto: str, epoca: int) -> None:
+        """Lo deja en la cola que ya lee el servicio de avisos al móvil (la misma de nint_rsi), si la conf dice cuál ("cola_movil")."""
+        if not self.conf.get("cola_movil"):
+            return
+        try:
+            with open(self.conf["cola_movil"], "a", encoding="utf-8") as f:
+                f.write(json.dumps({"hora": int(time.time()), "epoca": epoca, "causa": "hallazgos", "titulo": "NINT: busqueda de hallazgos", "texto": texto},
+                                   ensure_ascii=False) + "\n")
+        except OSError as ex:
+            print(f"aviso al móvil sin enviar: {ex}", file=sys.stderr, flush=True)
 
     # --- Hallazgos públicos (web y app) ------------------------------------------------------------
     def hallazgos(self) -> dict:
@@ -927,6 +941,13 @@ class Buzon:
         import nint_pago_entrena as pe
         return pe.valido(r, red["network"], conf_red.get("entrena_firmante")) and all(k in red["nodos"] for k in r["nodos"])
 
+    def orden_de_quien_manda(self, r: dict, red: dict) -> bool:
+        import nint_diario as nd
+        if not nd.orden_valida(r, red["network"], leer_json(Path(self.conf["red"]), {}).get("hallazgos_diarios"), firma_valida):
+            return False
+        t = dt.datetime.strptime(r["hora"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc).timestamp()
+        return abs(time.time() - t) < 600   # con el reloj mal puesto, una orden con hora futura taparía las siguientes
+
     # ---- traslado de un nodo a otro equipo (nint_copia): nunca dos equipos con la misma llave
     def traslado(self, d: dict) -> tuple[int, dict]:
         k, eq, hora = str(d.get("clave_publica", "")), str(d.get("equipo", "")), str(d.get("hora", ""))
@@ -1015,6 +1036,10 @@ class Buzon:
                 if not self.entrenamiento_de_la_red(r, red):
                     malos += 1; continue
                 k = "entrenamiento"
+            elif isinstance(r, dict) and r.get("tipo") == "orden_diario":   # encender o apagar la búsqueda de hallazgos: solo quien manda
+                if not self.orden_de_quien_manda(r, red):
+                    malos += 1; continue
+                k = "ordenes"
             elif k not in nodos or r.get("tipo") not in ("respuesta", "verificacion", "prestamo") or not firma_valida(r, k):
                 malos += 1; continue
             elif r["tipo"] == "prestamo" and (motivo := self.motivo_papel(r, red)) is not None:
