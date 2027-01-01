@@ -1696,14 +1696,14 @@ class Nodo:
 
         # Primero las pendientes de la red (las de mi misma clase de equipo delante: su veredicto es el que decide);
         # después, como siempre, todo lo demás en orden.
-        primero = []
+        primero, saltadas = [], []
         if pend:
             vistas = set()
             for pub, fila in filas():
                 huella = sha(canon(fila))
-                if huella in pend and huella not in revis_set and huella not in vistas and fila.get("clave_publica") != mia:
+                if huella in pend and huella not in vistas and fila.get("clave_publica") != mia:
                     vistas.add(huella)
-                    primero.append((fila.get("clase_hw") != clase, pub, fila, huella))
+                    (saltadas if huella in revis_set else primero).append((fila.get("clase_hw") != clase, pub, fila, huella))
             # 25 dic: entre las pendientes, antes las de lotes con "prioridad" (las que deciden un hallazgo) y, dentro, las
             # caídas (VIOLATION): son pocas y cada una necesita que otro equipo la compruebe.
             # Un lote con "revisar_antes": true (nint_lotes) va delante de todos.
@@ -1717,17 +1717,12 @@ class Nodo:
         def otra_vez():
             """Las pendientes que este nodo se saltó, detrás de las nuevas: una por ciclo, la menos intentada primero. Solo si el
             modelo está listo ahora; las apuntadas antes de este cambio cuentan como un intento si no hay revisión firmada."""
-            if self.reintentada:
-                return
-            cand, vistas = [], set(self.saltadas_ciclo)   # la que se acaba de saltar espera al ciclo siguiente
-            for pub, fila in filas() if pend & revis_set else ():
-                huella = sha(canon(fila))
-                m = por_nombre.get(fila.get("modelo"))
-                if (huella in pend and huella in revis_set and huella not in vistas and fila.get("clave_publica") != mia
-                        and 0 < saltos.get(huella, 1) < INTENTOS_PENDIENTE
-                        and m and all(m.get(k) == fila.get(k) for k in ("pesos_sha256", "plantilla_sha256"))):
-                    vistas.add(huella)
-                    cand.append((saltos.get(huella, 1), peso((fila.get("clase_hw") != clase, pub, fila, huella)), pub, fila, huella))
+            cand = []
+            for x in saltadas if not self.reintentada else ():
+                m = por_nombre.get(x[2].get("modelo"))
+                if (0 < saltos.get(x[3], 1) < INTENTOS_PENDIENTE and x[3] not in self.saltadas_ciclo   # la recién saltada, al ciclo siguiente
+                        and m and all(m.get(k) == x[2].get(k) for k in ("pesos_sha256", "plantilla_sha256"))):
+                    cand.append((saltos.get(x[3], 1), peso(x), *x[1:]))
             firmadas = self.con_veredicto() if cand else set()
             for _, _, pub, fila, huella in sorted(cand, key=lambda c: c[:2]):
                 if self.reintentada:

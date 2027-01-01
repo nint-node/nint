@@ -99,6 +99,19 @@ class Saltadas(unittest.TestCase):
         self.assertEqual(self.ciclo(), [1])
         self.assertEqual(self.ciclo(), [])
 
+    def test_una_sola_lectura(self):
+        self.llegan(1, 2, 3)
+        self.pasa = lambda i, vez: False
+        self.ciclo(rondas=1)
+        self.llegan(4)
+        leidas, leer = [], nn.leer_jsonl
+        with mock.patch.object(nn, "leer_jsonl", side_effect=lambda f: leidas.append(Path(f).parent.name) or leer(f)), \
+                mock.patch.object(self.n, "con_veredicto", wraps=self.n.con_veredicto) as firmadas:
+            self.assertEqual(len(self.ciclo(rondas=1)), 2)       # la nueva y una saltada, con una pasada por «ajenos»
+            self.assertEqual((leidas.count("par"), firmadas.call_count), (1, 1))
+            self.n.verificar_ajenas(None, [M], 10**6, "v", "c", True)
+            self.assertEqual((leidas.count("par"), firmadas.call_count), (2, 1))   # ya se reintentó una: no mira las firmas
+
     def test_se_olvida_al_dejar_de_estar_pendiente(self):
         self.llegan(1, 2)
         self.pasa = lambda i, vez: False
