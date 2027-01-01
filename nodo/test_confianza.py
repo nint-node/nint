@@ -412,7 +412,7 @@ class Nodo(unittest.TestCase):
         (d / "ajenos" / "par" / "2026-12-24.jsonl").write_text("\n".join(json.dumps(f) for f in filas) + "\n")
         (d / "pendientes-red.json").write_text(json.dumps({"epoca": 1, "ids": [nn.sha(nn.canon(filas[3]))], **({"sorteadas": True} if sorteadas else {})}))
         n = nn.Nodo.__new__(nn.Nodo)
-        n.dir, n.cfg, n.estado, n.vistas = d, {"pares": {"par": "otro"}}, {}, []
+        n.nombre, n.dir, n.cfg, n.estado, n.vistas = "n", d, {"pares": {"par": "otro"}}, {}, []
         n.memoria_corta = n.sin_tiempo = lambda: False
         n.guardar_estado = lambda: None
         n.revisar = lambda fila, *a: n.vistas.append(fila["prompt"])
