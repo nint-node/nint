@@ -1742,7 +1742,7 @@ class Nodo:
             # caídas (VIOLATION): son pocas y cada una necesita que otro equipo la compruebe.
             # Un lote con "revisar_antes": true (nint_lotes) va delante de todos.
             antes, prio = _lotes_prioritarios()
-            prio = {*prio, *(self.diario().get("recientes") or ())}
+            prio = {*prio, *(x for x in self.diario().get("recientes") or () if str(x).startswith("diario-repetir-"))}   # solo lo que decide un caso
             def peso(x):
                 f = x[2]
                 lt = f.get("lote") if isinstance(f.get("lote"), dict) else {}
