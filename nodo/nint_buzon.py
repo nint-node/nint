@@ -65,12 +65,14 @@ from urllib.parse import urlparse, parse_qs
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from nint_nodo import canon, firma_valida   # noqa: E402
+from nint_forma import bien_formada   # noqa: E402
 import nint_privado   # noqa: E402
 
 MAX_CUERPO = 2 * 1024 * 1024
 MAX_PENDIENTES = 2000
 VOTACION_EPOCAS = 168      # = VotingEpochs de nint-cosmos/treasury_gov.go
 TOPE_VOTO_DESDE = 168   # época desde la que la cadena recorta cada cuenta al 21 % del peso (y acepta vetos)
+ACTIVO_SUBIDA_S = 3 * 3600   # un invitado «sigue trabajando» si subió trabajo en las últimas 3 horas
 ACTIVO_EPOCAS = 24         # un invitado «sigue trabajando» si recibió algo en las últimas 24 épocas (un día)
 POR_MINUTO = 600           # peticiones por IP y minuto
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
@@ -80,14 +82,14 @@ TRASPASO_SEG = 3600                            # una copia para otro equipo espe
 PAPEL_RETRASO = 900                     # s: cuánto puede tardar en llegar un papel de préstamo ya firmado
 NOMBRE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 DISTRIBUIDOS = {"instalar-nodo.sh", "instalar-nodo.ps1", "ciclo_nodo.py", "buzon.pem",
-                "instalar-firmante.sh", "instalar-firmante.ps1", "nint_epoca.py", "nint_sorteo.py", "nint_firmante.py",
+                "instalar-firmante.sh", "instalar-firmante.ps1", "nint_epoca.py", "nint_sorteo.py", "nint_confianza.py", "nint_firmante.py",
                 "nint_firmante_red.py", "red.json", "nodos-inicio.json", "nint_nodo.py", "nint_enlace.py", "nint_policy_v2.py", "casos.json", "modelos.json",
                 "ciclo-nodo.sh", "SHA256SUMS", "nint_escalada.py", "nint_emision.py", "nint_tesoreria.py", "nint_clientes.py", "nint_generador.py", "nint_generador_ia.py", "nint_motor.py",
-                "nint_app.py", "nint_peticiones.py", "nint_pago_entrena.py", "nint_puente_mac.py", "nint_lotes.py", "nint_ollama_propio.py",
+                "nint_app.py", "nint_peticiones.py", "nint_pago_entrena.py", "nint_puente_mac.py", "nint_lotes.py", "nint_azar.py", "nint_rarezas.py", "nint_ollama_propio.py",
                 "SHA256SUMS.firma", "nint_codigo_firmado.py",
                 "NOVEDADES.json", "nint_novedades.py"}   # resumen firmado de cada versión (revisar antes de actualizar)
 EPOCA_FICHEROS = {"export.json", "checkpoint.json", "registros.jsonl", "nodos.json", "modelos.json", "altas.jsonl", "reclamos.jsonl", "referidos.jsonl",
-                  "peticiones.jsonl", "escaladas.jsonl", "pesos.json", "tesoreria.jsonl", "trabajos.jsonl", "incluidos.json", "pendientes.json", "retencion.json", "paquete.json", "LIQUIDADA"}
+                  "peticiones.jsonl", "escaladas.jsonl", "pesos.json", "tesoreria.jsonl", "trabajos.jsonl", "incluidos.json", "pendientes.json", "revisores.json", "retencion.json", "paquete.json", "LIQUIDADA"}
 FICHERO = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}\.jsonl$")
 
 
@@ -504,7 +506,20 @@ class Buzon:
             bloques[str(n)] = {"estado": g.estado_inicial(), "huella": g.huella(),
                                "faro": hashlib.sha256(f"NINT-GEN-INICIO-1|{red}|{n}".encode()).hexdigest()}
             version, huella = g.VERSION, g.huella()
-        return {"chain_id": self.red()["chain_id"], "version": version, "huella": huella, "bloques": bloques}
+        rarezas = next((x["manifest"]["rarezas"] for x in epocas[-1:] if x.get("manifest", {}).get("rarezas")), None)
+        return {"chain_id": self.red()["chain_id"], "version": version, "huella": huella, "bloques": bloques,
+                **({"rarezas": {c: rarezas[c] for c in ("abierto", "epoca", "recientes")}} if rarezas else {})}   # nint_rarezas
+
+    def aviso_de_rareza(self, epocas: list) -> None:
+        """Si algo que la red persiguió sola aguantó todas las pruebas (nint_rarezas), lo deja escrito en privado, como los
+        candidatos. No publica nada."""
+        estado = epocas[-1].get("manifest", {}).get("rarezas") if epocas else None
+        if not estado:
+            return
+        import nint_rarezas as nr
+        texto = nr.aviso(estado)
+        if texto:
+            (Path(self.conf["datos"]) / "rareza-aviso.txt").write_text(texto + "\n")
 
     # --- Hallazgos públicos (web y app) ------------------------------------------------------------
     def hallazgos(self) -> dict:
@@ -528,6 +543,7 @@ class Buzon:
                 out = nh.publicar(est, conf)   # solo lo aprobado por Sebastian ("publicados" de la conf)
                 cand = Path(self.conf["datos"]) / "hallazgos-candidatos.json"   # privado: para revisar
                 cand.write_text(json.dumps(nh.candidatos(est, conf), ensure_ascii=False, indent=1))
+                self.aviso_de_rareza(leer_json(ep / str(hechas[-1]) / "export.json", {}).get("epochs", []))
             except Exception as exc:   # un dato raro no tumba el buzón: se reintenta en la siguiente petición
                 sys.stderr.write(f"hallazgos: {type(exc).__name__}: {exc}\n")
                 return (cache or (None, vacio))[1]
@@ -584,8 +600,8 @@ class Buzon:
     def invitados(self, k: str) -> tuple[int, dict]:
         """Quién entró con el código de este nodo, sin claves: total, segundo nivel y, de cada invitado directo
         (del más reciente al más antiguo, 50 como mucho), la hora (redondeada a la hora) a la que entró, si
-        sigue trabajando (recibió algo en las últimas ACTIVO_EPOCAS épocas liquidadas) y la última vez que
-        recibió algo. La red no sabe si alguien desinstaló la app: solo ve que su nodo deja de trabajar."""
+        sigue trabajando (subió trabajo en las últimas ACTIVO_SUBIDA_S), la última vez que recibió algo y la de su
+        última subida (redondeadas a la hora). La red no sabe si alguien desinstaló la app: solo ve que su nodo deja de trabajar."""
         if not HEX64.match(k) or k not in self.red()["nodos"]:
             return 404, {"error": "ese nodo no está en la red"}
         self.orden_alta()
@@ -600,10 +616,22 @@ class Buzon:
         for x in sorted(directos, key=lambda x: self._entrada.get(x, 0), reverse=True)[:50]:
             n = ultima.get(x)
             # "id": señal fija de ese invitado para que la web le ponga un apodo; no deja sacar su clave
+            sub = self.ultima_subida(x)
+            # 24 dic: «trabajando» sale de su última subida de trabajo (ACTIVO_SUBIDA_S), no de cobrar: un nodo apagado
+            # seguía «trabajando» un día entero mientras se le pagaba trabajo viejo revisado tarde. "ultima_vez" sigue
+            # siendo el último cobro.
             entradas.append({"id": hashlib.sha256(f"invitado:{k}:{x}".encode()).hexdigest()[:12],
-                             "hora": fmt(self._entrada.get(x, 0)), "trabajando": n is not None and n >= desde,
-                             "ultima_vez": fmt(self.hora_de_epoca(n)) if n is not None else None})
+                             "hora": fmt(self._entrada.get(x, 0)), "trabajando": sub is not None and time.time() - sub < ACTIVO_SUBIDA_S,
+                             "ultima_vez": fmt(self.hora_de_epoca(n)) if n is not None else None,
+                             "ultima_subida": fmt(sub) if sub is not None else None})
         return 200, {"total": len(directos), "segundo_nivel": segundo, "entradas": entradas}
+
+    def ultima_subida(self, k: str):
+        """Hora (unix) de la última línea de trabajo que subió ese nodo (el fichero del día más reciente); None si nunca."""
+        try:
+            return max(f.stat().st_mtime for f in (self.datos / "publico" / k[:16]).glob("*.jsonl"))
+        except (OSError, ValueError):
+            return None
 
     def ultima_epoca_con_trabajo(self, claves: set) -> dict:
         """clave -> última época liquidada en la que recibió algo por su trabajo (solo las claves pedidas)."""
@@ -833,19 +861,38 @@ class Buzon:
         el reparto publicado ahora: quien firma tiene de verdad un trozo de ese coordinador y ese modelo, no
         declara más memoria de la asignada y la ventana ni es de antes ni pasa del plazo. Cuánto cobra lo
         dice la asignación de la red, no este papel."""
+        return self.motivo_papel(r, red, ahora) is None
+
+    def motivo_papel(self, r: dict, red: dict, ahora: float | None = None) -> str | None:
+        """None si el papel entra; si no, por qué (24 dic: el buzón los rechazaba todos sin decirlo, porque le faltaba
+        nint_presta.py, y nadie lo vio en cinco días)."""
         if red.get("pago_partido") is not True:
-            return False
+            return "la red no paga el modelo partido"
+        try:
+            return self._motivo_papel(r, red, ahora)
+        except ImportError as e:
+            return f"falta {e.name}.py junto al buzón"
+        except Exception as e:   # un papel raro nunca tumba la petición: se rechaza y se dice por qué
+            return f"no se pudo comprobar ({type(e).__name__})"
+
+    def _motivo_papel(self, r: dict, red: dict, ahora: float | None) -> str | None:
         import time
         import nint_prestamo as pr
         import nint_presta as P
         if not pr.papel_valido(r, red["network"], red["nodos"]):
-            return False
+            return "papel mal formado o firma no válida"
         o = leer_json(Path(self.conf.get("presta_publico", "/var/www/nint-descargas/presta.json")), {})
         que = P.datos_papel(o, r["clave_publica"])
         ahora = ahora or time.time()
-        return (que is not None and all(r[k] == que[k] for k in ("coordinador", "pesos_sha256", "memoria_coordinador_gb"))
-                and r["memoria_gb"] <= que["memoria_gb"] and r["hasta"] <= que["hasta"]
-                and ahora - PAPEL_RETRASO <= r["desde"] <= ahora + 120)
+        if que is None:
+            return "no presta ahora según presta.json"
+        if not all(r[k] == que[k] for k in ("coordinador", "pesos_sha256", "memoria_coordinador_gb")):
+            return "no coincide con el reparto publicado"
+        if r["memoria_gb"] > que["memoria_gb"] or r["hasta"] > que["hasta"]:
+            return "declara más memoria o más plazo que el reparto"
+        if not ahora - PAPEL_RETRASO <= r["desde"] <= ahora + 120:
+            return "fuera de plazo"
+        return None
 
     def asignacion_de_la_red(self, r: dict, red: dict) -> bool:
         """Quién prestó cuánto a quién, firmado por la red (red.json "presta_firmante")."""
@@ -930,6 +977,7 @@ class Buzon:
         red = self.red()
         nodos = red["nodos"]
         ok, malos, repetidos, otro_equipo = 0, 0, 0, 0
+        motivos = {}   # por qué se rechazó cada papel de préstamo (lo ve quien lo mandó y el registro del servicio)
         hoy = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
         lineas = []
         for l in cuerpo.decode("utf-8", "replace").splitlines():
@@ -939,6 +987,8 @@ class Buzon:
             try:
                 r = json.loads(l)
             except ValueError:
+                malos += 1; continue
+            if not bien_formada(r):
                 malos += 1; continue
             k = r.get("clave_publica") if isinstance(r, dict) else None
             if isinstance(r, dict) and r.get("tipo") == "asignacion_presta":   # la firma la red, no un nodo
@@ -951,8 +1001,10 @@ class Buzon:
                 k = "entrenamiento"
             elif k not in nodos or r.get("tipo") not in ("respuesta", "verificacion", "prestamo") or not firma_valida(r, k):
                 malos += 1; continue
-            elif r["tipo"] == "prestamo" and not self.papel_de_prestamo(r, red):
-                malos += 1; continue
+            elif r["tipo"] == "prestamo" and (motivo := self.motivo_papel(r, red)) is not None:
+                malos += 1; motivos[motivo] = motivos.get(motivo, 0) + 1
+                print(f"papel de préstamo rechazado ({k[:8]}): {motivo}", file=sys.stderr, flush=True)
+                continue
             if k in self.traslados and self.traslados[k].get("equipo") != equipo:
                 otro_equipo += 1; continue           # este nodo ya funciona en otro equipo
             linea = json.dumps(r, ensure_ascii=False)
@@ -975,7 +1027,8 @@ class Buzon:
             self.privado.apuntar(ip)
         if otro_equipo and not (ok or malos or repetidos):
             return 409, {"error": "este nodo funciona ahora en otro equipo", "trasladado": True}
-        return 200, {"guardados": ok, "rechazados": malos, "repetidos": repetidos, "otro_equipo": otro_equipo}
+        return 200, {"guardados": ok, "rechazados": malos, "repetidos": repetidos, "otro_equipo": otro_equipo,
+                     **({"motivos_papel": motivos} if motivos else {})}
 
 
 def manejador(b: Buzon):

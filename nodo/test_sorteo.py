@@ -265,11 +265,6 @@ class MismoDueno(Base):
         self.assertEqual(s.duenos_de(nodos), {"k1": "cosmos1x"})
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
-
 class ModeloGrande(Base):
     """Un modelo con "min_ram_gb" solo lo verifican nodos que declaran esa RAM o que ya lo corren."""
     G = {"m": dict(MODELOS["m"], min_ram_gb=8)}
@@ -291,6 +286,12 @@ class ModeloGrande(Base):
         self.assertIn(self.pub["c"], s.capaces(self.G["m"], nodos, [r, rc], []))
         # sin min_ram_gb, todos siguen siendo elegibles (el modelo pequeño no cambia)
         self.assertEqual(s.capaces(MODELOS["m"], nodos, [r], []), set(nodos))
+
+    def test_quien_cuenta_en_un_modelo_solo_para_lotes(self):
+        nodos = {"a": {"ram_gb": 16}, "b": {"ram_gb": 8}}
+        m = dict(self.G["m"], min_ram_gb=1024, solo_lotes={"min_ram_gb": 12})
+        self.assertEqual(s.capaces(m, nodos, [], []), set())
+        self.assertEqual(s.capaces(dict(m, solo_lotes={"min_ram_gb": 12, "cuentan_todos": True}), nodos, [], []), {"a"})
 
     def test_sin_capaces_queda_pendiente(self):
         nodos = {self.pub[n]: dict(self.nodos[self.pub[n]], clase_hw="x86", ram_gb=4) for n in self.k}
@@ -437,3 +438,7 @@ class LoteMedidaDialogos(Base):
         out3 = s.liquidar([r], [vieja_si], "faro", nodos, MODELOS, epoca=1)
         base = s.liquidar([r], [], "faro", nodos, MODELOS, epoca=1)
         self.assertEqual(out3["cuenta"], base["cuenta"])              # sin marca, como si nadie la hubiera verificado
+
+
+if __name__ == "__main__":
+    unittest.main()

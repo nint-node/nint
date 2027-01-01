@@ -24,6 +24,15 @@ class TestTiempo(unittest.TestCase):
         n.hasta = time.time() + 60
         self.assertFalse(n.sin_tiempo())
 
+    def test_en_mac_el_ciclo_cabe_en_el_turno_del_lanzador(self):
+        viejo = nn.sys.platform
+        self.addCleanup(setattr, nn.sys, "platform", viejo)
+        nn.sys.platform = "darwin"
+        self.assertEqual(nn.segundos_ciclo({}), 900)
+        self.assertEqual(nn.segundos_ciclo({"segundos_ciclo": 600}), 600)
+        nn.sys.platform = "linux"
+        self.assertEqual(nn.segundos_ciclo({}), 1080)
+
     def test_generar_para_al_acabar_el_tiempo(self):
         n = nodo({})
         n.hasta = time.time() - 1

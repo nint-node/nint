@@ -29,6 +29,7 @@ tar xzf py-win.tgz -C "$W/python" --strip-components 1
 python3 -m pip install -q --disable-pip-version-check --only-binary=:all: --no-deps --no-compile --require-hashes \
   --platform win_amd64 --python-version 3.12 --implementation cp --target "$W/python/Lib/site-packages" \
   -r "$NODO/app-windows/requisitos-win.txt"
+python3 "$AQUI/comprobar_ruedas.py" "$W/python/Lib/site-packages" || exit 1
 find "$W/python/Lib/site-packages" -name "*.dist-info" -exec rm -f {}/RECORD {}/INSTALLER {}/direct_url.json \;
 rm -rf "$W/python/Lib/test" "$W/python/Lib/idlelib" "$W/python/Lib/ensurepip" "$W/python/include" \
        "$W/python/Lib/site-packages/bin" "$W/python/Scripts"
@@ -73,7 +74,7 @@ for n in ("msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"):
     else:
         raise SystemExit(f"no encuentro {n} (runtime de Visual C++) en ningún zip")
     # 0.1.30: también junto al llama-server.exe de Ollama. Ollama lo trae solo en vulkan\ y cuenta con el PATH, que una
-    # app de la Store no usa para buscar DLL: en un Windows sin el runtime instalado salían ventanas de error.
+    # app de la Store no usa para buscar DLL: en un Windows sin el runtime instalado no podría usar la tarjeta gráfica.
     (motor / n).write_bytes(ol.read(ol_nombres[n]))
 print("trozo:", len(quiero) + 3, "ficheros,", sum(f.stat().st_size for f in dest.iterdir()) // 2 ** 20, "MB")
 P
@@ -89,7 +90,7 @@ python3 "$AQUI/comprobar_dll.py" "$W" || exit 1
 curl -fsSL --proto =https -o "$B/SHA256SUMS.red" "$URL/archivos/SHA256SUMS"
 curl -fsSL --proto =https -o "$B/SHA256SUMS.red.firma" "$URL/archivos/SHA256SUMS.firma" || { echo "la red no publica SHA256SUMS.firma" >&2; exit 1; }
 python3 "$NODO/nint_codigo_firmado.py" verificar "$B/SHA256SUMS.red" "$B/SHA256SUMS.red.firma" || { echo "SHA256SUMS sin firma válida: no se construye" >&2; exit 1; }
-for f in $(cat "$NODO/app-mac/ficheros") nint_generador_ia2.py nint_generador_ia3.py nint_idiomas.py nint_dialogos.py nint_dialogos3.py nint_lotes.py nint_historias.py nint_epoca.py nint_sorteo.py nint_emision.py nint_clientes.py nint_pago_entrena.py nint_prestamo.py nint_firmante.py nint_firmante_red.py nint_presta.py nint_trozos.py nint_auditoria_partida.py experimento_controlado.py nint_codigo_firmado.py; do
+for f in $(cat "$NODO/app-mac/ficheros") nint_generador_ia2.py nint_generador_ia3.py nint_idiomas.py nint_dialogos.py nint_dialogos3.py nint_lotes.py nint_historias.py nint_epoca.py nint_sorteo.py nint_confianza.py nint_emision.py nint_clientes.py nint_pago_entrena.py nint_prestamo.py nint_firmante.py nint_firmante_red.py nint_presta.py nint_trozos.py nint_auditoria_partida.py experimento_controlado.py nint_codigo_firmado.py; do
   e="$(awk -v f="$f" '$2==f {print $1}' "$B/SHA256SUMS.red")"
   [ -n "$e" ] || { echo "la red no publica $f" >&2; exit 1; }
   curl -fsSL --proto =https -o "$W/app/nodo/$f" "$URL/archivos/$f"

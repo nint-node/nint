@@ -66,7 +66,7 @@ done
 # clase por acelerador y _presta, nint_presta con la consulta de cada minuto); lo demás, de la carpeta del nodo.
 for f in $(cat "$AQUI/ficheros"); do if [ -f "$AQUI/nodo-051/$f" ]; then cp -X "$AQUI/nodo-051/$f" "$R/nodo/"; else cp -X "$NODO/$f" "$R/nodo/"; fi; done
 # Firmante del comité (0.4): su código va también en la app; solo trabaja si la llave del nodo está en el comité.
-for f in nint_epoca.py nint_sorteo.py nint_emision.py nint_clientes.py nint_prestamo.py nint_pago_entrena.py nint_firmante.py nint_firmante_red.py nint_codigo_firmado.py; do cp -X "$NODO/$f" "$R/nodo/"; done
+for f in nint_epoca.py nint_sorteo.py nint_confianza.py nint_emision.py nint_clientes.py nint_prestamo.py nint_pago_entrena.py nint_firmante.py nint_firmante_red.py nint_codigo_firmado.py; do cp -X "$NODO/$f" "$R/nodo/"; done
 ( cd "$R/nodo" && shasum -a 256 $(cat "$AQUI/ficheros") > SHA256SUMS.app )
 cp -X "$AQUI/NINT" "$APP/Contents/MacOS/NINT"; cp -X "$AQUI/actualizar.sh" "$AQUI/ciclo.sh" "$AQUI/vigia.sh" "$AQUI/firmante.sh" "$AQUI/ficheros" "$AQUI/desinstalar.sh" "$AQUI/comprobar-app.sh" "$R/"
 chmod 755 "$APP/Contents/MacOS/NINT" "$R/actualizar.sh" "$R/ciclo.sh" "$R/vigia.sh" "$R/firmante.sh" "$R/desinstalar.sh" "$R/comprobar-app.sh"
@@ -111,6 +111,13 @@ P
 IDENT="${NINT_IDENTIDAD:-Developer ID Application: Sebastian Goin (8ZTUXET6Z6)}"
 PERFIL="${NINT_PERFIL:-NINT}"
 find "$APP" -name "__pycache__" -prune -exec rm -rf {} + ; find "$APP" -name "*.pyc" -delete
+# Python ya compilado (.pyc) dentro del paquete firmado: sin ellos, la primera orden de Python los escribe dentro de
+# NINT.app y rompe el sello de la firma, y macOS puede decir que la app «está dañada» (visto el 26 dic al actualizarse
+# desde la 0.7.12, cuyo ciclo ya usa el Python de la app nueva). Con huella del fuente (no con fecha) valen siempre, así
+# que Python no los reescribe, y dos construcciones dan los mismos.
+PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 "$R/python-arm64/bin/python3" -m compileall -q -f -j 1 \
+  --invalidation-mode checked-hash -s "$APP" -p /Applications/NINT.app "$R"
+[ "$(find "$R" -name "*.py" | wc -l)" -eq "$(find "$R" -name "*.pyc" | wc -l)" ] || { echo "faltan .pyc" >&2; exit 1; }
 xattr -cr "$APP"
 # codesign no admite atributos extendidos (p. ej. los que pone iCloud Drive a todo lo de ~/Documents).
 if [ -n "$(xattr -lr "$APP" 2>/dev/null | head -1)" ]; then

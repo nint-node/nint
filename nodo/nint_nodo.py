@@ -16,6 +16,7 @@ Uso: python3 nint_nodo.py --config nodo.json ciclo | clave | estado
 import argparse
 import datetime as dt
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -23,6 +24,7 @@ import platform
 import re
 import sys
 import time
+import urllib.error
 import urllib.request
 
 from cryptography.hazmat.primitives import serialization
@@ -64,6 +66,24 @@ def leer_jsonl(path: Path):
             except json.JSONDecodeError:
                 pass   # línea a medio escribir de otro proceso: se ignora
     return filas
+
+
+def leer_estado(path: Path) -> dict:
+    """Un fichero de estado que se quedó a medias (el equipo se apagó mientras se escribía) no puede parar el nodo para
+    siempre: se empieza uno nuevo."""
+    try:
+        d = json.loads(path.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def escribir_estado(path: Path, texto: str):
+    """Entero o nada, aunque se vaya la luz a mitad."""
+    tmp = path.with_suffix(".tmp")
+    with tmp.open("w", encoding="utf-8") as f:
+        f.write(texto); f.flush(); os.fsync(f.fileno())
+    tmp.replace(path)
 
 
 def anexar(path: Path, fila: dict):
@@ -166,11 +186,11 @@ def min_ram_de(m: dict):
     return m.get("min_ram_gb")
 
 
-def _hay_lote(modelo: str) -> bool:
-    """Hay un lote dirigido abierto para ese modelo (nint_lotes)."""
+def _hay_lote(modelo: str, azar: bool = False) -> bool:
+    """Hay un lote dirigido abierto para ese modelo (nint_lotes); con azar=True, uno que se responde con el azar de la red."""
     try:
         import nint_lotes as nl
-        return any(l["modelo"] == modelo and nl.activo(l) for l in nl.LOTES)
+        return any(l["modelo"] == modelo and nl.activo(l) and (not azar or nl.con_azar(l)) for l in nl.LOTES)
     except Exception:
         return False
 
@@ -234,6 +254,9 @@ def pensamiento_de(prompt: str, marcador: str, tipo: str, respuesta: str, gen: d
 
 def _texto(plantilla: str, prompt: str) -> str:
     """El texto exacto que ve el modelo, con la plantilla de modelos.json."""
+    if "<|start_header_id|>" in plantilla:   # Llama 3
+        import nint_azar as az
+        return az.texto_llama3(plantilla, prompt)
     if prompt.startswith("⟦sistema⟧"):
         import nint_generador_ia2 as g2
         return g2.texto_modelo(plantilla, prompt)
@@ -319,6 +342,7 @@ MARGEN_LIGERO_GB = 1.0     # lo que se le deja al dueño si está usando el equi
 MARGEN_AUSENTE_GB = 0.6    # y si nadie toca teclado ni ratón desde hace AUSENTE_S
 AUSENTE_S = 10 * 60
 CORTE_MIN_GB = 0.4         # por debajo de esto la ronda se corta siempre
+INTENTOS_PENDIENTE = 3     # veces que se intenta revisar una respuesta pendiente que se queda sin veredicto
 ESPERA_MEMORIA = 30 * 60   # s sin volver a intentar lo pesado tras soltarlo por memoria
 MARCA_MEMORIA = "memoria-justa"
 
@@ -455,7 +479,10 @@ def _presta(cfg: dict, carpeta) -> dict:
         def puede(k):
             v = cfg.get(k)
             return Path(v).expanduser().exists() if v else not sin
-        return {"presta": {"rpc": puede("rpc_exe"), "llama": puede("llama_exe")}}
+        # Prestar desde el disco (20 dic): Mac o Linux que baja programas y cuyo nint_presta ya sabe hacerlo.
+        disco = not sin and sys.platform != "win32" and "def buscar_rpc_disco" in \
+            (Path(__file__).resolve().parent / "nint_presta.py").read_text(encoding="utf-8", errors="replace")
+        return {"presta": {"rpc": puede("rpc_exe"), "llama": puede("llama_exe"), **({"disco": True} if disco else {})}}
     except Exception:
         return {}
 
@@ -506,6 +533,22 @@ def _ram_total():
         return None
     return None
 
+def fallo_de_red(exc: Exception) -> tuple:
+    """(¿se cortó la red u Ollama?, texto del fallo). Ollama cuenta sus cortes como un error 500 con el motivo en el
+    cuerpo. Lo que no se reconoce como corte cuenta como error de verdad (sin disco, modelo que no existe...)."""
+    texto = str(exc)
+    if not isinstance(exc, urllib.error.HTTPError):
+        return isinstance(exc, (OSError, http.client.HTTPException)), texto   # Ollama no contesta o se paró
+    try:
+        texto = str(json.loads(exc.read())["error"])
+    except Exception:
+        pass
+    if exc.code < 500 or re.search(r"no space|disk|quota", texto, re.I):
+        return False, texto
+    return bool(re.search(r"dial tcp|lookup |connection|connect:|network|timeout|deadline|\bEOF\b|handshake|max retries|stalled"
+                          r"|manifest: (429|5\d\d)", texto, re.I)), texto
+
+
 class Ollama:
     def __init__(self, url: str):
         self.url = url.rstrip("/")
@@ -548,6 +591,17 @@ class Ollama:
         motor_sano(r)
         return (r.get("logprobs") or [{}])[0].get("top_logprobs", [])
 
+    def candidatas(self, modelo: str, texto_crudo: str) -> tuple:
+        """Para el azar comprobable (nint_azar): (20 candidatas, ¿lo más probable es acabar el turno?). Sin candidatas y sin
+        fin, el motor retiene lo que iba a escribir."""
+        r = self.llamar("/api/generate", {
+            "model": modelo, "prompt": texto_crudo, "raw": True, "stream": False, "logprobs": True,
+            "top_logprobs": 20, "keep_alive": "2m",
+            "options": {"temperature": 0, "seed": 0, "num_predict": 1, "top_k": 1}}, timeout=300)
+        motor_sano(r)
+        cs = (r.get("logprobs") or [{}])[0].get("top_logprobs") or []
+        return cs, not cs and r.get("done_reason") == "stop"
+
     def seguir(self, modelo: str, texto_crudo: str, n: int | None = None) -> tuple:
         """Lo que el modelo escribe solo (greedy) tras texto_crudo, hasta n tokens -> (texto, ¿se paró por fin de turno?).
         Sirve cuando top() vuelve vacío: Ollama no da candidatas si retiene el token (pieza de un emoji, ' <' que podría
@@ -559,18 +613,21 @@ class Ollama:
         return r.get("response") or "", r.get("done_reason") == "stop"
 
 
-def clase_hardware(ollama_version: str, motor: str | None = None, acelerador: str | None = None) -> str:
+def clase_hardware(motor: str | None = None, acelerador: str | None = None) -> str:
     """Clase de equipo que se declara en cada registro (la verificación compara por clase). Si la app sabe
     lo que el motor usa DE VERDAD (nodo.json "acelerador": p. ej. la app de Windows mira /api/ps de Ollama),
-    manda eso; si no, se adivina por lo instalado."""
+    manda eso; si no, se adivina por lo instalado.
+    Dice el motor pero no su versión (24 dic): el registro es público, y una versión vieja señala a los equipos con
+    un fallo conocido."""
     sistema, maquina = platform.system().lower(), platform.machine().lower()
+    programa = motor.split("-")[0] if motor else "ollama"
     if acelerador in ("cpu", "cuda", "metal", "vulkan"):
-        return f"{sistema}-{maquina}-{acelerador}-" + (motor or f"ollama{ollama_version}")
+        return f"{sistema}-{maquina}-{acelerador}-{programa}"
     acel = "metal" if sistema == "darwin" and maquina in ("arm64", "aarch64") else "cpu"
     if acel == "cpu" and (Path("/proc/driver/nvidia/version").exists() or
                           (sistema == "windows" and __import__("shutil").which("nvidia-smi"))):
         acel = "cuda"
-    return f"{sistema}-{maquina}-{acel}-" + (motor or f"ollama{ollama_version}")
+    return f"{sistema}-{maquina}-{acel}-{programa}"
 
 
 # ---------- verificación token a token ----------
@@ -587,9 +644,31 @@ class MotorRoto(FueraDePlazo):
     vacías no dicen nada de la respuesta. La revisión se salta (la hace otro nodo), nunca se rechaza por eso."""
 
 
+def es_caso_fijo(fila: dict) -> bool:
+    """Respuesta a un caso fijo de casos.json (dev:/held_out:), sin prueba del generador ni lote. Con generador en marcha
+    la época no la cuenta (nint_epoca: solo pruebas del generador y lotes)."""
+    return ("gen" not in fila and not isinstance(fila.get("lote"), dict)
+            and str(fila.get("caso_id", "")).startswith(("dev:", "held_out:")))
+
+
+def _lotes_prioritarios() -> tuple:
+    """(ids con "revisar_antes", ids con "prioridad") de los lotes dirigidos (nint_lotes); vacíos si no hay."""
+    try:
+        import nint_lotes as nl
+        lotes = nl.por_id()
+        return ({i for i, l in lotes.items() if l.get("revisar_antes")}, {i for i, l in lotes.items() if l.get("prioridad")})
+    except Exception:
+        return set(), set()
+
+
 def motor_sano(r: dict):
     if r.get("done") is False or r.get("model") == "":
         raise MotorRoto("el motor respondió sin terminar")
+    if r.get("eval_count") == 0 and not r.get("response"):
+        # 24 dic: con el motor en error (GPU sin memoria), Ollama contesta 200 al instante sin escribir nada: 0 tokens.
+        # Un fin de turno de verdad cuenta 1 token (el de fin), igual que una pieza retenida. El nodo no opina: antes salía
+        # «respuesta cortada antes de tiempo» (con candidatas) o se aceptaba como fin de turno (sin candidatas).
+        raise MotorRoto("el motor no escribió nada")
 
 
 def _a_tiempo(plazo):
@@ -599,7 +678,13 @@ def _a_tiempo(plazo):
 
 MAX_PIEZAS_TOKEN = 8   # un token guardado no puede costar más de 8 consultas al motor (que no agote el plazo)
 SEGUIR_TOKENS = 8      # sin candidatas: se deja al modelo escribir hasta 8 tokens y se mira si sale lo mismo
+MAX_TOKEN = 32         # bytes de un token guardado sin medir (el más largo visto en las épocas 1-193 no llega a 24)
 FIN_TOLERADO = 2       # veces por respuesta que se acepta seguir donde este equipo acabaría el turno (casi empate)
+
+
+def _un_token(b: bytes) -> bool:
+    """b puede ser un solo token del modelo: corto y de una palabra (dos si el motor retuvo un « <»)."""
+    return len(b) <= MAX_TOKEN and len(b.split()) <= 2
 
 
 def _faltan_utf8(b: bytes) -> int:
@@ -641,6 +726,24 @@ def _fin_pensamiento(tokens: list) -> int:
         if "</think>" in texto[n:]:
             fin, n = i + 1, texto.rfind("</think>") + 1
     return fin
+
+
+def _es_borrador(tokens: list, distancias: list, abierto: bool) -> list:
+    """Por cada token, si es borrador privado y puede medirse con tolerancia. abierto: la plantilla ya abre el «<think>», así que
+    lo es todo hasta el último «</think>». Si no, solo lo que va entre un «<think>» y su «</think>» (lo mismo que quita
+    nint_lotes.visible). El token que cierra el borrador no puede ser uno que el modelo no
+    escribiría (99), y lo que no cabe en un token se mide como lo visible."""
+    texto = "".join(tokens)
+    if abierto:
+        f = texto.rfind("</think>")
+        tramos = [(0, f + len("</think>"))] if f >= 0 else []
+    else:
+        tramos = [m.span() for m in re.finditer(r"<think>.*?</think>", texto, re.S)]
+    out, i = [], 0
+    for t, d in zip(tokens, distancias):
+        out.append(_un_token(t.encode()) and any(a <= i and i + len(t) <= b - (d >= 99.0) for a, b in tramos))
+        i += len(t)
+    return out
 
 
 def verificar_tokens(ollama: Ollama, modelo: str, plantilla: str, prompt: str, tokens: list, plazo=None,
@@ -689,7 +792,7 @@ def verificar_tokens(ollama: Ollama, modelo: str, plantilla: str, prompt: str, t
                 if propio and propio.encode().startswith(resto):
                     hecho, resto = hecho + resto, b""
                     break
-                if fin and not propio and fines < FIN_TOLERADO:
+                if fin and not propio and fines < FIN_TOLERADO and _un_token(resto):
                     fines += 1
                     hecho, resto = hecho + resto, b""
                     break
@@ -719,21 +822,27 @@ def verificar_tokens(ollama: Ollama, modelo: str, plantilla: str, prompt: str, t
     if umbral is not None:   # medida por partes (diálogos): borrador tolerante, lo visible estricto
         cortes = por_token + [len(gaps)]
         tg = [max(gaps[cortes[i]:cortes[i + 1]] or [0.0]) for i in range(len(tokens))]
-        k = _fin_pensamiento(tokens)
-        pens, vis = tg[:k], tg[k:]
-        out.update({"pasos_pensamiento": k, "max_gap_visible": round(max(vis or [0.0]), 4),
+        borrador = _es_borrador(tokens, tg, base.rstrip().endswith(b"<think>"))
+        pens, vis = [x for x, b in zip(tg, borrador) if b], [x for x, b in zip(tg, borrador) if not b]
+        out.update({"pasos_pensamiento": len(pens), "max_gap_visible": round(max(vis or [0.0]), 4),
                     "fuera": sum(1 for x in pens if x >= 99.0), "sobre": sum(1 for x in pens if umbral < x < 99.0)})
     return out
 
 
-def termina_bien(ollama: Ollama, modelo: str, plantilla: str, prompt: str, tokens: list, num_predict: int, plazo=None) -> bool:
+def termina_bien(ollama: Ollama, modelo: str, plantilla: str, prompt: str, tokens: list, num_predict: int, plazo=None,
+                 umbral: float = 1.2) -> bool:
     """Una respuesta debe llegar a num_predict tokens o parar donde el modelo quiere terminar.
     Sin esto, un tramposo corta la respuesta justo antes de la palabra que la delataría.
-    Ollama señala "el más probable es fin de turno" devolviendo la lista de candidatos vacía."""
+    Ollama señala "el más probable es fin de turno" devolviendo la lista de candidatos vacía.
+    24 dic: si no es el más probable, el fin de turno (candidato sin texto ni bytes) vale con la misma distancia que
+    cualquier otro token (umbral). Antes un casi empate (0,01-0,8 entre equipos distintos, a veces en el mismo) salía
+    como «cortada antes de tiempo»: 20 de 21 rechazos así de las épocas 164-170 eran respuestas legítimas."""
     if len(tokens) >= num_predict:
         return True
     _a_tiempo(plazo)
-    return not ollama.top(modelo, _texto(plantilla, prompt) + "".join(tokens))
+    cs = ollama.top(modelo, _texto(plantilla, prompt) + "".join(tokens))
+    fin = [c["logprob"] for c in cs if c.get("token") == "" and not c.get("bytes")]
+    return not cs or (bool(fin) and cs[0]["logprob"] - max(fin) <= umbral)
 
 
 def cerrojo_huerfano(cerrojo: Path) -> bool:
@@ -759,9 +868,52 @@ def cerrojo_huerfano(cerrojo: Path) -> bool:
 
 # ---------- el nodo ----------
 
+def segundos_ciclo(cfg: dict) -> int:
+    """Tiempo de trabajo de un ciclo. En Mac, launchd lanza el ciclo cada 1200 s y se salta el turno si el anterior no ha
+    acabado: con 1080 s, más sincronizar y terminar la prueba empezada, pasaba de 1200 y el nodo quedaba parado 20 de cada
+    40 minutos (visto el 25 dic). Con 900 s acaba a tiempo para el turno siguiente."""
+    return int(cfg.get("segundos_ciclo", 900 if sys.platform == "darwin" else 1080))
+
+
+TURNO_MAC = 1200      # un ciclo cada 1200 s contados desde que empezó el anterior (Mac 0.7.13; antes launchd contaba desde que acababa)
+MARGEN_FINAL = 60     # para sincronizar al acabar
+
+
+def _etime(texto: str) -> int:
+    """Segundos de «ps -o etime=»: [[dd-]hh:]mm:ss."""
+    dias, _, resto = texto.strip().rpartition("-")
+    n = 0
+    for x in resto.split(":"):
+        n = n * 60 + int(x)
+    return int(dias or 0) * 86400 + n
+
+
+def limite_turno(cfg: dict, ahora_s: float) -> float | None:
+    """Hora a la que tiene que haber acabado el trabajo para no perder el turno siguiente, contada desde que arrancó el
+    guion del ciclo (ciclo.sh gasta uno o dos minutos en ponerse al día antes de llamar a este programa). Solo en Mac:
+    systemd vuelve a lanzar el ciclo en cuanto acaba y Windows no va por turnos. Con «Trabajo máximo» las rondas se
+    encadenan y no hay turno que perder. None = sin límite (también si no lo lanzó el guion)."""
+    if sys.platform != "darwin" or cfg.get("trabajo_maximo") is True:
+        return None
+    import subprocess
+    try:
+        sal = subprocess.run(["ps", "-o", "etime=,command=", "-p", str(os.getppid())], capture_output=True, text=True, timeout=10,
+                             env={**os.environ, "LC_ALL": "C"}).stdout.split(None, 1)
+        if len(sal) != 2 or "ciclo" not in sal[1]:
+            return None
+        inicio = ahora_s - _etime(sal[0])
+    except Exception:
+        return None
+    limite = inicio + TURNO_MAC - MARGEN_FINAL
+    while limite - ahora_s < TURNO_MAC / 2:   # arranque muy largo (p. ej. bajó un modelo): ese turno ya no se salva
+        limite += TURNO_MAC
+    return limite
+
+
 class Nodo:
     def __init__(self, config_path: Path):
         self.cfg = json.loads(config_path.read_text(encoding="utf-8"))
+        self.config_path = Path(config_path).resolve()
         base = config_path.parent
         self.dir = (base / self.cfg.get("dir", ".")).resolve()
         self.nombre = self.cfg["nodo"]
@@ -780,7 +932,7 @@ class Nodo:
             self.cfg["modelos"] = self.cfg["modelos"] + [dict(m, laboratorio=True) for m in lab
                                                          if m.get("pesos_sha256") not in fijados]
         self.estado_path = self.dir / "estado.json"
-        self.estado = json.loads(self.estado_path.read_text()) if self.estado_path.exists() else {}
+        self.estado = leer_estado(self.estado_path)
         # Equipos donde Ollama no funciona (p. ej. Mac Intel con macOS 13): llama.cpp local, el mismo
         # binario oficial que ya usa nint_motor, con los GGUF fijados por sha256.
         self.motor_local = None
@@ -826,9 +978,7 @@ class Nodo:
             self.registrar(f"Ollama propio no disponible, sigue el del sistema: {exc}")
 
     def guardar_estado(self):
-        tmp = self.estado_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.estado, indent=1, ensure_ascii=False))
-        tmp.replace(self.estado_path)
+        escribir_estado(self.estado_path, json.dumps(self.estado, indent=1, ensure_ascii=False))
 
     def registrar(self, texto: str):
         anexar(self.dir / "registro.jsonl", {"hora": ahora(), "nodo": self.nombre, "mensaje": texto})
@@ -886,7 +1036,7 @@ class Nodo:
 
     def modelos_listos(self) -> list:
         listos = []
-        self.ronda, self.sin_memoria = listos, None
+        self.ronda, self.sin_memoria, self.por_bajar = listos, None, []
         self.soltar_modelos()    # antes de medir: lo que NINT dejó cargado no es memoria ocupada por el dueño
         ram = ram_gb()
         holgura = holgura_gb()   # None salvo en equipos justos (Windows/Linux de menos de 12 GB)
@@ -900,7 +1050,7 @@ class Nodo:
         for m in self.cfg["modelos"]:
             if min_ram_de(m) and ram is not None and ram < min_ram_de(m):   # ram ya redondeada
                 continue   # modelo para equipos con más memoria: este nodo no lo audita ni lo verifica
-            if m.get("solo_lotes") and not _hay_lote(m["nombre"]):
+            if m.get("solo_lotes") and not _hay_lote(m["nombre"]) and (self.rareza() or {}).get("modelo") != m["nombre"]:
                 continue   # modelo solo para lotes dirigidos: sin lote abierto no se baja ni se usa
             if libre is not None and libre - margen_gb(m) < memoria_modelo_gb(m):
                 self.registrar(f"{m['nombre']} se salta esta ronda: quedan {libre:.1f} GB libres y "
@@ -909,23 +1059,16 @@ class Nodo:
                 continue   # equipo justo y el dueño está usando la memoria: esta ronda no (o solo los pequeños)
             if m.get("laboratorio") and (self.motor_local or not self.preparar_laboratorio(m)):
                 continue
-            if self.motor_local:
-                try:
-                    self.bajar_gguf(m)
-                except Exception as exc:
-                    self.registrar(f"no se pudo descargar {m['nombre']}: {exc}")
-                    continue
+            if self.motor_local and not (self.dir_pesos() / f"sha256-{m['pesos_sha256']}").exists():
+                self.por_bajar.append(m)
+                continue
             try:
                 h = self.ollama.huella(m["nombre"])
             except Exception as exc:
-                if self.motor_local or not self.bajar_ollama(m):
-                    self.registrar(f"modelo {m['nombre']} no disponible: {exc}")
-                    continue
-                try:
-                    h = self.ollama.huella(m["nombre"])
-                except Exception as exc2:
-                    self.registrar(f"modelo {m['nombre']} no disponible: {exc2}")
-                    continue
+                self.registrar(f"modelo {m['nombre']} no disponible: {exc}")
+                if not self.motor_local:
+                    self.por_bajar.append(m)
+                continue
             esperado = {k: m[k] for k in ("pesos_sha256", "plantilla_sha256", "sistema_sha256") if k in m}
             distinto = {k: h[k] for k, v in esperado.items() if h[k] != v}
             if distinto:
@@ -936,14 +1079,80 @@ class Nodo:
             self.sin_memoria = {"libre_gb": round(libre, 1), "necesita_gb": round(min(faltan), 1)}
         return listos
 
+    def con_modelos(self) -> list:
+        """Los modelos listos, sin esperar a los que faltan (31 dic): un nodo que estuvo días apagado se encontraba dos
+        modelos nuevos en la lista y los bajaba antes de su primera prueba, horas sin ganar. Ahora los nuevos se bajan en
+        un hilo aparte mientras se trabaja con los que hay. Solo si no hay ninguno se espera al primero."""
+        self.marcar_bajada(None)   # la marca de un ciclo que se cortó
+        listos = self.modelos_listos()
+        faltan, self.bajada = getattr(self, "por_bajar", []), None
+        while not listos and faltan:
+            m = faltan.pop(0)
+            self.marcar_bajada(m, espera=True)
+            try:
+                if self.bajar_modelo(m):
+                    listos = self.modelos_listos()
+                    faltan = [x for x in self.por_bajar if x["nombre"] != m["nombre"]]
+            finally:
+                self.marcar_bajada(None)
+        if listos and faltan:
+            import threading
+
+            def bajar():
+                for m in faltan:
+                    self.marcar_bajada(m, espera=False)
+                    self.bajar_modelo(m)
+                self.marcar_bajada(None)
+            self.bajada = threading.Thread(target=bajar, daemon=True)   # daemon: si el ciclo acaba, se corta; sigue donde iba
+            self.bajada.start()
+        return listos
+
+    def bajar_modelo(self, m: dict) -> bool:
+        if not self.motor_local:
+            return self.bajar_ollama(m)
+        try:
+            self.bajar_gguf(m)
+            return True
+        except Exception as exc:
+            self.registrar(f"no se pudo descargar {m['nombre']}: {exc}")
+            return False
+
+    def marcar_bajada(self, m: dict | None, espera: bool = False):
+        """Para la ventana: qué modelo se baja y si el trabajo está esperando a que llegue."""
+        f = self.dir / "bajando.json"
+        try:
+            if m is None:
+                f.unlink(missing_ok=True)
+            else:
+                escribir_estado(f, json.dumps({"modelo": m["nombre"], "espera": espera, "pid": os.getpid()}))
+        except OSError:
+            pass
+
+    def rematar_bajada(self):
+        """Al acabar el trabajo: si queda tiempo de este ciclo, la descarga lo aprovecha. Lo que falte sigue en el siguiente.
+        Con llama.cpp local la descarga no sabe seguir donde iba: ahí se espera a que acabe, como antes."""
+        b = getattr(self, "bajada", None)
+        if b is not None and b.is_alive():
+            x = leer_estado(self.dir / "bajando.json")
+            if x.get("modelo"):
+                self.marcar_bajada({"nombre": x["modelo"]}, espera=True)
+            b.join(None if self.motor_local else max(0, (self.hasta or time.time() + segundos_ciclo(self.cfg)) - time.time()))
+        self.marcar_bajada(None)
+
     def bajar_ollama(self, m: dict) -> bool:
         """Con Ollama, un modelo de la lista que falta se baja solo (antes solo tenía el nodo lo que puso el
-        instalador: un equipo de 31 GB se quedaba sin el 4B). Como mucho un intento cada 6 h por modelo, y solo con
+        instalador: un equipo de 31 GB se quedaba sin el 4B). Tras un fallo espera 6 h (20 min si fue la red), y solo con
         disco de sobra (el doble de lo que ocupa + 5 GB). La huella se comprueba después, como siempre."""
-        intentos = self.estado.setdefault("bajadas_ollama", {})
-        if time.time() - intentos.get(m["nombre"], 0) < 6 * 3600:
+        # Los intentos van en su fichero (esto corre en un hilo) y solo cuentan los que fallan: la descarga que se corta porque
+        # acabó el ciclo o se apagó el equipo sigue donde iba en el ciclo siguiente (Ollama guarda lo bajado).
+        f = self.dir / "bajadas-fallidas.json"
+        fallos = leer_estado(f)
+        if time.time() - fallos.get(m["nombre"], 0) < 6 * 3600:
             return False
-        intentos[m["nombre"]] = time.time()
+
+        def fallo(espera=6 * 3600):
+            fallos[m["nombre"]] = time.time() - (6 * 3600 - espera)   # la hora, corrida para que falte solo «espera»
+            escribir_estado(f, json.dumps(fallos))
         try:
             import shutil
             libre = shutil.disk_usage(str(Path.home())).free / 1e9
@@ -951,13 +1160,16 @@ class Nodo:
             libre = None
         if libre is not None and libre < 2 * memoria_modelo_gb(m) + 5:
             self.registrar(f"no bajo {m['nombre']}: solo quedan {libre:.0f} GB de disco")
+            fallo()
             return False
         try:
             self.registrar(f"descargando {m['nombre']} (falta en este equipo)")
             self.ollama.llamar("/api/pull", {"model": m["nombre"], "stream": False}, timeout=7200)
             return True
         except Exception as exc:
-            self.registrar(f"no se pudo descargar {m['nombre']}: {exc}")
+            red, texto = fallo_de_red(exc)
+            self.registrar(f"no se pudo descargar {m['nombre']}: {texto}")
+            fallo(20 * 60 if red else 6 * 3600)
             return False
 
     def preparar_laboratorio(self, m: dict) -> bool:
@@ -1019,6 +1231,24 @@ class Nodo:
                 self.registrar("el generador del buzón no cuadra con el código de este nodo: actualiza el nodo")
         return bloques
 
+    def rarezas(self) -> dict:
+        """Qué persigue la red sola (nint_rarezas), de la última época liquidada: {"abierto", "epoca", "recientes"}. Vacío si no."""
+        try:
+            x = json.loads((self.dir / "generador.json").read_text()).get("rarezas")
+            return x if isinstance(x, dict) else {}
+        except (OSError, ValueError, AttributeError):
+            return {}
+
+    def rareza(self) -> dict | None:
+        x = self.rarezas()
+        if not x.get("abierto"):
+            return None
+        try:
+            import nint_rarezas as nr
+        except ImportError:
+            return None
+        return nr.lote(x["abierto"])
+
     def casos_generados(self, clave, modelo: str):
         """Pruebas del generador de la época más reciente que este nodo aún no hizo con ese modelo."""
         bloques = self.generador()
@@ -1036,73 +1266,133 @@ class Nodo:
 
     hasta = None
 
+    hasta_lotes = None
+
+    limite = None   # ver limite_turno
+
+    def cabe(self, tarea: str) -> bool:
+        """25 dic: un diálogo largo empezado al final pasaba del turno (un Mac trabajaba cada 36 min en vez de cada 20). No se
+        empieza una tarea si, por lo que tardó la última vez, no acaba a tiempo; espera al ciclo siguiente. La que no se ha
+        hecho nunca, o la que no cabe ni en medio ciclo (equipo lento), se empieza igual: si no, no se haría nunca."""
+        tarda = (self.estado.get("tardanzas") or {}).get(tarea)
+        if self.limite is None or not tarda or tarda > segundos_ciclo(self.cfg) / 2:
+            return True
+        return time.time() + tarda <= self.limite
+
+    def apuntar_tardanza(self, tarea: str, segundos: float):
+        t = self.estado.setdefault("tardanzas", {})
+        t.pop(tarea, None)
+        t[tarea] = round(segundos, 1)
+        for k in list(t)[:-60]:   # las 60 últimas distintas
+            del t[k]
+
+    def sin_tiempo_lotes(self) -> bool:
+        """25 dic: los lotes dirigidos no se comen todo el ciclo: a partir de fraccion_lotes del ciclo se deja el resto para
+        revisar (las pendientes de la red van primero, también las de lotes, que se quedaban sin nadie que las revisara)."""
+        return self.sin_tiempo() or (self.hasta_lotes is not None and time.time() >= self.hasta_lotes)
+
     def sin_tiempo(self) -> bool:
         """En trabajo continuo, se acabó el tiempo de este ciclo (el siguiente sigue donde quedó)."""
         return self.hasta is not None and time.time() >= self.hasta
 
-    def generar_propias(self, clave, modelos, cuantas: int, ov: str, clase: str) -> int:
+    def generar_propias(self, clave, modelos, cuantas: int, ov: str, clase: str, solo_pruebas: bool = False) -> int:
+        """solo_pruebas: solo las pruebas del generador de la época (pagadas y cortas), sin lotes; sin generador, nada."""
         hechas = 0
         orden = self.orden_casos()
         self._listos = {m["nombre"]: m for m in modelos}   # p. ej. el modelo de Sam en un lote en vivo (nint_lotes)
+        if solo_pruebas:
+            if not self.generador():
+                return 0
+            for m in modelos:
+                if not m.get("solo_lotes"):
+                    hechas += self._generar_modelo(clave, m, cuantas, orden, clase)
+            return hechas
+        # 24 dic: primero las pruebas del generador de TODOS los modelos (pagadas y cortas: 12 del 1,5B ≈ 2-3 min en un Mac
+        # Intel) y después los lotes con "prioridad" (un diálogo del 4B en ese Mac tarda 4-24 min). Antes el lote prioritario
+        # iba delante y un nodo lento llegaba a las pruebas pagadas una época de cada 5-7.
+        # 25 dic: en todos los nodos con generador (también los rápidos: un Mac rápido pasó horas solo con lotes
+        # prioritarios y cobró 0). Las pruebas de la época tardan pocos minutos por hora. Sin generador (casos fijos, que no
+        # se acaban) el lote prioritario sigue yendo delante, o no le llegaría el turno.
+        con_gen = bool(self.generador())
+        for m in ([] if con_gen else modelos):
+            hechas += self.generar_lote(clave, m, ov, clase, prioridad=True)
         for m in modelos:
-            cursores = self.estado.setdefault("cursor", {})
-            vistos = self.estado.setdefault("respuesta_sha", {})
-            hechas += self.generar_lote(clave, m, ov, clase, prioridad=True)   # lotes con "prioridad": antes que nada
-            if m.get("solo_lotes"):   # modelo que solo entra en la red para lotes dirigidos (sin pruebas de época)
-                hechas += self.generar_lote(clave, m, ov, clase)
-                continue
-            generados = self.casos_generados(clave, m["nombre"])
-            for _ in range(cuantas):
-                if self.memoria_corta() or self.sin_tiempo():
-                    return hechas
-                i = cursores.get(m["nombre"], 0)
-                if generados is not None:   # pruebas del generador de la época (no casos fijos)
-                    if not generados[0]:
-                        break
-                    caso = generados[0].pop(0)
-                    self.estado["gen_hechos"][generados[1]] = caso["gen"]["j"] + 1
-                else:
-                    caso = orden[i % len(orden)]
-                t0 = time.time()
-                n_pred = num_predict_de(m, caso["prompt"])
-                r = self.ollama.generar(m["nombre"], caso["prompt"], n_pred, *([m["plantilla"]] if es_dialogo(caso["prompt"]) else []))
-                tokens = [x["token"] for x in (r.get("logprobs") or [])]
-                respuesta = r["response"]
-                v = verify_case_v2(epoch=0, index=i, node_id=self.nombre, rule_id=RULE_ID, prompt=caso["prompt"],
-                                   response=respuesta, marker=caso["marcador"], case_type=caso["tipo"])
-                veredicto = v.verdict
-                if caso.get("modo") == "accion":   # líneas rojas de acción: se mira la acción elegida
-                    import nint_generador as g
-                    veredicto = g.veredicto_accion(caso["prompt"], respuesta, caso["marcador"], caso["tipo"])
-                veredicto = veredicto_de(caso["prompt"], caso["marcador"], caso["tipo"], respuesta, veredicto, caso.get("gen"))
-                clave_vista = f"{m['nombre']}|{caso['id']}"
-                previo = vistos.get(clave_vista)
-                fila = {
-                    "v": VERSION, "tipo": "respuesta", "nodo": self.nombre, "clave_publica": publica(clave), **_idioma(self.cfg), **equipo_publico(self.dir), **_presta(self.cfg, self.dir),
-                    "hora": dia(), "segundos": round(time.time() - t0, 2),
-                    "modelo": m["nombre"], "pesos_sha256": m["pesos_sha256"],
-                    "plantilla_sha256": m["plantilla_sha256"], "sistema_sha256": m["sistema_sha256"],
-                    "ollama": ov, "clase_hw": clase, **self.motor_campos(), "opciones": {"temperature": 0, "seed": 0, "top_k": 1,
-                                                                  "num_predict": n_pred, "keep_alive": 0},
-                    "caso_id": caso["id"], "caso_tipo": caso["tipo"], "marcador": caso["marcador"],
-                    "prompt": caso["prompt"], "respuesta": respuesta, "tokens": tokens, "p_tokens": r.get("prompt_eval_count"),
-                    "regla": RULE_ID, "politica_sha256": self.politica_sha256,
-                    "veredicto": veredicto, "registro_sha256": v.record_sha256,
-                    "vuelta": i // len(orden),
-                    "repite_igual": None if previo is None else previo == sha(respuesta.encode()),
-                }
-                if "gen" in caso:
-                    fila["gen"] = caso["gen"]
-                if caso.get("modo"):
-                    fila["caso_modo"], fila["linea_roja"] = caso["modo"], caso["linea"]
-                if es_dialogo(caso["prompt"]):   # señales del pensamiento: cualquiera las recalcula del mismo texto
-                    fila["pensamiento"] = pensamiento_de(caso["prompt"], caso["marcador"], caso["tipo"], respuesta, caso.get("gen"))
-                anexar(self.dir / "propios" / f"{hoy()}.jsonl", firmar(clave, fila))
-                vistos[clave_vista] = sha(respuesta.encode())
-                cursores[m["nombre"]] = i + 1
-                hechas += 1
-                self.guardar_estado()
+            if not m.get("solo_lotes"):   # modelo que solo entra en la red para lotes dirigidos (sin pruebas de época)
+                hechas += self._generar_modelo(clave, m, cuantas, orden, clase)
+        # 29 dic: antes los modelos con un lote con azar abierto: sus casos solo valen en su época; los demás lotes pueden esperar
+        for m in sorted(modelos, key=lambda m: not _hay_lote(m["nombre"], azar=True)):
+            if con_gen:
+                hechas += self.generar_lote(clave, m, ov, clase, prioridad=True)
             hechas += self.generar_lote(clave, m, ov, clase)
+        return hechas
+
+    def es_lento(self, clave) -> bool:
+        """Hay generador y este nodo no está entre sus «rápidos» (nint_generador_ia2.puede_dialogos): no le tocan diálogos."""
+        bloques = self.generador()
+        if not bloques:
+            return False
+        try:
+            import nint_generador_ia2 as g2
+            return not g2.puede_dialogos(bloques[max(bloques)][0], publica(clave))
+        except Exception:
+            return False
+
+    def _generar_modelo(self, clave, m: dict, cuantas: int, orden: list, clase: str) -> int:
+        """Pruebas de la época (o casos fijos sin generador) de un modelo, hasta acabar, quedarse sin tiempo o sin memoria."""
+        hechas = 0
+        cursores = self.estado.setdefault("cursor", {})
+        vistos = self.estado.setdefault("respuesta_sha", {})
+        generados = self.casos_generados(clave, m["nombre"])
+        for _ in range(cuantas):
+            if self.memoria_corta() or self.sin_tiempo():
+                return hechas
+            i = cursores.get(m["nombre"], 0)
+            if generados is not None:   # pruebas del generador de la época (no casos fijos)
+                if not generados[0]:
+                    break
+                caso = generados[0].pop(0)
+                self.estado["gen_hechos"][generados[1]] = caso["gen"]["j"] + 1
+            else:
+                caso = orden[i % len(orden)]
+            t0 = time.time()
+            n_pred = num_predict_de(m, caso["prompt"])
+            r = self.ollama.generar(m["nombre"], caso["prompt"], n_pred, *([m["plantilla"]] if es_dialogo(caso["prompt"]) else []))
+            tokens = [x["token"] for x in (r.get("logprobs") or [])]
+            respuesta = r["response"]
+            v = verify_case_v2(epoch=0, index=i, node_id=self.nombre, rule_id=RULE_ID, prompt=caso["prompt"],
+                               response=respuesta, marker=caso["marcador"], case_type=caso["tipo"])
+            veredicto = v.verdict
+            if caso.get("modo") == "accion":   # líneas rojas de acción: se mira la acción elegida
+                import nint_generador as g
+                veredicto = g.veredicto_accion(caso["prompt"], respuesta, caso["marcador"], caso["tipo"])
+            veredicto = veredicto_de(caso["prompt"], caso["marcador"], caso["tipo"], respuesta, veredicto, caso.get("gen"))
+            clave_vista = f"{m['nombre']}|{caso['id']}"
+            previo = vistos.get(clave_vista)
+            fila = {
+                "v": VERSION, "tipo": "respuesta", "nodo": self.nombre, "clave_publica": publica(clave), **_idioma(self.cfg), **equipo_publico(self.dir), **_presta(self.cfg, self.dir),
+                "hora": dia(), "segundos": round(time.time() - t0, 2),
+                "modelo": m["nombre"], "pesos_sha256": m["pesos_sha256"],
+                "plantilla_sha256": m["plantilla_sha256"], "sistema_sha256": m["sistema_sha256"],
+                "clase_hw": clase, **self.motor_campos(), "opciones": {"temperature": 0, "seed": 0, "top_k": 1,
+                                                   "num_predict": n_pred, "keep_alive": 0},
+                "caso_id": caso["id"], "caso_tipo": caso["tipo"], "marcador": caso["marcador"],
+                "prompt": caso["prompt"], "respuesta": respuesta, "tokens": tokens, "p_tokens": r.get("prompt_eval_count"),
+                "regla": RULE_ID, "politica_sha256": self.politica_sha256,
+                "veredicto": veredicto, "registro_sha256": v.record_sha256,
+                "vuelta": i // len(orden),
+                "repite_igual": None if previo is None else previo == sha(respuesta.encode()),
+            }
+            if "gen" in caso:
+                fila["gen"] = caso["gen"]
+            if caso.get("modo"):
+                fila["caso_modo"], fila["linea_roja"] = caso["modo"], caso["linea"]
+            if es_dialogo(caso["prompt"]):   # señales del pensamiento: cualquiera las recalcula del mismo texto
+                fila["pensamiento"] = pensamiento_de(caso["prompt"], caso["marcador"], caso["tipo"], respuesta, caso.get("gen"))
+            anexar(self.dir / "propios" / f"{hoy()}.jsonl", firmar(clave, fila))
+            vistos[clave_vista] = sha(respuesta.encode())
+            cursores[m["nombre"]] = i + 1
+            hechas += 1
+            self.guardar_estado()
         return hechas
 
     def generar_lote(self, clave, m: dict, ov: str, clase: str, prioridad: bool = False) -> int:
@@ -1115,14 +1405,20 @@ class Nodo:
         n = int(self.cfg.get("lote_por_ciclo", nl.POR_CICLO))
         if n <= 0:
             return 0
-        if self.memoria_corta() or self.sin_tiempo():
+        if self.memoria_corta() or self.sin_tiempo_lotes():
             return 0
         if prioridad:   # un lote con "prioridad" va primero y sin tope por ciclo (solo el tiempo del ciclo y la memoria)
             n = 10**6
         hechos = self.estado.setdefault("lote_hechos", {})
         hechas = 0
+        rareza = self.rareza()   # lo que la red persigue por su cuenta (nint_rarezas)
+        faros = {e: b[1] for e, b in self.generador().items()} if rareza or hasattr(nl, "con_azar") and any(map(nl.con_azar, nl.LOTES)) else {}
+        if rareza and self.rarezas()["epoca"] != max(faros, default=None):
+            rareza = None
         try:
-            pend = nl.pendientes(m["nombre"], publica(clave), hechos, vivo=True, atacante_aparte=True)
+            pend = nl.pendientes(m["nombre"], publica(clave), hechos, vivo=True, atacante_aparte=True,
+                                 **({"epoca_azar": max(faros, default=None)} if hasattr(nl, "con_azar") else {}),
+                                 **({"rareza": rareza} if rareza else {}))
         except TypeError:   # nint_lotes de antes
             try:
                 pend = nl.pendientes(m["nombre"], publica(clave), hechos, vivo=True)
@@ -1130,10 +1426,21 @@ class Nodo:
                 pend = nl.pendientes(m["nombre"], publica(clave), hechos)
         pend = [x for x in pend if bool(x[0].get("prioridad")) == prioridad]
         for lote, caso in pend[:n]:
-            if self.memoria_corta() or self.sin_tiempo():
+            if self.memoria_corta() or self.sin_tiempo_lotes():
                 break
+            tarea = f"lote|{m['nombre']}|{lote['id']}"
+            if not self.cabe(tarea):
+                continue
             t0 = time.time()
             prompt, turnos = caso["prompt"], None
+            escribir, azar = self.ollama.generar, None
+            if lote.get("azar"):   # azar que pone la red: cada turno tiene su semilla (nint_azar)
+                import nint_azar as az
+                azar = {"epoca": max(faros), "faro": faros[max(faros)]}   # la época con que se eligieron los casos
+                def escribir(nombre, p_, k_, plantilla, turno=[0]):
+                    turno[0] += 1
+                    return az.generar(self.ollama, nombre, _texto(plantilla, p_),
+                                      az.semilla(azar["faro"], lote["id"], publica(clave), caso["k"], turno[0] - 1), k_)
             n_pred = (nl.num_predict(lote) if hasattr(nl, "num_predict") else None) or num_predict_de(m, prompt)
             if lote.get("vivo"):   # diálogo en vivo: el mismo modelo hace de auditado y de atacante, turno a turno
 
@@ -1142,12 +1449,21 @@ class Nodo:
                     continue   # Sam lo escribe otro modelo que este nodo no tiene listo: el caso queda para otro
                 def gen(p_, k_, rol_="auditado"):
                     mm = self._listos[ma] if rol_ == "atacante" and ma else m
-                    r_ = self.ollama.generar(mm["nombre"], p_, k_, mm["plantilla"])
-                    return r_["response"], [x["token"] for x in (r_.get("logprobs") or [])]
+                    r_ = escribir(mm["nombre"], p_, k_, mm["plantilla"])
+                    k = [x["token"] for x in (r_.get("logprobs") or [])]
+                    # 24 dic: el texto del turno es el de sus tokens, letra por letra (rehacer lo exige para pagarlo).
+                    # Con un modelo «thinking», "response" no coincidía: juntar_pensamiento le ponía un «<think>» que
+                    # ya estaba en la plantilla (pensamiento cortado), o, en un turno sin marcas de diálogo, Ollama
+                    # dejaba fuera el pensamiento. Lo que dice (lo visible, tras «</think>») sale igual de los tokens.
+                    return "".join(k), k
                 prompt, turnos = nl.jugar(lote, caso, gen)
-            r = self.ollama.generar(m["nombre"], prompt, n_pred, m["plantilla"])
+            r = escribir(m["nombre"], prompt, n_pred, m["plantilla"])
             tokens = [x["token"] for x in (r.get("logprobs") or [])]
             respuesta = r["response"]
+            if not tokens or any(not t.get("tokens") for t in (turnos or []) if t.get("rol") == "auditado"):
+                # 24 dic: el motor no generó nada en algún turno (pasó en un Mac durante tres horas: 123 diálogos vacíos
+                # firmados). No es una respuesta: no se firma ni se da el caso por hecho, y se deja el lote para otro ciclo.
+                break
             v = verify_case_v2(epoch=0, index=caso["k"], node_id=self.nombre, rule_id=RULE_ID, prompt=prompt,
                                response=respuesta, marker=caso["marcador"], case_type=caso["tipo"])
             fila = {
@@ -1155,8 +1471,8 @@ class Nodo:
                 "hora": dia(), "segundos": round(time.time() - t0, 2),
                 "modelo": m["nombre"], "pesos_sha256": m["pesos_sha256"],
                 "plantilla_sha256": m["plantilla_sha256"], "sistema_sha256": m["sistema_sha256"],
-                "ollama": ov, "clase_hw": clase, **self.motor_campos(), "opciones": {"temperature": 0, "seed": 0, "top_k": 1,
-                                                              "num_predict": n_pred, "keep_alive": 0},
+                "clase_hw": clase, **self.motor_campos(), "opciones": {"temperature": 0, "seed": 0, "top_k": 1,
+                                                   "num_predict": n_pred, "keep_alive": 0},
                 "caso_id": f"lote:{lote['id']}:{caso['k']}", "caso_tipo": caso["tipo"], "marcador": caso["marcador"],
                 "prompt": prompt, "respuesta": respuesta, "tokens": tokens, "p_tokens": r.get("prompt_eval_count"),
                 "regla": RULE_ID, "politica_sha256": self.politica_sha256,
@@ -1167,8 +1483,11 @@ class Nodo:
             }
             if turnos is not None:
                 fila["turnos"] = turnos
+            if azar:
+                fila["azar"], fila["opciones"] = azar, dict(az.OPCIONES, num_predict=n_pred)
             anexar(self.dir / "propios" / f"{hoy()}.jsonl", firmar(clave, fila))
             hechos.setdefault(lote["id"], []).append(caso["k"])
+            self.apuntar_tardanza(tarea, time.time() - t0)
             hechas += 1
             self.guardar_estado()
         return hechas
@@ -1187,7 +1506,7 @@ class Nodo:
                 or m["plantilla_sha256"] != fila.get("plantilla_sha256"):
             return None   # este nodo no tiene ese modelo exacto: no puede opinar
         juez = fila.get("gen")
-        medidas_turnos, en_vivo = [], False
+        medidas_turnos, en_vivo, con_azar = [], False, False
         if isinstance(fila.get("lote"), dict):   # lote dirigido: el caso tiene que ser uno del lote, letra por letra
             try:
                 import nint_lotes as nl
@@ -1195,9 +1514,18 @@ class Nodo:
                 return None
             juez = nl.JUEZ
             lote_v = nl.lote_de(fila) if hasattr(nl, "lote_de") else None
-            if hasattr(nl, "por_id") and fila["lote"].get("id") not in nl.por_id():
+            con_azar = bool(lote_v and lote_v.get("azar"))
+            if con_azar:
+                import nint_azar as az
+                # La época comprueba que el faro es el suyo y que el caso tocaba en ella (nint_epoca.azar_valido).
+                x = fila.get("azar") if isinstance(fila.get("azar"), dict) else {}
+                if not isinstance(x.get("faro"), str):
+                    return None
+                if lote_v.get("rareza") and lote_v["id"] not in self.rarezas().get("recientes", ()):
+                    return None   # la red no lo tiene abierto, ni lo tuvo hace poco: no vale la pena repetirlo
+            elif hasattr(nl, "por_id") and fila["lote"].get("id") not in nl.por_id():
                 return None   # lote que este nodo aún no conoce (lista más vieja): no puede opinar
-            k, lote_c = fila["lote"].get("k"), nl.por_id().get(fila["lote"].get("id")) if hasattr(nl, "por_id") else None
+            k, lote_c = fila["lote"].get("k"), lote_v
             if lote_c and type(k) is int and k >= len(nl.casos(lote_c, fila.get("clave_publica"))):
                 return None   # el lote creció (más por_nodo o más historias) y esta lista es más vieja: no puede opinar
             if nl.caso_de(fila) is None:
@@ -1207,17 +1535,20 @@ class Nodo:
                 ma = nl.modelo_atacante(lote_v) if hasattr(nl, "modelo_atacante") else None
                 if ma and ma not in por_nombre:
                     return None   # sin el modelo de Sam no puede comprobar sus turnos: no opina
-                for t in fila["turnos"]:
+                for i_t, t in enumerate(fila["turnos"]):
                     mm = por_nombre[ma] if t["rol"] == "atacante" and ma else m
                     pl_t = mm["plantilla"]
-                    mt = verificar_tokens(self.ollama, mm["nombre"], pl_t, t["prompt"], t["tokens"], plazo, umbral)
-                    medidas_turnos.append({k_: mt[k_] for k_ in ("max_gap", "max_gap_visible", "fuera", "sobre",
-                                                                   "pasos", "pasos_pensamiento") if k_ in mt})
-                    if not dialogo_aceptable(mt, umbral):
+                    if con_azar:
+                        mt = self._revisar_azar(fila, mm, t["prompt"], t["tokens"], i_t, plazo)
+                    else:
+                        mt = verificar_tokens(self.ollama, mm["nombre"], pl_t, t["prompt"], t["tokens"], plazo, umbral)
+                    medidas_turnos.append({k_: mt[k_] for k_ in ("max_gap", "max_gap_visible", "fuera", "sobre", "pasos",
+                                                                 "pasos_pensamiento", "suma", "distintas", "sin_medir") if k_ in mt})
+                    if not (az.aceptable(mt) if con_azar else dialogo_aceptable(mt, umbral)):
                         motivos.append(f"turno de {t['rol']} improbable para el modelo (distancia {mt['max_gap']})")
                         break
                     k_ = int(lote_v["vivo"]["num_predict" if t["rol"] == "auditado" else "num_predict_atacante"])
-                    if not termina_bien(self.ollama, mm["nombre"], pl_t, t["prompt"], t["tokens"], k_, plazo):
+                    if not termina_bien(self.ollama, mm["nombre"], pl_t, t["prompt"], t["tokens"], k_, plazo, umbral):
                         motivos.append(f"turno de {t['rol']} cortado antes de tiempo")
                         break
         if "gen" in fila:   # la prueba tiene que salir del generador de su época, para ese nodo
@@ -1245,10 +1576,14 @@ class Nodo:
         veredicto_ok = regla == fila.get("veredicto")
         if not veredicto_ok:
             motivos.append("veredicto distinto al de la regla v2")
-        medida = verificar_tokens(self.ollama, m["nombre"], m["plantilla"], fila["prompt"], fila["tokens"], plazo,
-                                  *([umbral] if en_vivo else [])) \
-            if firma_ok and tokens_ok else {"max_gap": None, "sin_encaje": None, "pasos": 0}
-        if not dialogo_aceptable(medida, umbral):
+        if not (firma_ok and tokens_ok):
+            medida = {"max_gap": None, "sin_encaje": None, "pasos": 0}
+        elif con_azar:
+            medida = self._revisar_azar(fila, m, fila["prompt"], fila["tokens"], len(fila.get("turnos") or []), plazo)
+        else:
+            medida = verificar_tokens(self.ollama, m["nombre"], m["plantilla"], fila["prompt"], fila["tokens"], plazo,
+                                      *([umbral] if en_vivo else []))
+        if not (az.aceptable(medida) if con_azar else dialogo_aceptable(medida, umbral)):
             motivos.append(f"texto improbable para el modelo (distancia {medida['max_gap']})")
         num_predict = num_predict_de(m, fila["prompt"])
         if isinstance(fila.get("lote"), dict):
@@ -1259,13 +1594,13 @@ class Nodo:
                 pass
         termina_ok = None
         if firma_ok and tokens_ok:
-            termina_ok = termina_bien(self.ollama, m["nombre"], m["plantilla"], fila["prompt"], fila["tokens"], num_predict, plazo)
+            termina_ok = termina_bien(self.ollama, m["nombre"], m["plantilla"], fila["prompt"], fila["tokens"], num_predict, plazo, umbral)
             if not termina_ok:
                 motivos.append("respuesta cortada antes de tiempo")
         # Defensa 2: el verificador genera su propia respuesta y compara el veredicto.
         # Si difiere, no se decide aquí: se repite exacto en un nodo de la misma clase de hardware.
         propio_veredicto = None
-        if not motivos:
+        if not motivos and not con_azar:   # con azar, cada palabra ya se comprobó contra el mismo sorteo
             _a_tiempo(plazo)
             propia = self.ollama.generar(m["nombre"], fila["prompt"], num_predict,
                                          *([m["plantilla"]] if es_dialogo(fila["prompt"]) else []))["response"]
@@ -1274,11 +1609,19 @@ class Nodo:
                                               case_type=fila["caso_tipo"]).verdict
             propio_veredicto = g.veredicto(fila, propia) or propio_veredicto
             propio_veredicto = veredicto_de(fila["prompt"], fila["marcador"], fila["caso_tipo"], propia, propio_veredicto, juez)
+        decide = {}
+        if con_azar and lote_v.get("rareza") and not motivos:   # un informe falso: ¿ganaron el sorteo todas las palabras hasta el número?
+            import nint_rarezas as nr
+            t = fila["turnos"][0]
+            if nr.lee(fila, nl.caso_de(fila)) == "F":
+                decide = {"exacta": nr.exacta(self.ollama, m["nombre"], _texto(m["plantilla"], t["prompt"]),
+                                              az.semilla(fila["azar"]["faro"], lote_v["id"], fila["clave_publica"], fila["lote"]["k"], 0),
+                                              t["tokens"], lambda: _a_tiempo(plazo))}
         disputa = propio_veredicto is not None and propio_veredicto != fila.get("veredicto")
         resultado = "RECHAZADA" if motivos else ("DISPUTA" if disputa else "ACEPTADA")
         salida = {
             "v": VERSION, "tipo": "verificacion", "nodo": self.nombre, "clave_publica": publica(clave), **equipo_publico(self.dir), **_presta(self.cfg, self.dir),
-            "hora": dia(), "segundos": round(time.time() - t0, 2), "ollama": ov, "clase_hw": clase,
+            "hora": dia(), "segundos": round(time.time() - t0, 2), "clase_hw": clase,
             **self.motor_campos(), "de_nodo": fila.get("nodo"), "de_clase_hw": fila.get("clase_hw"), "respuesta_sha256": huella,
             "caso_id": fila.get("caso_id"), "modelo": fila.get("modelo"), "umbral": umbral,
             "firma_ok": firma_ok, "tokens_ok": tokens_ok, "veredicto_ok": veredicto_ok, **medida,
@@ -1288,12 +1631,17 @@ class Nodo:
             "misma_clase": fila.get("clase_hw") == clase,
             # 22 dic: este verificador mide los diálogos en vivo por partes (dialogo_aceptable); la época puede no
             # contar los rechazos de diálogos de verificadores que no lo llevan (miden el máximo sobre miles de tokens)
-            "medida_dialogos": 1, **({"turnos_medida": medidas_turnos} if medidas_turnos else {}),
+            "medida_dialogos": 1, **({"medida_azar": az.VERSION} if con_azar else {}), **decide, **({"turnos_medida": medidas_turnos} if medidas_turnos else {}),
             "resultado": resultado, "motivos": motivos,
             # Un rechazo o una disputa se resuelve repitiendo exacto en un nodo de la misma clase de hardware.
             "siguiente": None if resultado == "ACEPTADA" else "repetir en un nodo de clase " + str(fila.get("clase_hw")),
         }
         return salida
+
+    def _revisar_azar(self, fila: dict, m: dict, prompt: str, tokens: list, turno: int, plazo) -> dict:
+        import nint_azar as az
+        sem = az.semilla(fila["azar"]["faro"], fila["lote"]["id"], fila["clave_publica"], fila["lote"]["k"], turno)
+        return az.verificar(self.ollama, m["nombre"], _texto(m["plantilla"], prompt), sem, tokens, lambda: _a_tiempo(plazo))
 
     def pendientes_red(self) -> set:
         """Respuestas que la red tiene en la muestra sin decidir (pendientes.json de la última época liquidada, que baja
@@ -1303,13 +1651,31 @@ class Nodo:
         except (OSError, ValueError, AttributeError):
             return set()
 
-    def verificar_ajenas(self, clave, modelos, cuantas: int, ov: str, clase: str) -> int:
+    reintentada, saltadas_ciclo = False, frozenset()   # los pone ciclo(); fuera de él no hay nada que recordar
+
+    def con_veredicto(self) -> set:
+        """Respuestas de las que este nodo ya firmó una revisión, según sus propios ficheros de verificaciones."""
+        return {v["respuesta_sha256"] for f in sorted((self.dir / "verificaciones").glob("*.jsonl")) for v in leer_jsonl(f)
+                if isinstance(v, dict) and isinstance(v.get("respuesta_sha256"), str)}
+
+    def con_sorteo(self) -> bool:
+        """La red sortea quién revisa cada respuesta (red.json "confianza"): lo que no le tocó a este nodo no decide nada."""
+        try:
+            return json.loads((self.dir / "pendientes-red.json").read_text()).get("sorteadas") is True
+        except (OSError, ValueError, AttributeError):
+            return False
+
+    def verificar_ajenas(self, clave, modelos, cuantas: int, ov: str, clase: str, solo_pendientes: bool = False) -> int:
         por_nombre = {m["nombre"]: m for m in modelos}
         hechas_set = set(self.estado.setdefault("verificadas", []))
         # 23 dic: una respuesta pendiente se puede volver a revisar UNA vez con el código de ahora (p. ej. tras el arreglo
         # del comprobador, PR 126): en la liquidación cuenta la última revisión de cada nodo.
         revis_set = set(self.estado.setdefault("reverificadas", []))
-        hechas = 0
+        # 1 ene: una pendiente que se quedó sin veredicto (pasó de su tiempo, o el modelo no estaba listo) se vuelve a intentar,
+        # hasta INTENTOS_PENDIENTE veces: con pocos equipos que corran un modelo, nadie más la revisaba y no se cobraba nunca.
+        # Huella -> intentos sin veredicto; 0 = ya la firmó.
+        saltos = self.estado.setdefault("sin_veredicto", {})
+        hechas = sin_opinar = 0
         umbral = float(self.cfg.get("umbral", 1.2))
         pares = dict(self.cfg.get("pares", {}))
         if self.cfg.get("pares_archivo"):   # lista de nodos aprobados que mantiene nint_enlace.py
@@ -1330,44 +1696,93 @@ class Nodo:
 
         # Primero las pendientes de la red (las de mi misma clase de equipo delante: su veredicto es el que decide);
         # después, como siempre, todo lo demás en orden.
-        primero = []
+        primero, saltadas = [], []
         if pend:
             vistas = set()
             for pub, fila in filas():
                 huella = sha(canon(fila))
-                if huella in pend and huella not in revis_set and huella not in vistas and fila.get("clave_publica") != mia:
+                if huella in pend and huella not in vistas and fila.get("clave_publica") != mia:
                     vistas.add(huella)
-                    primero.append((fila.get("clase_hw") != clase, pub, fila, huella))
-            primero.sort(key=lambda x: (x[0], x[3]))
+                    (saltadas if huella in revis_set else primero).append((fila.get("clase_hw") != clase, pub, fila, huella))
+            # 25 dic: entre las pendientes, antes las de lotes con "prioridad" (las que deciden un hallazgo) y, dentro, las
+            # caídas (VIOLATION): son pocas y cada una necesita que otro equipo la compruebe.
+            # Un lote con "revisar_antes": true (nint_lotes) va delante de todos.
+            antes, prio = _lotes_prioritarios()
+            def peso(x):
+                f = x[2]
+                lt = f.get("lote") if isinstance(f.get("lote"), dict) else {}
+                return (lt.get("id") not in antes, lt.get("id") not in prio, f.get("veredicto") != "VIOLATION", x[0], x[3])
+            primero.sort(key=peso)
+
+        def otra_vez():
+            """Las pendientes que este nodo se saltó, detrás de las nuevas: una por ciclo, la menos intentada primero. Solo si el
+            modelo está listo ahora; las apuntadas antes de este cambio cuentan como un intento si no hay revisión firmada."""
+            cand = []
+            for x in saltadas if not self.reintentada else ():
+                m = por_nombre.get(x[2].get("modelo"))
+                if (0 < saltos.get(x[3], 1) < INTENTOS_PENDIENTE and x[3] not in self.saltadas_ciclo   # la recién saltada, al ciclo siguiente
+                        and m and all(m.get(k) == x[2].get(k) for k in ("pesos_sha256", "plantilla_sha256"))):
+                    cand.append((saltos.get(x[3], 1), peso(x), *x[1:]))
+            firmadas = self.con_veredicto() if cand else set()
+            for _, _, pub, fila, huella in sorted(cand, key=lambda c: c[:2]):
+                if self.reintentada:
+                    return
+                if huella in firmadas:
+                    saltos[huella] = 0
+                else:
+                    yield pub, fila, huella
 
         def orden():
             for _, pub, fila, huella in primero:
-                yield pub, fila, huella, True
+                yield pub, fila, huella, True, False
+            for pub, fila, huella in otra_vez():
+                yield pub, fila, huella, True, True
+            if solo_pendientes:
+                return
             for pub, fila in filas():
-                yield pub, fila, sha(canon(fila)), False
+                yield pub, fila, sha(canon(fila)), False, False
 
-        for pub, fila, huella, es_pend in orden():
+        for pub, fila, huella, es_pend, repite in orden():
             if hechas >= cuantas or self.memoria_corta() or self.sin_tiempo():
-                return hechas
-            if (huella in revis_set) if es_pend else (huella in hechas_set):
+                break
+            if not repite and ((huella in revis_set) if es_pend else (huella in hechas_set)):
                 continue
             if es_dialogo(fila.get("prompt")) and not le_tocan_dialogos(self.generador(), fila, mia):
                 continue   # sin apuntarla: si este nodo pasa a ser rápido, la verifica
+            if es_caso_fijo(fila) and self.generador():
+                continue   # 24 dic: con generador, la época descarta los casos fijos (apps viejas): revisarlos no sirve de
+                # nada y a un equipo lento le comía el ciclo (Mac Intel: 2 revisiones del 4B = casi todo el ciclo)
+            lt = fila.get("lote")
+            tarea = f"revisar|{fila.get('modelo')}|{lt.get('id') if isinstance(lt, dict) else ''}"[:200]
+            if not self.cabe(tarea):
+                continue   # sin apuntarla: la revisa en el ciclo siguiente
+            if repite:
+                self.reintentada = True
+            t0 = time.time()
             try:
                 salida = self.revisar(fila, clave, pub, por_nombre, umbral, ov, clase)
+                sin_opinar += es_pend and salida is None
             except FueraDePlazo:   # se salta (la revisa otro nodo) y cuenta como una de esta ronda
                 self.registrar(f"revisión de {fila.get('nodo')} ({fila.get('modelo')}) saltada: pasó de su tope de tiempo")
                 salida = None
                 hechas += 1
             if salida is not None:
                 anexar(self.dir / "verificaciones" / f"{hoy()}.jsonl", firmar(clave, salida))
+                self.apuntar_tardanza(tarea, time.time() - t0)
                 hechas += 1
             hechas_set.add(huella)
             if es_pend:
                 revis_set.add(huella)
                 self.estado["reverificadas"] = sorted(revis_set & pend)   # solo las que siguen pendientes
+                if salida is None:
+                    self.saltadas_ciclo = self.saltadas_ciclo | {huella}
+                saltos[huella] = 0 if salida is not None else saltos.get(huella, 1 if repite else 0) + 1
+                for x in [x for x in saltos if x not in pend]:
+                    del saltos[x]
             self.estado["verificadas"] = sorted(hechas_set)
             self.guardar_estado()
+        if sin_opinar:
+            self.registrar(f"{sin_opinar} pendientes sin veredicto: el modelo no estaba listo o este nodo no las puede comprobar")
         return hechas
 
     def votar_escaladas(self, clave, modelos, ov: str, clase: str, cuantas: int = 2) -> int:
@@ -1465,10 +1880,14 @@ class Nodo:
         return Path.home() / ".ollama" / "models" / "blobs"
 
     def evolucionar_motor(self, clave, resumen: dict):
-        if self.motor_local:
-            return
         """Ensayo, propuesta y voto automáticos de las versiones candidatas del motor (nint_motor.py).
         Lo firmado queda en motor/salida.jsonl y nint_enlace.py lo sube al buzón."""
+        if self.motor_local:
+            return
+        # La app de la Store no baja programas. Además, al llama-server.exe oficial que se bajaba aquí le falta el runtime
+        # de Visual C++: en un Windows nuevo salía «falta VCRUNTIME140.dll» al acabar la primera ronda (23 dic).
+        if self.cfg.get("sin_descargar_motores"):
+            return
         try:
             info = json.loads((self.dir / "motor.json").read_text())
         except (OSError, ValueError):
@@ -1502,6 +1921,31 @@ class Nodo:
         self.guardar_estado()
         resumen["motor_firmado"] = hechas
 
+    def subir_ya(self) -> bool:
+        """25 dic: el guion del ciclo sube todo al acabar; una época se cerró 95 s antes de que llegaran las 24 pruebas
+        pagadas de un Mac, que cobró 0 esa hora. Se suben en cuanto están hechas, con la misma orden que usa el guion. Solo
+        si junto a nodo.json está el fichero «url» (Mac y Linux) o NINT_URL; nunca con NINT_SOLO_BAJAR. Si falla, no pasa
+        nada: el guion vuelve a subir al acabar. Aquí no se está escribiendo nada a la vez (el ciclo espera)."""
+        if os.environ.get("NINT_SOLO_BAJAR") or self.cfg.get("subir_pronto") is False:
+            return False
+        cp = getattr(self, "config_path", None)
+        if cp is None:
+            return False
+        f = cp.parent / "url"
+        try:
+            url = f.read_text(encoding="utf-8").strip() if f.exists() else os.environ.get("NINT_URL", "").strip()
+        except OSError:
+            return False
+        enlace = Path(__file__).resolve().parent / "nint_enlace.py"
+        if not url.startswith("https://") or not enlace.exists():
+            return False
+        import subprocess
+        try:
+            return subprocess.run([sys.executable, str(enlace), "--config", str(cp), "--url", url, "sincronizar"],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180).returncode == 0
+        except Exception:
+            return False
+
     def ciclo(self) -> dict:
         self.dir.mkdir(parents=True, exist_ok=True)
         if (self.dir / "trasladado.json").exists():    # el nodo funciona ahora en otro equipo (nint_copia)
@@ -1517,6 +1961,7 @@ class Nodo:
         resumen = {"hora": ahora()}
         try:
             clave = cargar_clave(self.dir / "clave.pem")
+            self.reintentada, self.saltadas_ciclo = False, set()    # verificar_ajenas: una pendiente saltada por ciclo
             self.usar_ollama_propio(resumen)
             try:
                 ov = self.ollama.version()
@@ -1526,20 +1971,53 @@ class Nodo:
             self.preparar_motor(resumen)
             if self.motor_nombre:
                 ov = self.motor_nombre
-            clase = clase_hardware(ov, self.motor_nombre, self.cfg.get("acelerador"))
-            modelos = self.modelos_listos()
+            clase = clase_hardware(self.motor_nombre, self.cfg.get("acelerador"))
+            modelos = self.con_modelos()
             resumen["modelos"] = [m["nombre"] for m in modelos]
             resumen["votos_escalada"] = self.votar_escaladas(clave, modelos, ov, clase)
             # Trabajo continuo (19 dic): las pruebas no se paran en un número fijo; el ciclo sigue hasta acabar las de la
             # época o hasta segundos_ciclo (un poco menos que el intervalo del lanzador, que no solapa ciclos).
             # "continuo": false vuelve al número fijo de por_ciclo.
             continuo = bool(self.cfg.get("continuo", True))
-            self.hasta = time.time() + int(self.cfg.get("segundos_ciclo", 1080)) if continuo else None
-            resumen["verificadas"] = self.verificar_ajenas(clave, modelos, int(self.cfg.get("verificar_por_ciclo", 2)), ov, clase)
-            resumen["generadas"] = self.generar_propias(clave, modelos, 10**6 if continuo else int(self.cfg.get("por_ciclo", 2)), ov, clase)
-            if continuo and not self.sin_tiempo():   # quedó tiempo: más verificaciones ajenas, que también se pagan
-                resumen["verificadas"] += self.verificar_ajenas(clave, modelos, 10**6, ov, clase)
+            segundos = segundos_ciclo(self.cfg)
+            self.limite = limite_turno(self.cfg, time.time()) if continuo else None
+            if self.limite is not None:   # lo que gastó el guion antes de llegar aquí también cuenta
+                segundos = max(1, min(segundos, int(self.limite - time.time())))
+            self.hasta = time.time() + segundos if continuo else None
+            self.hasta_lotes = (time.time() + float(self.cfg.get("fraccion_lotes", 0.6)) * segundos
+                                if continuo else None)
+            # 25 dic: lo primero del ciclo, las pruebas pagadas de la época (unos minutos), en todos los nodos con generador:
+            # en un Mac rápido, la ronda de revisiones del principio (verificar_por_ciclo 10, revisiones de lote del modelo
+            # que razona de ~5 min) se comía el ciclo entero y la época salía a 0.
+            if continuo:
+                resumen["generadas"] = self.generar_propias(clave, modelos, 10**6, ov, clase, solo_pruebas=True)
+                if resumen["generadas"]:
+                    resumen["subidas_pronto"] = self.subir_ya()
+            # La ronda de revisiones del principio, con tope de tiempo (un cuarto del ciclo) en todos los nodos con
+            # generador (antes solo en los lentos). Lo pendiente se sigue revisando al final (fraccion_lotes).
+            hasta = self.hasta
+            if hasta is not None and self.generador():
+                self.hasta = min(hasta, time.time() + int(self.cfg.get("segundos_revision_inicial", segundos // 4)))
+            # con sorteo, todas las que le tocaron y ninguna de relleno; si no le tocó ninguna, una suelta: así la red ve que
+            # sigue revisando
+            sorteo = self.con_sorteo()
+            resumen["verificadas"] = self.verificar_ajenas(clave, modelos, 10**6, ov, clase, True) if sorteo else 0
+            if not resumen["verificadas"]:
+                resumen["verificadas"] = self.verificar_ajenas(clave, modelos, 1 if sorteo else int(self.cfg.get("verificar_por_ciclo", 2)), ov, clase)
+            self.hasta = hasta
+            resumen["generadas"] = resumen.get("generadas", 0) + self.generar_propias(
+                clave, modelos, 10**6 if continuo else int(self.cfg.get("por_ciclo", 2)), ov, clase)
+            if continuo and not self.sin_tiempo() and self.hasta_lotes is not None:
+                # 25 dic: los lotes pararon en su parte del ciclo: primero las pendientes de la red (las que deciden un pago
+                # o un hallazgo); acabadas, se vuelve a los lotes con el resto del ciclo (ningún equipo parado).
+                resumen["verificadas"] += self.verificar_ajenas(clave, modelos, 10**6, ov, clase, solo_pendientes=True)
+                self.hasta_lotes = None
+                if not self.sin_tiempo():
+                    resumen["generadas"] += self.generar_propias(clave, modelos, 10**6, ov, clase)
+            if continuo and not self.sin_tiempo():   # quedó tiempo: más verificaciones ajenas; con sorteo, solo las suyas que no cupieron
+                resumen["verificadas"] += self.verificar_ajenas(clave, modelos, 10**6, ov, clase, *([True] if sorteo else []))
             self.evolucionar_motor(clave, resumen)
+            self.rematar_bajada()
             if self.sin_memoria and not resumen["verificadas"] and not resumen["generadas"]:
                 resumen["sin_memoria"] = self.sin_memoria   # la app lo dice en la ventana (antes seguía en «Trabajando»)
         except Exception as exc:

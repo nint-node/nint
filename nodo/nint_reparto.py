@@ -40,9 +40,11 @@ DISCO_RAM_GB = 1.5      # memoria que de verdad usa mientras presta desde el dis
 
 
 def es_disco(conf: dict, d: dict) -> bool:
-    """¿Este equipo presta desde el disco? Encendido en conf, programa publicado, por trozos, y no es la app de Windows."""
+    """¿Este equipo presta desde el disco? Encendido en conf, programa publicado, por trozos, no es la app de Windows, y su
+    nint_presta dice que sabe ("presta": {"disco": true}): a un equipo con el código de antes se le pedirían en memoria las
+    capas que solo caben en su disco."""
     return bool(conf.get("disco") and (conf.get("rpc_disco") or {}).get("binarios") and conf.get("por_trozos")
-                and not d.get("win") and (d.get("presta") or {}).get("rpc"))
+                and not d.get("win") and (d.get("presta") or {}).get("rpc") and (d.get("presta") or {}).get("disco"))
 
 
 def usa_disco(conf: dict, d: dict) -> bool:
@@ -405,7 +407,8 @@ def declarados(buzon: Path = BUZON_PUBLICO, horas: float = 24, ahora: float | No
                 d["disco_gb"], d["_hd"] = r["disco_gb"], h        # el disco libre cambia: vale el último
             if "presta" in r and h >= d.get("_hp", 0):         # qué puede hacer al prestar: vale el último que lo dice
                 pr = r.get("presta")
-                d["presta"] = {"rpc": pr.get("rpc") is True, "llama": pr.get("llama") is True} if isinstance(pr, dict) else {}
+                d["presta"] = {"rpc": pr.get("rpc") is True, "llama": pr.get("llama") is True,
+                               **({"disco": True} if pr.get("disco") is True else {})} if isinstance(pr, dict) else {}
                 d["_hp"] = h
                 d["reg"], d["descarga"] = h, r.get("descarga") if isinstance(r.get("descarga"), dict) else None
                 d["win"] = "windows" in str(r.get("clase_hw"))
@@ -1345,15 +1348,22 @@ def _auto(conf: dict, simulacro: bool = True, nodos: dict | None = None, ahora: 
     if rotos != (est.get("rotos") or {}) and not simulacro:
         est["rotos"] = rotos
         tmp = estado_f.with_suffix(".tmp"); tmp.write_text(json.dumps(est, indent=1)); tmp.replace(estado_f)
+    # Mientras baja su parte de internet (precarga), un prestamista aún no abre su túnel (y, si su app pausa las rondas al
+    # prestar, tampoco manda registros): no está apagado ni callado. Cuenta como señal la espera de su precarga, como mucho
+    # ESPERA_PRE_S desde que empezó (24 dic: tres grupos cayeron a la vez a los 30 min de la última señal de sus
+    # equipos, antes de que acabara la espera, y Qwen 4 no llegaba a cargar). Si de verdad está apagado, la espera a los
+    # mudos acaba igual (ESPERA_PRE_MUDO_S) y después lo detecta su túnel, como siempre.
+    pre_vivo = lambda k: pub.get("activo") and isinstance((est.get("pre") or {}).get(k), dict) \
+        and ahora - float(est["pre"][k].get("desde", 0)) < ESPERA_PRE_S
     mudos = {}
     if pub.get("activo") and not usando:
         for k in [k for k in pr0 if k in caidos and k not in rotos and vivo_fn(int(pr0[k]["puerto"]))]:
             caidos.pop(k)                           # volvió antes de rehacer el reparto
         ahi = [k for k in pr0 if k not in caidos and k not in sale]
-        callan = [k for k in ahi if not vivo_fn(int(pr0[k]["puerto"]))]
+        callan = [k for k in ahi if not pre_vivo(k) and not vivo_fn(int(pr0[k]["puerto"]))]
         mudos = {k: (est.get("mudos") or {}).get(k, ahora) for k in callan}
         ya = c0.get("clave") in {k for v in (est.get("completos") or {}).values() for k in v}     # ya tiene el modelo
-        desde = lambda k: (pub.get("entradas") or {}).get(k, pub.get("desde", ahora))
+        desde = lambda k: max((pub.get("entradas") or {}).get(k, pub.get("desde", ahora)), pub.get("lanzada") or 0)   # tras la espera de precarga
         fuera_ya = [k for k in callan if ahora - desde(k) > (MIN_TUNEL_S if ya else MIN_TUNEL_BAJANDO_S) and ahora - mudos[k] >= MUDO_MIN_S]
         # Quien dirige ya tiene el modelo y nadie lo usa: un trozo que no responde tiene parados a los demás. Si con los que
         # responden alcanza, se sigue sin él en unos minutos.
@@ -1428,7 +1438,7 @@ def _auto(conf: dict, simulacro: bool = True, nodos: dict | None = None, ahora: 
     # con equipos callados desde hacía 4 h, 5 recargas en una tarde). Los nuevos, igual: solo con señal reciente.
     puertos_pub = {k: int(v["puerto"]) for k, v in {**rep_pub, **(pub.get("prestamistas") or {})}.items() if "puerto" in v}
     senal = lambda k: nodos.get(k, {}).get("ultima", 0) >= ahora - SENAL_REPUESTO_S
-    for k in [k for k in dentro if k not in (fijo, res_antes) and k not in caidos and not senal(k)
+    for k in [k for k in dentro if k not in (fijo, res_antes) and k not in caidos and not senal(k) and not pre_vivo(k)
               and not (k in puertos_pub and escucha_fn(puertos_pub[k]))]:
         caidos[k] = ahora + HORAS_CAIDO * 3600      # como un túnel caído: fuera HORAS_CAIDO, vuelve si da señal
     dentro -= set(caidos)

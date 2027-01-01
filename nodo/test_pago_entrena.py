@@ -77,10 +77,6 @@ class PagoEntrena(Base):
         self.assertEqual(E._pago_entrena({"pago_entrena": True, "entrena_firmante": "x", "u_entrena": 5}), {"firmante": "x", "u": 5})
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class BuzonEntrena(unittest.TestCase):
     """El buzón solo guarda el registro si la red paga entrenar y lo firmó su llave."""
     def test_buzon(self):
@@ -106,3 +102,7 @@ class BuzonEntrena(unittest.TestCase):
         _, out = b.registros((json.dumps(pe.registro(ks[2], "t", 6, A, L, pubs[:2])) + "\n").encode())
         self.assertEqual(out["guardados"], 0, out)
         tmp.cleanup()
+
+
+if __name__ == "__main__":
+    unittest.main()

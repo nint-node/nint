@@ -89,6 +89,23 @@ class Papel(Base):
         self.assertEqual(self.b.registros(json.dumps(r).encode())[1]["guardados"], 0)   # firma rota
         self.assertEqual(self.guardados(), []); self.assertEqual(self.manda(), 1)
 
+    def test_dice_por_que_rechaza(self):
+        """24 dic: al buzón del servidor le faltaba nint_presta.py y rechazaba todos los papeles sin decirlo."""
+        que = dict(P.datos_papel(self.o, self.pub["b"]), desde=self.ahora)
+        r = pr.papel(self.k["b"], "def", que["coordinador"], que["pesos_sha256"], 12, que["memoria_coordinador_gb"],
+                     que["desde"], que["hasta"])
+        self.assertEqual(self.b.registros(json.dumps(r).encode())[1]["motivos_papel"],
+                         {"declara más memoria o más plazo que el reparto": 1})
+        import builtins, unittest.mock as um
+        real = builtins.__import__
+        sin = lambda n, *a, **k: (_ for _ in ()).throw(ModuleNotFoundError(name=n)) if n == "nint_presta" else real(n, *a, **k)
+        with um.patch("builtins.__import__", sin):
+            self.assertEqual(self.b.motivo_papel(r, self.b.red()), "falta nint_presta.py junto al buzón")
+        with um.patch.object(P, "datos_papel", side_effect=ValueError):
+            self.assertEqual(self.b.motivo_papel(r, self.b.red()), "no se pudo comprobar (ValueError)")
+        self.assertEqual(self.manda(), 1)
+        self.assertNotIn("motivos_papel", self.b.registros(b"")[1])
+
     def test_campos_raros_no_tumban_el_buzon(self):
         for k, v in (("hasta", "x"), ("memoria_gb", None), ("coordinador", []), ("desde", True)):
             r = pr.papel(self.k["b"], "def", self.pub["a"], "ab" * 32, 1, 26, self.ahora, self.ahora + 60); r.pop("firma"); r[k] = v
@@ -111,7 +128,7 @@ class Papel(Base):
         import datetime as dt, nint_sorteo as s
         self.assertEqual(self.firma(), "enviado"); self.assertEqual(self.asigna(), 1)
         que = P.datos_papel(self.o, self.pub["b"])
-        r = firmar(self.k["a"], {"tipo": "respuesta", "clave_publica": self.pub["a"], "partido": True, "pesos_sha256": que["pesos_sha256"],
+        r = firmar(self.k["a"], {"tipo": "respuesta", "clave_publica": self.pub["a"], "partido": True, "modelo": "m", "prompt": "p", "respuesta": "r", "tokens": ["r"], "clase_hw": "x", "pesos_sha256": que["pesos_sha256"],
                                  "hora": dt.datetime.fromtimestamp(time.time() + 5, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
         self.assertEqual(self.b.registros(json.dumps(r).encode())[1]["guardados"], 1)
         w = pr.pesos(r, pr.validos(s.leer([self.t / "buzon" / "publico"]), "def", self.nodos, self.pub["prestado"]))

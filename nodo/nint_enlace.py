@@ -14,7 +14,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from nint_nodo import _descarga, cargar_clave, firmar, permiso_lectura, publica, firma_valida   # noqa: E402
+from nint_nodo import _descarga, cargar_clave, escribir_estado, firmar, leer_estado, permiso_lectura, publica, firma_valida   # noqa: E402
 
 
 AJENOS_DIAS = 3   # días de trabajo ajeno que baja un nodo nuevo (las revisiones son de las últimas épocas)
@@ -332,7 +332,8 @@ def main():
     if not a.solo_bajar:
         mandar_ficha(cfg, d, url, clave, mia, marca=a.config.parent / "actualizando")
     est_p = d / "enlace.json"
-    est = json.loads(est_p.read_text()) if est_p.exists() else {"subido": {}}
+    est = leer_estado(est_p)     # si se perdió, se vuelve a subir todo: el buzón descarta lo repetido
+    est.setdefault("subido", {})
     traidos, cortes = 0, 0
     # Un nodo nuevo no necesita el historial entero de los demás: solo se revisa trabajo reciente. Lo de
     # hace más de AJENOS_DIAS días se da por visto la primera vez (antes, el primer ciclo bajaba todo el
@@ -380,7 +381,7 @@ def main():
                     fh.write("\n".join(buenas) + "\n")
             est["traido"][clave_t] = pos + corte
             traidos += len(buenas)
-            est_p.write_text(json.dumps(est))   # lo ya bajado no se pierde si la conexión se corta después
+            escribir_estado(est_p, json.dumps(est))   # lo ya bajado no se pierde si la conexión se corta después
     # Modelos de laboratorios con trabajo abierto: el nodo los descarga y los audita como los demás.
     (d / "modelos-laboratorio.json").write_text(json.dumps({"modelos": red.get("modelos_laboratorio", [])}))
     # Estado del generador de pruebas (las pruebas de cada época salen de aquí, no de casos fijos).
@@ -421,7 +422,11 @@ def main():
         if ultima is not None:
             ids = json.loads(pedir(f"{url}/v1/epocas/{ultima}/pendientes.json"))
             if isinstance(ids, list) and all(isinstance(x, str) and len(x) == 64 for x in ids):
-                (d / "pendientes-red.json").write_text(json.dumps({"epoca": ultima, "ids": ids}))
+                dato = {"epoca": ultima, "ids": ids}
+                if "revisores.json" in lista[str(ultima)]:   # con "confianza": solo las que el sorteo le dio a este nodo
+                    rev = json.loads(pedir(f"{url}/v1/epocas/{ultima}/revisores.json"))
+                    dato.update(ids=sorted(r for r, ks in rev.items() if r in set(ids) and mia in ks), sorteadas=True)
+                (d / "pendientes-red.json").write_text(json.dumps(dato))
     except Exception:
         pass
     # Escaladas abiertas (para votar en el ciclo del nodo) y votos firmados pendientes de subir.
@@ -442,7 +447,7 @@ def main():
             est["votos_subidos"] = est.get("votos_subidos", 0) + 1
     subidos = 0
     if a.solo_bajar or mia not in red["nodos"]:   # aún sin aprobar: no se sube nada (se subirá todo al aprobarse)
-        est_p.write_text(json.dumps(est))
+        escribir_estado(est_p, json.dumps(est))
         print(json.dumps({"pares": len(pares), "lineas_traidas": traidos, "subidos": 0, "aprobado": mia in red["nodos"],
                           "cortes": cortes}))
         return
@@ -464,14 +469,14 @@ def main():
                 except urllib.error.HTTPError as e:
                     if e.code == 409 and b"trasladado" in e.read():
                         marcar_trasladado(d, None)
-                        est_p.write_text(json.dumps(est))
+                        escribir_estado(est_p, json.dumps(est))
                         print(json.dumps({"trasladado": True}))
                         return
                     raise
                 subidos += r.get("guardados", 0)
                 ya = fin
             est["subido"][clave_est] = corte
-    est_p.write_text(json.dumps(est))
+    escribir_estado(est_p, json.dumps(est))
     print(json.dumps({"pares": len(pares), "lineas_traidas": traidos, "subidos": subidos, "cortes": cortes}))
 
 

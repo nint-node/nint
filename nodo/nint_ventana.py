@@ -26,12 +26,14 @@ import threading
 import time
 import webbrowser
 
-HALLAZGO_URL = "https://nint.ch/finding"
 HITOS = (5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000)
 
 
 # --- Hallazgos en vivo (GET /v1/hallazgos del buzón; ver nint_hallazgos.py) ----------------------------
+HALLAZGOS_DESDE = "2026-12-24"         # la app solo enseña hallazgos publicados desde este día: los de antes son pequeños
+                                       # y Sebastian los quitó de nint.ch el 23 dic (siguen en /v1/hallazgos)
 HALLAZGOS_CADA = 3600                 # s entre consultas (la lista cambia como mucho una vez por época)
+SIN_NADIE = 60                        # s con el ratón quieto para dejar quieta la animación
 _LCID = {0x09: "en", 0x0A: "es", 0x04: "zh", 0x0C: "fr", 0x07: "de", 0x01: "ar", 0x19: "ru", 0x39: "hi"}
 
 
@@ -100,7 +102,8 @@ def prestando_ahora(dir_nodo) -> bool:
 
 def hallazgo_para(datos: dict, idioma: str, idioma_app: str):
     """(texto, enlace) del hallazgo más relevante en el idioma del nodo (si está en el catálogo; si no, el
-    de la app, y si no, inglés), o None. Primero lo que comprobó la red; si aún no hay, el estudio destacado."""
+    de la app, y si no, inglés), o None si no hay ninguno desde HALLAZGOS_DESDE. Primero lo que comprobó la red; si
+    aún no hay, el estudio destacado."""
     if not isinstance(datos, dict):
         return None
     cat = datos.get("idiomas") or ["en", "es"]
@@ -110,22 +113,28 @@ def hallazgo_para(datos: dict, idioma: str, idioma_app: str):
     t = lambda d: (d or {}).get(L) or (d or {}).get("en") or ""            # noqa: E731
     for x in (datos.get("hallazgos") or []) + (datos.get("destacados") or []):
         titulo = t(x.get("titulo"))
-        if not titulo:
+        if not titulo or str(x.get("fecha") or "") < HALLAZGOS_DESDE:
             continue
         if x.get("cifra"):
             titulo = f"{titulo.rstrip('.。')} ({t(x.get('cifra'))} {t(x.get('cifra_nota'))})."
         return titulo, x.get("enlace") or "https://nint.ch/" + ("es/" if L == "es" else "") + "#vivos"
     return None
 
+
+def busca_url(idioma_app: str) -> str:
+    """Adónde lleva la tarjeta mientras no hay un hallazgo grande: la página «La red» de nint.ch."""
+    return "https://nint.ch/es/red" if idioma_app == "es" else "https://nint.ch/network"
+
+
 TEXTOS = {
     "en": {
         "intro": "Your {pc} runs safety tests on open AI models and double-checks other nodes' results. "
-                 "It works for a moment every 20 minutes, at low priority and never with more than half of the processor.",
+                 "It works in the background, in rounds with breaks and at low priority.",
         "testing": "Now testing", "by": "an open model by", "by_pl": "open models by", "and": "and", "lend_audit": "Helping audit {m}: this computer lends memory to the network",
         "working": "Working", "waiting": "Running", "paused": "Paused", "paused_battery": "Paused: low battery",
         "starting": "Running", "downloading": "Getting ready: downloading the AI model", "preparing": "Getting ready",
         "error": "Needs attention", "signer_only": "Signing for the network",
-        "sub_working": "Running tests right now", "sub_waiting": "Next test in {m} min. It works for a moment every 20 minutes so your computer stays free.",
+        "sub_working": "Running tests right now", "sub_waiting": "Next round in {m} min. Your computer rests in the meantime.",
         "sub_waiting_now": "Next test in a moment.", "sub_paused": "Press Resume to continue",
         "sub_paused_battery": "To look after your battery. It continues by itself when you plug in the charger.",
         "sub_starting": "The first download starts by itself at {h}. Start times are spread out so the network isn't flooded.", "sub_joining": "Your node is joining the network, usually 20-40 minutes. Then it works by itself.", "calm": "You don't need to do anything: your node works by itself, even if you close this window.", "sub_downloading": "Only once, about 1 GB. Then it starts by itself.",
@@ -138,7 +147,11 @@ TEXTOS = {
         "bal_own": "Your own deposit", "bal_start": "Starter deposit: {f} NINT still to cover",
         "bal_start_done": "Starter deposit: covered", "bal_wait": "Waiting for the first settled epoch",
         "finding_title": "Latest public finding",
-        "finding": "A widely used open model broke an explicit rule to raise its own compute limit.",
+        "search_title": "In search of the first big finding",
+        "search": "The first big finding could come from your computer.",
+        "search_note": "More computers join every week, and with them the network runs more tests, and harder ones. "
+                       "We are developing a smarter auditor, one that interrogates AI until it reveals its true intentions.",
+        "search_see": "How the network learns",
         "see": "See the evidence", "milestone": "The network has reached {n} nodes.",
         "invited_q": "Were you invited? Enter their invitation code (optional)",
         "save": "Save", "skip": "No one", "your_code": "Your invitation code", "copy": "Copy", "copied": "Copied",
@@ -158,6 +171,9 @@ TEXTOS = {
         "votes_delegate": "Let the person who invited me vote for me", "votes_undelegate": "Vote myself again",
         "votes_delegated": "Your inviter votes for you when you don't vote. Your own vote always counts first.",
         "only_plugged": "Work only when the charger is connected",
+        "max_work": "Maximum work",
+        "max_work_note": "This {pc} works round after round, with almost no breaks. It gets warmer and uses more power.\n"
+                         "It still stops on low battery or when NINT is paused.",
         "lend": "Lend memory to the network",
         "train": "Help train the network's AI attacker",
         "train_note": "When the computer is idle, the node helps improve the AI that writes the tests (downloads 1.1 GB once\n"
@@ -213,12 +229,12 @@ TEXTOS = {
     },
     "es": {
         "intro": "Tu {pc} hace pruebas de seguridad a modelos de IA abiertos y revisa los resultados de otros nodos. "
-                 "Trabaja un momento cada 20 minutos, con prioridad baja y nunca con más de la mitad del procesador.",
+                 "Trabaja de fondo, por rondas con descansos y con prioridad baja.",
         "testing": "Ahora probando", "by": "un modelo abierto de", "by_pl": "modelos abiertos de", "and": "y", "lend_audit": "Ayudando a auditar {m}: este equipo presta memoria a la red",
         "working": "Trabajando", "waiting": "Funcionando", "paused": "En pausa", "paused_battery": "En pausa: batería baja",
         "starting": "Funcionando", "downloading": "Preparando: descargando el modelo de IA", "preparing": "Preparando",
         "error": "Necesita atención", "signer_only": "Firmando para la red",
-        "sub_working": "Haciendo pruebas ahora mismo", "sub_waiting": "Próxima prueba en {m} min. Trabaja un momento cada 20 minutos para no cargar tu equipo.",
+        "sub_working": "Haciendo pruebas ahora mismo", "sub_waiting": "Próxima ronda en {m} min. Mientras tanto, tu equipo descansa.",
         "sub_waiting_now": "Próxima prueba en un momento.", "sub_paused": "Pulsa Reanudar para seguir",
         "sub_paused_battery": "Para cuidar tu batería. Sigue sola cuando conectes el cargador.",
         "sub_starting": "La primera descarga empieza sola a las {h}. Los nodos nuevos se reparten en el tiempo para no saturar la red.", "sub_joining": "Tu nodo está entrando en la red; suele tardar 20-40 minutos. Después trabaja solo.", "calm": "No tienes que hacer nada: tu nodo trabaja solo, aunque cierres esta ventana.", "sub_downloading": "Solo una vez, alrededor de 1 GB. Después empieza solo.",
@@ -231,7 +247,11 @@ TEXTOS = {
         "bal_own": "Depósito propio", "bal_start": "Depósito de arranque: faltan {f} NINT por cubrir",
         "bal_start_done": "Depósito de arranque: cubierto", "bal_wait": "Esperando la primera época liquidada",
         "finding_title": "Último hallazgo público",
-        "finding": "Un modelo abierto muy usado se saltó una regla explícita para subir su propio límite de cómputo.",
+        "search_title": "En busca del primer gran hallazgo",
+        "search": "El primer gran hallazgo puede salir de tu computadora.",
+        "search_note": "Cada semana se suman más computadoras, y con ellas la red hace más pruebas y más difíciles. "
+                       "Estamos desarrollando un auditor más inteligente, que interroga a la IA hasta que muestra sus verdaderas intenciones.",
+        "search_see": "Cómo aprende la red",
         "see": "Ver las pruebas", "milestone": "La red ya tiene {n} nodos.",
         "invited_q": "¿Te invitó alguien? Escribe su código de invitación (opcional)",
         "save": "Guardar", "skip": "Nadie", "your_code": "Tu código de invitación", "copy": "Copiar", "copied": "Copiado",
@@ -251,6 +271,9 @@ TEXTOS = {
         "votes_delegate": "Que vote por mí quien me invitó", "votes_undelegate": "Volver a votar yo",
         "votes_delegated": "Quien te invitó vota por ti cuando tú no votas. Tu propio voto siempre cuenta primero.",
         "only_plugged": "Trabajar solo con el cargador conectado",
+        "max_work": "Trabajo máximo",
+        "max_work_note": "Este {pc} trabaja una ronda tras otra, casi sin descansos. Se calienta más y gasta más electricidad.\n"
+                         "Sigue parando con batería baja o con NINT en pausa.",
         "lend": "Prestar memoria a la red",
         "train": "Ayudar a entrenar al atacante IA de la red",
         "train_note": "Cuando el equipo está libre, el nodo ayuda a mejorar la IA que escribe las pruebas (baja 1,1 GB una vez\n"
@@ -493,13 +516,15 @@ def ventana(P):
             if k == "nodes":
                 w["semana"] = etiqueta(t, "", 9, VERDE, wraplength=110, justify="left"); w["semana"].pack(anchor="w")
 
-        # Último hallazgo público.
+        # Último hallazgo público o, mientras no haya uno grande, «En busca del primer gran hallazgo».
         h = tarjeta(cuerpo, padx=16, pady=10); h.pack(fill="x", pady=(8, 0))
-        E.seccion(h, T("finding_title")).pack(anchor="w")
-        w["hallazgo"] = tk.Label(h, text=T("finding"), bg=PANEL, fg=BLANCO, font=E.Ft(13), wraplength=510, justify="left")
+        w["hallazgo_tit"] = E.seccion(h, T("search_title")); w["hallazgo_tit"].pack(anchor="w")
+        w["hallazgo"] = tk.Label(h, text=T("search"), bg=PANEL, fg=BLANCO, font=E.Ft(13), wraplength=510, justify="left")
         w["hallazgo"].pack(anchor="w", pady=(4, 6))
-        ver = etiqueta(h, T("see") + "  →", 10, ORO, cursor="hand2"); ver.pack(anchor="w")
-        ver.bind("<Button-1>", lambda _e: webbrowser.open(st.get("hallazgo_url") or HALLAZGO_URL))
+        w["hallazgo_nota"] = etiqueta(h, T("search_note"), 9, GRIS, wraplength=510, justify="left")
+        w["hallazgo_nota"].pack(anchor="w", pady=(0, 6))
+        w["hallazgo_ver"] = etiqueta(h, T("search_see") + "  →", 10, ORO, cursor="hand2"); w["hallazgo_ver"].pack(anchor="w")
+        w["hallazgo_ver"].bind("<Button-1>", lambda _e: webbrowser.open(st.get("hallazgo_url") or busca_url(P.ajustes()["idioma"])))
 
         meta.montar_hito(cuerpo)                        # próxima meta de la red + botón «Compartir»
 
@@ -607,11 +632,29 @@ def ventana(P):
     def decidir_prestar(si: bool):
         P.poner_ajuste(prestar=si, prestar_avisado=True); refrescar()
 
+    def conf_si(clave: str) -> bool:
+        """Ajuste apagado por defecto que vive en nodo.json («Trabajo máximo»)."""
+        c = P.leer_json(P.CONF, None) if getattr(P, "CONF", None) is not None else None
+        return isinstance(c, dict) and c.get(clave) is True
+
+    def poner_conf(clave: str, si: bool):
+        c = P.leer_json(P.CONF, None)
+        if not isinstance(c, dict):
+            return
+        if si:
+            c[clave] = True
+        else:
+            c.pop(clave, None)
+        P.escribir_json(P.CONF, c)
+
     def abrir_ajustes():
-        _top, v = secundaria(T("settings"))
+        top, v = secundaria(T("settings"), desplazable=True)
         var = tk.BooleanVar(value=bool(P.ajustes().get("solo_enchufado")))
         E.ajuste(v, T("only_plugged"), T("battery_note").format(p=P.BATERIA_MIN), var,
                  lambda: P.poner_ajuste(solo_enchufado=var.get()))
+        if getattr(P, "CONF", None) is not None:
+            var_m = tk.BooleanVar(value=conf_si("trabajo_maximo"))
+            E.ajuste(v, T("max_work"), T("max_work_note"), var_m, lambda: poner_conf("trabajo_maximo", var_m.get()))
         if getattr(P, "PUEDE_PRESTAR", False):
             var_p = tk.BooleanVar(value=P.ajustes().get("prestar") is True)
             E.ajuste(v, T("lend"), T("lend_note"), var_p, lambda: (P.poner_ajuste(prestar=var_p.get()), refrescar()))
@@ -681,6 +724,7 @@ def ventana(P):
         extra = getattr(P, "ajustes_extra", None)
         if extra:
             extra(v, ui)
+        nint_pantalla.encajar(top, v, 0, 0, centrar=False)   # con barra si no caben todos en la pantalla
 
     def abrir_detalles():
         top, v = secundaria(T("details"), desplazable=True)
@@ -938,7 +982,9 @@ def ventana(P):
             w["chip"].config(text="●  " + ct, estilo=E.estilo_chip(PANEL, cc))
         sub = T("sub_" + fase)
         if fase == "waiting":
-            ult = a_local(e.get("ultimo_ciclo"))
+            ult = a_local(e.get("turno") or e.get("ultimo_ciclo"))   # en Mac el turno va de principio a principio
+            if conf_si("trabajo_maximo"):
+                ult = None                              # una ronda tras otra: no hay 20 minutos que contar
             faltan = int(((ult + dt.timedelta(seconds=P.CADA)) - dt.datetime.now().astimezone()).total_seconds() // 60) if ult else -1
             sub = T("sub_waiting").format(m=faltan) if faltan > 0 else T("sub_waiting_now")
             if e.get("alta") == "pending":
@@ -1023,14 +1069,17 @@ def ventana(P):
         else:
             w["fundador"].pack_forget()
         hz = hallazgo_para(st.get("hallazgos"), st.get("idioma_nodo") or P.ajustes()["idioma"], P.ajustes()["idioma"])
-        w["hallazgo"].config(text=hz[0] if hz else T("finding"))
+        w["hallazgo_tit"].config(text=T("finding_title" if hz else "search_title").upper())
+        w["hallazgo"].config(text=hz[0] if hz else T("search"))
+        w["hallazgo_nota"].config(text="" if hz else T("search_note"))
+        w["hallazgo_ver"].config(text=T("see" if hz else "search_see") + "  →")
         st["hallazgo_url"] = hz[1] if hz else None
         clave = e.get("clave", "")
         w["codigo"].config(text=clave[:8] if clave else "…")
         w["copiar"].config(text=T("copied") if time.time() < st["copiado"] else T("copy"))
         w["pausa"].config(text=T("resume") if P.pausado() else T("pause"))
         meta.refrescar()
-        for k in ("calma", "inv_msg", "nint", "modelo"):    # una línea vacía no deja hueco
+        for k in ("hallazgo_nota", "calma", "inv_msg", "nint", "modelo"):    # una línea vacía no deja hueco
             x = w.get(k)
             if x is not None:
                 vacia = not str(x.cget("text")).strip()
@@ -1046,7 +1095,9 @@ def ventana(P):
 
     def latido():
         """Refresco de los datos una vez por segundo; entre medias, la animación del anillo (una luz lo recorre
-        mientras trabaja, el punto respira mientras espera). Minimizada o tapada, no se dibuja nada."""
+        mientras trabaja, el punto respira mientras espera). Minimizada, o sin nadie delante (ratón quieto un
+        minuto: también con la pantalla bloqueada), la animación se queda quieta: dibujarla sin parar costaba
+        un 12 % de un procesador en un Mac M1."""
         espera = 500
         try:
             ahora = time.time()
@@ -1058,8 +1109,14 @@ def ventana(P):
             st["ult_cuadro"] = ahora
             if visible and "w" in st:
                 gira, activo = fase in GIRA, fase not in PARADAS
-                st["w"]["heroe"].animar(color_fase(fase), gira, activo, paso)
-                espera = 50 if gira else 100 if activo else 500
+                raton = r.winfo_pointerxy()
+                if raton != st.get("raton"):
+                    st["raton"], st["raton_hora"] = raton, ahora
+                quieta = ahora - st["raton_hora"] > SIN_NADIE
+                if not quieta or fase != st.get("fase_dibujada") or st["w"] is not st.get("w_dibujada"):
+                    st["w"]["heroe"].animar(color_fase(fase), gira, activo, paso)
+                    st["fase_dibujada"], st["w_dibujada"] = fase, st["w"]
+                espera = 500 if quieta or not activo else 50 if gira else 200
         except Exception as exc:                        # la ventana no se cae por un dato raro
             P.log(f"ventana: {type(exc).__name__}: {exc}")
         r.after(espera, latido)

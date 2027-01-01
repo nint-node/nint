@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import nint_enlace as E
 import nint_nodo as N
 import nint_reparto as R
+import nint_sorteo as S
 import test_lotes as TL
 
 K = "ab" * 32
@@ -35,9 +36,20 @@ def test_registros_sin_hora_ni_descarga(tmp_path, equipo, monkeypatch):
     n.generador = lambda: {}
     ver = n.revisar(fila, clave, pub, {TL.MODELO: TL.M}, 1.2, "0.0", "cpu")
     for r in (fila, ver):
-        assert r["hora"].endswith("T00:00:00Z") and r["ram_gb"] == 31 and "descarga" not in r and N.canon(r)
+        assert r["hora"].endswith("T00:00:00Z") and r["ram_gb"] == 31 and "descarga" not in r and "ollama" not in r and N.canon(r)
     assert ver["resultado"] == "ACEPTADA" and ver["disco_gb"] == 200 and "idioma" not in ver
     assert fila.get("idioma") == N.idioma({})                        # como siempre: de ahí salen los idiomas de las pruebas
+
+
+def test_la_clase_no_dice_la_version(monkeypatch):
+    monkeypatch.setattr(N.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(N.platform, "machine", lambda: "AMD64")
+    assert N.clase_hardware(None, "cpu") == N.clase_hardware("ollama-0.40.21", "cpu") == "windows-amd64-cpu-ollama"
+    assert N.clase_hardware("llamacpp-b12977", "vulkan") == "windows-amd64-vulkan-llamacpp"
+    # el grupo de equipo (quórum, idiomas, hallazgos) sale igual que con los nombres de antes, y el reparto sigue viendo Windows
+    for acel in ("cpu", "cuda", "metal", "vulkan"):
+        c = N.clase_hardware(None, acel)
+        assert S.clase_base(c) == S.clase_base(c + "0.40.21") and "windows" in c
 
 
 def test_nadie_presta_menos_por_decir_el_disco_por_tramos():

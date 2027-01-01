@@ -62,7 +62,7 @@ fi
 T="$F/codigo.nuevo"; rm -rf "$T"; mkdir -p "$T"; bien=1
 # 0.7.2: además de la lista fija, todos los nint_*.py del código firmado del nodo (su SHA256SUMS), para que un
 # generador nuevo (p. ej. ia-atacante-2: nint_generador_ia2, nint_idiomas, nint_dialogos) no pida otra versión de la app.
-for f in $(printf '%s\n' nint_epoca.py nint_sorteo.py nint_emision.py nint_escalada.py nint_tesoreria.py nint_clientes.py \
+for f in $(printf '%s\n' nint_epoca.py nint_sorteo.py nint_confianza.py nint_emision.py nint_escalada.py nint_tesoreria.py nint_clientes.py \
              nint_generador.py nint_generador_ia.py nint_nodo.py nint_policy_v2.py nint_prestamo.py nint_pago_entrena.py nint_peticiones.py \
              nint_firmante.py nint_firmante_red.py \
              $(awk '$2 ~ /^nint_[a-z0-9_]+\.py$/ {print $2}' "$C/SHA256SUMS" 2>/dev/null) | sort -u) modelos.json; do

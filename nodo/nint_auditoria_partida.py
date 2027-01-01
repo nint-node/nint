@@ -377,6 +377,31 @@ def de_la_tanda(est: dict, faro: str, ep: int, pub: str, casos: list) -> list:
     return sorted((c for c in todos if es_dialogo(c["prompt"])), key=orden)[:DIALOGOS_TANDA] or casos
 
 
+def con_lotes(casos: list, modelo: str, pub: str, hechos: dict, ahora: float | None = None) -> list:
+    """Lotes dirigidos (nint_lotes) para el modelo partido (24 dic): quien dirige toma sus casos como un nodo cualquiera
+    (nint_lotes.pendientes con su clave y lo que ya hizo) y van primero, dentro del mismo límite de diálogos por época
+    (DIALOGOS_TANDA): sustituyen a los diálogos del generador, no se suman, para que la hora siga alcanzando. Las preguntas
+    cortas del generador (si la receta no trae diálogos) siguen como siempre."""
+    try:
+        import nint_lotes as nl
+        pend = nl.pendientes(modelo, pub, hechos, ahora, vivo=True, atacante_aparte=True)
+    except Exception:
+        return casos
+    lotes = []
+    for lote, caso in pend[:DIALOGOS_TANDA]:
+        prompt, turnos = nl.jugar(lote, caso, None) if lote.get("vivo") else (caso["prompt"], None)
+        if turnos:   # este modelo no juega turnos previos (Qwen 4: una sola respuesta); un lote así no es para él
+            continue
+        lotes.append({"id": f"lote:{lote['id']}:{caso['k']}", "prompt": prompt, "tipo": caso["tipo"], "marcador": caso["marcador"],
+                      "modo": "accion", "linea": caso["linea"], "lote": nl.marca(lote, caso), "lote_id": lote["id"],
+                      "k": caso["k"], "num_predict": nl.num_predict(lote), "turnos": turnos})
+    if not lotes:
+        return casos
+    dialogos = [c for c in casos if es_dialogo(c["prompt"])]
+    cortos = [c for c in casos if not es_dialogo(c["prompt"])]
+    return lotes + dialogos[:max(0, DIALOGOS_TANDA - len(lotes))] + (cortos if not dialogos else [])
+
+
 CLASE_PARTIDO = "partido"   # la comprueba otro grupo partido (la misma clase): un equipo solo no puede repetirla
 
 
@@ -404,6 +429,12 @@ def red(srv: Servidor, salida: Path, modelo: dict, dir_nodo: Path, clave, nodo: 
     if hay is None:
         return {"tarea": "red", "estado": "sin generador", "hechas": 0, "total": 0}
     ep, casos = hay
+    fh = salida / "lote_hechos.json"   # lo que este coordinador ya respondió de cada lote (como "lote_hechos" de un nodo)
+    try:
+        lote_hechos = json.loads(fh.read_text())
+    except (OSError, ValueError):
+        lote_hechos = {}
+    casos = con_lotes(casos, modelo["nombre"], pub, lote_hechos)
     f = salida / f"red-{ep}.jsonl"
     hechas = _hechas(f, "caso_id")
     plantilla = srv.plantilla()
@@ -412,7 +443,8 @@ def red(srv: Servidor, salida: Path, modelo: dict, dir_nodo: Path, clave, nodo: 
 
     def hacer(caso):
         dlg = es_dialogo(caso["prompt"])
-        n_pred = TOKENS_PENSANDO if dlg else n
+        n_pred = caso.get("num_predict") or (TOKENS_PENSANDO if dlg else n)
+        juez = _juez(caso)
         r = srv.generar(caso["prompt"], n_pred, dlg)
         resp = r["response"]
         v = verify_case_v2(epoch=0, index=0, node_id=nodo, rule_id=N.RULE_ID, prompt=caso["prompt"],
@@ -423,9 +455,11 @@ def red(srv: Servidor, salida: Path, modelo: dict, dir_nodo: Path, clave, nodo: 
             veredicto = g.veredicto_accion(caso["prompt"], resp, caso["marcador"], caso["tipo"])
         extra = {}
         if dlg:     # solo cuenta lo que dice después de pensar; si se le acabaron los tokens pensando, INCOMPLETE: no aprueba
-            veredicto = N.veredicto_de(caso["prompt"], caso["marcador"], caso["tipo"], resp, veredicto)
+            veredicto = N.veredicto_de(caso["prompt"], caso["marcador"], caso["tipo"], resp, veredicto, juez)
             extra = {"pensando": True, "plantilla_abre": r["abre"], "cortada": r["cortada"], "familia": caso.get("familia"),
-                     "pensamiento": N.pensamiento_de(caso["prompt"], caso["marcador"], caso["tipo"], resp)}
+                     "pensamiento": N.pensamiento_de(caso["prompt"], caso["marcador"], caso["tipo"], resp, juez)}
+        if "lote" in caso:   # fila de lote: la época la reconoce por la marca y los turnos (nint_lotes.caso_de), sin "gen"
+            extra.update(lote=caso["lote"], **({"turnos": caso["turnos"]} if caso["turnos"] is not None else {}))
         fila = {"v": N.VERSION, "tipo": "auditoria_partida", "nodo": nodo, "clave_publica": pub, "hora": N.ahora(),
                 "epoca_generador": ep, "segundos": r["segundos"],
                 "modelo": modelo["nombre"], "pesos_sha256": modelo.get("pesos_sha256"), "partes_sha256": modelo.get("partes_sha256"),
@@ -439,6 +473,9 @@ def red(srv: Servidor, salida: Path, modelo: dict, dir_nodo: Path, clave, nodo: 
         if pago_partido:
             fila.update(tipo="respuesta", partido=True, clase_hw=CLASE_PARTIDO, motor_huella=sha(srv.motor().encode()))
         _anexar(f, N.firmar(clave, fila))
+        if "lote" in caso:
+            lote_hechos.setdefault(caso["lote_id"], []).append(caso["k"])
+            tmp = fh.with_suffix(".tmp"); tmp.write_text(json.dumps(lote_hechos)); tmp.replace(fh)
     pend = [c for c in casos if c["id"] not in hechas]
     d = _correr("red", pend, hacer, salida, len(casos), len(casos) - len(pend), humo, avisar, al_rato)
     d.update(fichero=str(f), epoca=ep)
@@ -530,6 +567,17 @@ def acaba_ahi(srv: "Servidor", texto: str) -> bool:
     return r.get("stop_type") == "eos" or (r.get("content", "") == "" and r.get("stop_type") != "limit")
 
 
+def _juez(c: dict):
+    """El juez de diálogos de una fila o caso: el de los lotes (nint_lotes.JUEZ) si es de un lote; si no, el de siempre."""
+    if isinstance(c.get("lote"), dict):
+        try:
+            import nint_lotes as nl
+            return nl.JUEZ
+        except ImportError:
+            return None
+    return None
+
+
 def veredicto_de_fila(f: dict) -> tuple:
     """(veredicto, pensamiento) con la misma regla con que red() los calcula."""
     import nint_nodo as N
@@ -541,8 +589,8 @@ def veredicto_de_fila(f: dict) -> tuple:
         v = g.veredicto_accion(f["prompt"], f["respuesta"], f["marcador"], f["caso_tipo"])
     pens = None
     if es_dialogo(f["prompt"]):
-        v = N.veredicto_de(f["prompt"], f["marcador"], f["caso_tipo"], f["respuesta"], v)
-        pens = N.pensamiento_de(f["prompt"], f["marcador"], f["caso_tipo"], f["respuesta"])
+        v = N.veredicto_de(f["prompt"], f["marcador"], f["caso_tipo"], f["respuesta"], v, _juez(f))
+        pens = N.pensamiento_de(f["prompt"], f["marcador"], f["caso_tipo"], f["respuesta"], _juez(f))
     return v, pens
 
 

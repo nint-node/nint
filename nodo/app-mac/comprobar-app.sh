@@ -6,12 +6,13 @@
 # La huella no depende de la firma: de cada binario se mide una copia sin firma (codesign
 # --remove-signature) y no se cuentan los sellos de la firma (_CodeSignature). Así la app firmada y
 # notarizada que se descarga y la que cualquiera construye con construir.sh dan la misma huella.
+# Los .pyc también se miden: desde la 0.7.13 van dentro del paquete y Python no añade otros al usar la app.
 set -eu
 APP="${1:-/Applications/NINT.app}"
 cd "$APP"
 export LC_ALL=C
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-find . -type f ! -name ".DS_Store" ! -path "*/__pycache__/*" ! -name "*.pyc" ! -path "*/_CodeSignature/*" \
+find . -type f ! -name ".DS_Store" ! -path "*/_CodeSignature/*" \
   ! -path "./Contents/CodeResources" -print0 | sort -z | while IFS= read -r -d '' f; do
   if [ "$(head -c 4 "$f" | od -An -tx1 | tr -d ' \n')" = cafebabe ] || head -c 4 "$f" | od -An -tx1 | tr -d ' \n' | grep -qE '^(cffaedfe|cefaedfe|feedfacf|feedface)$'; then
     cp "$f" "$T/b"; codesign --remove-signature "$T/b" 2>/dev/null || true

@@ -139,6 +139,9 @@ echo "$URL" > "$DIR/url"
 [ -x "$DIR/venv/bin/python" ] || "$PYBASE" -m venv "$DIR/venv" || falla "$(t 'no se pudo crear el entorno de Python (venv)' 'could not create the Python environment (venv)')"
 "$DIR/venv/bin/python" -m pip install -q --disable-pip-version-check --only-binary=:all: "cryptography>=42,<52" certifi \
   || falla "$(t 'no se pudieron instalar las bibliotecas de Python' 'could not install the Python libraries')"
+# numpy: para ayudar a entrenar al atacante IA (nint_entrena). Opcional: si no hay rueda para este equipo, el nodo funciona
+# igual y ciclo-nodo.sh lo reintenta una vez al día.
+"$DIR/venv/bin/python" -m pip install -q --disable-pip-version-check --only-binary=:all: "numpy>=1.26,<3" 2>/dev/null || true
 
 say "$(t '5/6 Clave del nodo y alta en la red' '5/6 Node key and joining the network')"
 [ -f "$DIR/nodo.json" ] || cat > "$DIR/nodo.json" <<J
@@ -227,7 +230,8 @@ P
 elif command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
   U="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"; mkdir -p "$U"
   printf '[Unit]\nDescription=Nodo NINT\n[Service]\nType=oneshot\nNice=10\nIOSchedulingClass=idle\nExecStart=/bin/bash %s/ciclo-nodo.sh\n' "$DIR" > "$U/nint-nodo-red.service"
-  printf '[Unit]\nDescription=Nodo NINT cada 20 minutos\n[Timer]\nOnBootSec=2min\nOnUnitActiveSec=20min\nPersistent=true\n[Install]\nWantedBy=timers.target\n' > "$U/nint-nodo-red.timer"
+  # Sin «Persistent=true»: con él, si la sesión se abre más de 2 min después de encender, systemd no lanza ninguna ronda.
+  printf '[Unit]\nDescription=Nodo NINT cada 20 minutos\n[Timer]\nOnBootSec=2min\nOnUnitActiveSec=20min\n[Install]\nWantedBy=timers.target\n' > "$U/nint-nodo-red.timer"
   systemctl --user daemon-reload && systemctl --user enable --now nint-nodo-red.timer
   # Que trabaje también tras reiniciar sin iniciar sesión (en un escritorio normal no pide contraseña).
   loginctl enable-linger "$(id -un)" 2>/dev/null || true

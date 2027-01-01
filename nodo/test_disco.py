@@ -17,12 +17,19 @@ class Reparto(TT.T):
         return dict(s.conf, disco={"max_gb": 12, "margen_gb": 10}, rpc_disco=RPC_DISCO, **x)
 
     def test_mac_linux_prestan_su_disco(s):
-        n = copy.deepcopy(s.n); n[TT.L3] = dict(n[TT.L3], ram_gb=8, disco_gb=40)
+        n = copy.deepcopy(s.n); n[TT.L3] = dict(n[TT.L3], ram_gb=8, disco_gb=40, presta={"rpc": True, "llama": True, "disco": True})
         q = R.elegir(s.conf_disco(), n, ahora=s.ah)
         p = q["prestamistas"][TT.L3]
         s.assertTrue(p.get("disco")); s.assertEqual(p["memoria_gb"], 7)       # RAM − 1, no RAM − 5
         sin = R.elegir(s.conf, n, ahora=s.ah)["prestamistas"][TT.L3]
         s.assertNotIn("disco", sin); s.assertEqual(sin["memoria_gb"], 3)
+
+    def test_codigo_viejo_no_presta_disco(s):
+        """Un equipo cuyo nint_presta aún no sabe leer del disco (no dice "disco") presta solo su memoria, como siempre:
+        si no, cargaría en memoria lo que se le pidió para el disco."""
+        n = copy.deepcopy(s.n); n[TT.L3] = dict(n[TT.L3], ram_gb=8, disco_gb=40, presta={"rpc": True, "llama": True})
+        p = R.elegir(s.conf_disco(), n, ahora=s.ah)["prestamistas"][TT.L3]
+        s.assertNotIn("disco", p); s.assertEqual(p["memoria_gb"], 3)
 
     def test_windows_y_poco_disco_como_siempre(s):
         n = copy.deepcopy(s.n)
@@ -83,6 +90,15 @@ class Nodo(unittest.TestCase):
             man["binarios"]["linux-x86_64"]["sha256"] = "b" * 64
             with s.assertRaises(ValueError):
                 P.buscar_rpc_disco(t / "config.json", {"rpc_disco": man}, bajar_fn=lambda u: tgz)
+
+
+class Dispositivo(unittest.TestCase):
+    def test_en_mac_el_trozo_del_disco_calcula_en_la_cpu(s):
+        s.assertEqual(P.dispositivo_disco(True, "darwin-arm64"), ["-d", "CPU"])
+        s.assertEqual(P.dispositivo_disco(True, "darwin-x86_64"), ["-d", "CPU"])
+        s.assertEqual(P.dispositivo_disco(True, "linux-x86_64"), [])
+        s.assertEqual(P.dispositivo_disco(False, "darwin-arm64"), [])          # el trozo de siempre sigue con Metal
+        P.dispositivo_disco(True)                                                # la plataforma de este equipo
 
 
 if __name__ == "__main__":

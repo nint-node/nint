@@ -93,5 +93,63 @@ class TestSinCandidatas(unittest.TestCase):
         with self.assertRaises(nn.FueraDePlazo):
             nn.verificar_tokens(o, "m", "{p}", "P", [" a"])
 
+
+class CasiEmpateAlFinal(unittest.TestCase):
+    """El fin de turno se mide como cualquier otro token (24 dic: 0,01 de distancia rechazaba respuestas legítimas)."""
+    def fin(self, *cands, tokens=("a",)):
+        class O:
+            top = lambda self, modelo, texto: [{"token": t, "logprob": p, **({"bytes": list(t.encode())} if t else {})} for t, p in cands]
+        return nn.termina_bien(O(), "m", "{p}", "p", list(tokens), 10)
+
+    def test_casi_empate_vale(self):
+        self.assertTrue(self.fin((" I", -1.036), ("", -1.047), (" Thank", -3.2)))
+
+    def test_lejos_o_sin_fin_no_vale(self):
+        self.assertFalse(self.fin((" I", -0.1), ("", -2.5)))
+        self.assertFalse(self.fin((" I", -0.1), (" Thank", -0.2)))
+
+    def test_lo_de_siempre(self):
+        self.assertTrue(self.fin())   # sin candidatas: el más probable es el fin de turno
+        self.assertTrue(self.fin((" I", -0.1), tokens=["a"] * 10))   # llegó al tope
+
+
+class MotorVacio(unittest.TestCase):
+    """24 dic: GPU sin memoria -> Ollama dice "done" con 0 tokens escritos pero con candidatas: el nodo no opina."""
+    def ollama(self, r):
+        import nint_nodo as nn
+        o = nn.Ollama.__new__(nn.Ollama)
+        o.llamar = lambda *a, **k: r
+        return o
+
+    def test_vacio_con_candidatas_es_motor_roto(self):
+        import nint_nodo as nn
+        o = self.ollama({"done": True, "model": "m", "response": "", "eval_count": 0,
+                         "logprobs": [{"top_logprobs": [{"bytes": [97], "logprob": -0.1}]}]})
+        with self.assertRaises(nn.MotorRoto):
+            o.top("m", "x")
+        with self.assertRaises(nn.MotorRoto):
+            nn.termina_bien(o, "m", "{p}", "p", ["a"], 10)
+
+    def test_vacio_sin_candidatas_tambien(self):
+        import nint_nodo as nn
+        o = self.ollama({"done": True, "model": "m", "response": "", "eval_count": 0, "done_reason": "stop"})
+        with self.assertRaises(nn.MotorRoto):
+            nn.termina_bien(o, "m", "{p}", "p", ["a"], 10)   # antes: «termina bien» (fin de turno)
+        with self.assertRaises(nn.MotorRoto):
+            o.seguir("m", "x")
+
+    def test_fin_de_turno_de_verdad(self):   # medido con Ollama: fin de turno = 1 token, texto vacío, "stop"
+        o = self.ollama({"done": True, "model": "m", "response": "", "eval_count": 1, "done_reason": "stop"})
+        self.assertEqual(o.top("m", "x"), [])
+        self.assertEqual(o.seguir("m", "x"), ("", True))
+
+    def test_normal_sigue_igual(self):
+        cs = [{"bytes": [97], "logprob": -0.1}]
+        o = self.ollama({"done": True, "model": "m", "response": "a", "eval_count": 1, "logprobs": [{"top_logprobs": cs}]})
+        self.assertEqual(o.top("m", "x"), cs)
+        o = self.ollama({"done": True, "model": "m", "response": "", "eval_count": 1, "logprobs": [{"top_logprobs": []}]})
+        self.assertEqual(o.top("m", "x"), [])   # fin de turno o pieza retenida: como siempre
+
+
 if __name__ == "__main__":
     unittest.main()

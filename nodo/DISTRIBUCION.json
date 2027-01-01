@@ -10,7 +10,10 @@
   "modelos.json": "nodo/modelos.json",
   "nint_app.py": "nodo/nint_app.py",
   "nint_auditoria_partida.py": "nodo/nint_auditoria_partida.py",
+  "nint_azar.py": "nodo/nint_azar.py",
+  "nint_rarezas.py": "nodo/nint_rarezas.py",
   "nint_clientes.py": "nodo/nint_clientes.py",
+  "nint_confianza.py": "nodo/nint_confianza.py",
   "nint_codigo_firmado.py": "nodo/nint_codigo_firmado.py",
   "nint_copia.py": "nodo/nint_copia.py",
   "nint_dialogos.py": "nodo/nint_dialogos.py",
@@ -48,6 +51,7 @@
   "nint_sorteo.py": "nodo/nint_sorteo.py",
   "nint_tesoreria.py": "nodo/nint_tesoreria.py",
   "nint_trozos.py": "nodo/nint_trozos.py",
+  "nint_encierro.py": "nodo/nint_encierro.py",
   "nint_ventana.py": "nodo/nint_ventana.py",
   "nint_ventana_linux.py": "nodo/nint_ventana_linux.py"
  },

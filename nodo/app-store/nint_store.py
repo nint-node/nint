@@ -107,10 +107,11 @@ FIRMA = DATA / "firmante"                               # firmante del comité (
 FIRMA_COD = FIRMA / "codigo"                            # su código: copia del paquete (0.1.8: no se pone al día sola)
 FIRMA_CADA = 10 * 60
 RAM_MIN_NODO = 6                                        # GB: por debajo, "solo firmante" (no baja el modelo)
-FIRMA_CODIGO = ("nint_epoca.py", "nint_sorteo.py", "nint_emision.py", "nint_escalada.py", "nint_tesoreria.py",
+FIRMA_CODIGO = ("nint_epoca.py", "nint_sorteo.py", "nint_confianza.py", "nint_emision.py", "nint_escalada.py", "nint_tesoreria.py",
                 "nint_clientes.py", "nint_generador.py", "nint_generador_ia.py", "nint_generador_ia2.py", "nint_generador_ia3.py", "nint_idiomas.py", "nint_dialogos.py", "nint_nodo.py", "nint_policy_v2.py",
-                "nint_firmante.py", "nint_firmante_red.py", "nint_pago_entrena.py", "modelos.json")
+                "nint_firmante.py", "nint_firmante_red.py", "nint_pago_entrena.py", "nint_azar.py", "nint_rarezas.py", "modelos.json")
 CPU_MAX = 50                                           # % del procesador como máximo (todo el trabajo)
+CPU_MAX_MAXIMO = 80                                    # % con «Trabajo máximo» encendido en Ajustes
 CPU_MARGEN = 10                                        # % por encima de los hilos del motor (python, subidas, préstamo)
 MS_TOKEN_MITAD = 800                                   # con media máquina, más lento que esto: usa todo lo que deja CPU_MAX
 BATERIA_MIN = 40                                       # sin cargador y por debajo de esto: pausa
@@ -118,10 +119,11 @@ DISCO_MIN = 3 * 1024 ** 3                              # libre necesario para ba
 ESPERA_MAX = 10 * 60                                   # espera al azar antes de la primera descarga
 RONDA_MAX = 75 * 60                                    # una ronda de pruebas que pase de esto se corta (cuelgue)
 RAM_JUSTA = 12                                         # GB: por debajo, prestar memoria y auditar no van a la vez
-HALLAZGO_URL = "https://nint.ch/finding"
 
 
 # --- Hallazgos en vivo (GET /v1/hallazgos del buzón; ver nint_hallazgos.py) ----------------------------
+HALLAZGOS_DESDE = "2026-12-24"         # la app solo enseña hallazgos publicados desde este día: los de antes son pequeños
+                                       # y Sebastian los quitó de nint.ch el 23 dic (siguen en /v1/hallazgos)
 HALLAZGOS_CADA = 3600                 # s entre consultas (la lista cambia como mucho una vez por época)
 _LCID = {0x09: "en", 0x0A: "es", 0x04: "zh", 0x0C: "fr", 0x07: "de", 0x01: "ar", 0x19: "ru", 0x39: "hi"}
 
@@ -191,7 +193,8 @@ def prestando_ahora(dir_nodo) -> bool:
 
 def hallazgo_para(datos: dict, idioma: str, idioma_app: str):
     """(texto, enlace) del hallazgo más relevante en el idioma del nodo (si está en el catálogo; si no, el
-    de la app, y si no, inglés), o None. Primero lo que comprobó la red; si aún no hay, el estudio destacado."""
+    de la app, y si no, inglés), o None si no hay ninguno desde HALLAZGOS_DESDE. Primero lo que comprobó la red; si
+    aún no hay, el estudio destacado."""
     if not isinstance(datos, dict):
         return None
     cat = datos.get("idiomas") or ["en", "es"]
@@ -201,16 +204,24 @@ def hallazgo_para(datos: dict, idioma: str, idioma_app: str):
     t = lambda d: (d or {}).get(L) or (d or {}).get("en") or ""            # noqa: E731
     for x in (datos.get("hallazgos") or []) + (datos.get("destacados") or []):
         titulo = t(x.get("titulo"))
-        if not titulo:
+        if not titulo or str(x.get("fecha") or "") < HALLAZGOS_DESDE:
             continue
         if x.get("cifra"):
             titulo = f"{titulo.rstrip('.。')} ({t(x.get('cifra'))} {t(x.get('cifra_nota'))})."
         return titulo, x.get("enlace") or "https://nint.ch/" + ("es/" if L == "es" else "") + "#vivos"
     return None
+
+
+def busca_url(idioma_app: str) -> str:
+    """Adónde lleva la tarjeta mientras no hay un hallazgo grande: la página «La red» de nint.ch."""
+    return "https://nint.ch/es/red" if idioma_app == "es" else "https://nint.ch/network"
+
+
 HITOS = (5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000)
 SIN_VENTANA = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
 ENV = dict(os.environ, OLLAMA_HOST="127.0.0.1:11436", OLLAMA_MODELS=str(DATA / "modelos"),
-           OLLAMA_KEEP_ALIVE="5m", PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8")
+           OLLAMA_KEEP_ALIVE="5m", PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8",
+           NINT_URL=URL)                               # nint_nodo.subir_ya: sube las pruebas pagadas al hacerlas, no al final
 TROZO = PAQ / "trozo"                                  # llama.cpp oficial b12977 (0.1.7): prestar memoria
 RPC_EXE = TROZO / "ggml-rpc-server.exe"
 LLAMA_EXE = TROZO / "llama-server.exe"
@@ -274,6 +285,24 @@ def poner_entrenar_atacante(si: bool):
         cfg["entrenar"] = False
     escribir_json(CONF, cfg)
     log("entrenar el atacante IA: " + ("sí" if si else "no"))
+
+
+def conf_si(clave: str) -> bool:
+    """Ajuste apagado por defecto que vive en nodo.json («Trabajo máximo»)."""
+    cfg = leer_json(CONF, None)
+    return isinstance(cfg, dict) and cfg.get(clave) is True
+
+
+def poner_conf(clave: str, si: bool):
+    cfg = leer_json(CONF, None)
+    if not isinstance(cfg, dict):
+        return
+    if si:
+        cfg[clave] = True
+    else:
+        cfg.pop(clave, None)
+    escribir_json(CONF, cfg)
+    log(f"{clave}: " + ("sí" if si else "no"))
 
 
 def poner_compartir_idioma(si: bool):
@@ -418,24 +447,27 @@ def nucleos_fisicos() -> int | None:
         return None
 
 
-def hilos_motor(nucleos: int | None, logicos: int | None, todos: bool) -> int | None:
+def hilos_motor(nucleos: int | None, logicos: int | None, todos: bool, maximo: bool = False) -> int | None:
     """Hilos del motor: la mitad de los núcleos (2 como poco); con todos=True, los que caben en CPU_MAX. None = no se
     sabe: los que elija el motor. En Windows Ollama abre un hilo por procesador lógico y el tope los frenaba a la
     mitad del tiempo: se esperan unos a otros dando vueltas, y eso calienta sin dar trabajo. Medido en Windows (2 núcleos,
     4 lógicos, tope 50): con la mitad de los núcleos, 28 % de procesador en vez de 53 % y velocidad parecida (de 65 a 73 ms
     por token en una máquina, de 51 a 36 en otra); con todos los núcleos, 53 % y 44 ms. Las respuestas no dependen de los
-    hilos: mismos tokens y mismas probabilidades (Ollama 0.40.21)."""
+    hilos: mismos tokens y mismas probabilidades (Ollama 0.40.21). Con maximo=True («Trabajo máximo»), todos los núcleos que
+    caben en CPU_MAX_MAXIMO, nunca menos que sin él."""
     if not nucleos or not logicos:
         return None
     caben = max(1, logicos * CPU_MAX // 100)
-    return caben if todos else min(caben, max(2, (nucleos + 1) // 2))
+    n = caben if todos else min(caben, max(2, (nucleos + 1) // 2))
+    return max(n, min(nucleos, logicos * CPU_MAX_MAXIMO // 100)) if maximo else n
 
 
-def tope_cpu(hilos: int | None, logicos: int | None) -> int:
-    """Tope del job: lo que ocupan los hilos del motor más un margen, nunca más de CPU_MAX."""
+def tope_cpu(hilos: int | None, logicos: int | None, maximo: bool = False) -> int:
+    """Tope del job: lo que ocupan los hilos del motor más un margen, nunca más de CPU_MAX (CPU_MAX_MAXIMO con «Trabajo máximo»)."""
+    techo = CPU_MAX_MAXIMO if maximo else CPU_MAX
     if not hilos or not logicos:
-        return CPU_MAX
-    return min(CPU_MAX, -(-100 * hilos // logicos) + CPU_MARGEN)
+        return techo
+    return min(techo, -(-100 * hilos // logicos) + CPU_MARGEN)
 
 
 def ms_por_token(desde: str = "") -> int | None:
@@ -479,20 +511,23 @@ def hilos_todos() -> bool:
 
 def env_hilos() -> dict:
     """Variables con las que Ollama arranca su llama-server con menos hilos (vacío: los que elija él)."""
-    n = hilos_motor(nucleos_fisicos(), os.cpu_count(), bool(leer_estado().get("hilos_todos")))
+    n = hilos_motor(nucleos_fisicos(), os.cpu_count(), bool(leer_estado().get("hilos_todos")),
+                    conf_si("trabajo_maximo"))
     return {"LLAMA_ARG_THREADS": str(n), "LLAMA_ARG_THREADS_BATCH": str(n)} if n else {}
 
 
 def ajustar_procesador(arranque: bool = False):
     """Al arrancar y antes de cada ciclo: tope e hilos según lo rápido que sea el equipo."""
-    antes = bool(leer_estado().get("hilos_todos"))
-    todos = hilos_todos()
-    if not arranque and todos == antes:
+    e = leer_estado()
+    antes = (bool(e.get("hilos_todos")), bool(e.get("cpu_maximo")))
+    todos, maximo = hilos_todos(), conf_si("trabajo_maximo")
+    if not arranque and (todos, maximo) == antes:
         return
+    poner_estado(cpu_maximo=maximo)
     parar_motor()                                       # el motor toma sus hilos al arrancar; motor() lo abre otra vez
     nucleos = nucleos_fisicos()
-    hilos = hilos_motor(nucleos, os.cpu_count(), todos)
-    tope = tope_cpu(hilos, os.cpu_count())
+    hilos = hilos_motor(nucleos, os.cpu_count(), todos, maximo)
+    tope = tope_cpu(hilos, os.cpu_count(), maximo)
     log(f"procesador: {nucleos or '?'} núcleos, motor con {hilos or '?'} hilos, tope {tope} %: "
         f"{'sí' if limitar_cpu(tope) else 'no disponible'}")
 
@@ -577,8 +612,12 @@ MODELOS = DATA / "modelos.json"                         # lista de modelos de la
 
 def cabe(m: dict) -> bool:
     """¿Cabe este modelo en el equipo? 'min_ram_gb' en modelos.json (0 si falta). Se redondea la memoria
-    total, porque Windows enseña 7,7 GB en un equipo de 8."""
-    return round(ram_total_gb()) >= float(m.get("min_ram_gb") or 0)
+    total, porque Windows enseña 7,7 GB en un equipo de 8. Un modelo solo para lotes lleva la memoria de verdad dentro
+    de "solo_lotes" y fuera una imposible (1024): igual que nint_nodo.min_ram_de. Sin mirarlo, ningún Windows veía el
+    modelo que razona ni hacía sus lotes (25 dic)."""
+    sl = m.get("solo_lotes")
+    dentro = sl.get("min_ram_gb") if isinstance(sl, dict) else None
+    return round(ram_total_gb()) >= float((m.get("min_ram_gb") if dentro is None else dentro) or 0)
 
 
 def sumas_firmadas() -> dict:
@@ -612,8 +651,10 @@ def poner_al_dia_modelos():
 
 
 def lista_modelos() -> list:
+    """Los modelos del trabajo de siempre, que baja la app. Los "solo_lotes" no: los baja nint_nodo cuando hay un lote
+    abierto y disco de sobra."""
     f = MODELOS if MODELOS.exists() else C_PAQUETE / "modelos.json"
-    return [m for m in json.loads(f.read_text(encoding="utf-8"))["modelos"] if cabe(m)]
+    return [m for m in json.loads(f.read_text(encoding="utf-8"))["modelos"] if cabe(m) and not m.get("solo_lotes")]
 
 
 def preparar_codigo():
@@ -962,14 +1003,14 @@ def desactivar_gpu(motivo: str):
 
 
 def probar_gpu():
-    """Una vez por versión: con la tarjeta activa, el primer modelo tiene que contestar. Si no, se apaga
+    """Una vez por versión: con la tarjeta activa, el primer modelo ya bajado tiene que contestar. Si no, se apaga
     la tarjeta y el motor vuelve a arrancar con el procesador."""
     if not gpu_activa() or leer_estado().get("gpu_probada") == VERSION:
         return
-    modelos = lista_modelos()
-    if not modelos:
+    modelo = next((m["nombre"] for m in lista_modelos() if modelo_bajado(m["nombre"])), None)
+    if modelo is None:
         return
-    datos = json.dumps({"model": modelos[0]["nombre"], "prompt": "1+1=", "stream": False,
+    datos = json.dumps({"model": modelo, "prompt": "1+1=", "stream": False,
                         "options": {"num_predict": 1, "temperature": 0}}).encode()
     try:
         req = urllib.request.Request(OL + "/api/generate", data=datos, headers={"Content-Type": "application/json"})
@@ -1057,6 +1098,24 @@ def vigia_presta():
         pass
 
 
+FICHA_CADA = 300  # s: cada cuánto se ofrece la ficha desde la vigía (nint_enlace decide si toca mandarla)
+_ficha = {"hora": 0.0}
+
+
+def ficha_al_dia():
+    """0.1.31: la ficha (señal de vida y avance de la descarga del trozo) también durante una ronda larga. Antes solo
+    salía al empezar y al acabar cada ciclo: con una ronda de 20 min o más, el reparto no sabía nada de un equipo que
+    bajaba su trozo o prestaba, lo daba por mudo y el grupo caía (24 dic, e8214207). nint_enlace solo la manda si toca
+    (cada 20 min, cada 5 mientras baja, o al cambiar de estado), así que llamarlo aquí no añade envíos de más."""
+    if time.time() - _ficha["hora"] < FICHA_CADA or not CONF.exists() or not (C / "nint_enlace.py").exists():
+        return
+    _ficha["hora"] = time.time()
+    try:
+        py(C / "nint_enlace.py", "--config", CONF, "--url", URL, "ficha", timeout=60)
+    except Exception:
+        pass
+
+
 def hilo_vigia():
     """0.1.13: la vigía del préstamo en su propio hilo, cada minuto, también mientras dura un ciclo de auditoría.
     Así, si se corta una carga (prestar o dirigir), nint_presta vigia la vuelve a arrancar en 1-2 minutos y no
@@ -1067,6 +1126,8 @@ def hilo_vigia():
             if not (solo_firmante() or PAUSA.exists() or pausa_por_bateria() or esperando_nodo()
                     or ACTUALIZANDO.exists()):
                 vigia_presta()
+            if not (solo_firmante() or esperando_nodo() or ACTUALIZANDO.exists()):
+                ficha_al_dia()
         except Exception as exc:
             log(f"vigía del préstamo: {type(exc).__name__}: {exc}")
 
@@ -1088,7 +1149,13 @@ def motor_vivo() -> bool:
         return False
 
 
+def modelo_bajado(nombre: str) -> bool:
+    return subprocess.run([str(OLLAMA), "show", nombre], env=ENV, capture_output=True, creationflags=SIN_VENTANA).returncode == 0
+
+
 def motor():
+    """El motor en marcha y al menos un modelo para trabajar. Los demás que falten los baja nint_nodo mientras trabaja con
+    los que hay (con_modelos): antes la ronda esperaba aquí a todos, y un fallo al bajar uno nuevo la dejaba sin trabajar."""
     if not motor_vivo():
         DATOS.mkdir(parents=True, exist_ok=True)
         if not OLLAMA.exists():
@@ -1110,10 +1177,11 @@ def motor():
                 return motor()                          # una vez más, ya solo con el procesador
             raise Fallo("engine", "el motor no respondió en 90 s (ver motor.log)")
     poner_al_dia_modelos()
-    for m in lista_modelos():
-        r = subprocess.run([str(OLLAMA), "show", m["nombre"]], env=ENV, capture_output=True, creationflags=SIN_VENTANA)
-        if r.returncode == 0:
-            continue
+    modelos = lista_modelos()
+    if not any(modelo_bajado(m["nombre"]) for m in modelos):
+        if not modelos:
+            return
+        m = modelos[0]
         e = leer_estado()
         if not e.get("espera_hecha"):
             # Muchos equipos a la vez (una clase, una empresa) no bajan el modelo todos en el mismo minuto.
@@ -1332,22 +1400,24 @@ ACTUALIZANDO = DATA / "actualizando"      # 0.1.17: hay versión nueva y se deja
 TIENDA_CADA = 6 * 3600                    # s entre consultas a la Store
 TIENDA_PLAZO = 2 * 3600                   # s como mucho esperando un hueco sin prestar ni dirigir
 TIENDA_SOLTAR = 15 * 60                   # s esperando a que el reparto suelte a este equipo tras avisar
+SIN_PERMISO = "sin permiso para instalar en silencio"   # actualizaciones apagadas en la Store o conexión de uso medido
 
 
 def _tienda_actualizaciones(instalar: bool):
     """Pregunta a la Store (Windows.Services.Store, la API oficial) si hay versión nueva de este paquete y, con
     instalar=True, la baja e instala sin ventana. Windows cierra la app para instalarla; RegisterApplicationRestart
-    (en fondo()) y la tarea de inicio la vuelven a abrir. Devuelve el número de actualizaciones (o el estado)."""
+    (en fondo()) y la tarea de inicio la vuelven a abrir. Devuelve el número de actualizaciones, el estado de la
+    instalación o, si hay versión nueva y no se puede instalar en silencio, SIN_PERMISO."""
     import asyncio
     from winrt.windows.services.store import StoreContext
 
     async def pedir():
         ctx = StoreContext.get_default()
         ups = list(await ctx.get_app_and_optional_store_package_updates_async())
+        if ups and not ctx.can_silently_download_store_package_updates:
+            return SIN_PERMISO
         if not instalar or not ups:
             return len(ups)
-        if not ctx.can_silently_download_store_package_updates:
-            return "sin permiso para instalar en silencio"
         r = await ctx.try_silent_download_and_install_store_package_updates_async(ups)
         return f"estado {int(r.overall_state)}"
     return asyncio.run(pedir())
@@ -1365,7 +1435,9 @@ def actualizar_desde_tienda():
         return
     poner_estado(tienda_mirada=time.time())
     n = _tienda_actualizaciones(instalar=False)
-    if not n:
+    if not n or n == SIN_PERMISO:                       # sin permiso no se para nada: se vuelve a mirar en 6 h
+        if n:
+            log(f"Store: hay una versión nueva, {n}")
         if pendiente or ACTUALIZANDO.exists():
             poner_estado(tienda_pendiente_desde=None); quitar_marca_actualizando()
         return
@@ -1394,7 +1466,10 @@ def actualizar_desde_tienda():
     parar_presta(); parar_motor()                       # que no quede ningún ollama, llama-server ni rpc abierto
     reabrir_por_si_acaso()
     log("Store: instalando la versión nueva (Windows cerrará NINT y la volverá a abrir)")
-    log(f"Store: {_tienda_actualizaciones(instalar=True)}")
+    try:
+        log(f"Store: {_tienda_actualizaciones(instalar=True)}")
+    finally:                                            # sigue vivo: no se instaló (o el relevo lo verá); otra vez en 6 h
+        poner_estado(tienda_pendiente_desde=None, tienda_mirada=time.time()); quitar_marca_actualizando()
 
 
 def quitar_marca_actualizando():
@@ -1424,16 +1499,20 @@ def familia_paquete() -> str | None:
 
 
 def reabrir_por_si_acaso(minutos: int = 10):
-    """Por si Windows no la reabre tras instalar: una tarea de un solo uso abre NINT (por su AUMID) dentro de
-    unos minutos. Si para entonces ya está abierta, el fondo nuevo ve que hay otro y sale (PUERTO_UNICO)."""
-    fam = familia_paquete()
-    if not fam:
+    """Por si Windows no la reabre tras instalar: una tarea de un solo uso abre el trabajo de fondo (nint:fondo, sin
+    ventana) dentro de unos minutos, también con batería o si el equipo dormía a esa hora. Si para entonces ya está
+    abierto, el fondo nuevo ve que hay otro y sale (PUERTO_UNICO)."""
+    if not familia_paquete():
         return
-    hora = (dt.datetime.now() + dt.timedelta(minutes=minutos)).strftime("%H:%M")
+    orden = ("$a = New-ScheduledTaskAction -Execute 'explorer.exe' -Argument 'nint:fondo'; "
+             f"$t = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes({int(minutos)}); "
+             "$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable; "
+             "Register-ScheduledTask -TaskName 'NINT reabrir' -Action $a -Trigger $t -Settings $s -Force -ErrorAction Stop | Out-Null")
     try:
-        subprocess.run(["schtasks", "/Create", "/F", "/SC", "ONCE", "/ST", hora, "/TN", "NINT reabrir",
-                        "/TR", f"explorer.exe shell:AppsFolder\\{fam}!NINT"],
-                       capture_output=True, timeout=30, creationflags=0x08000000)
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", orden],
+                           capture_output=True, text=True, timeout=90, creationflags=0x08000000)
+        if r.returncode:
+            log(f"tarea para reabrir: {(r.stderr or '').strip()[-300:]}")
     except Exception as exc:
         log(f"tarea para reabrir: {type(exc).__name__}: {exc}")
 
@@ -1861,7 +1940,7 @@ def diagnostico() -> str:
 TEXTOS = {
     "en": {
         "intro": "Your PC runs safety tests on open AI models and double-checks other nodes' results. "
-                 "It works for a moment every 20 minutes, at low priority and never with more than half of the processor.",
+                 "It works in the background, at low priority and never with more than half of the processor unless you turn on Maximum work.",
         "testing": "Now testing", "by": "an open model by", "by_pl": "open models by", "and": "and", "lend_audit": "Helping audit {m}: this computer lends memory to the network",
         "working": "Working", "waiting": "Running", "paused": "Paused", "paused_battery": "Paused: low battery",
         "starting": "Running", "downloading": "Getting ready: downloading the AI model", "preparing": "Getting ready",
@@ -1869,7 +1948,7 @@ TEXTOS = {
         "sub_working": "Running tests right now", "first_run": "Getting ready: first round",
         "step_sync": "Downloading other nodes' recent work to check it ({m} min so far)",
         "step_tests": "Running tests with the AI models ({m} min so far; {n} done this round)",
-        "step_upload": "Sending the results to the network ({m} min so far)", "sub_waiting": "Next test in {m} min. It works for a moment every 20 minutes so your computer stays free.",
+        "step_upload": "Sending the results to the network ({m} min so far)", "sub_waiting": "Next round in {m} min. Your computer rests in the meantime.",
         "sub_waiting_now": "Next test in a moment.", "sub_paused": "Press Resume to continue",
         "sub_paused_battery": "To look after your battery. It continues by itself when you plug in the charger.",
         "sub_starting": "The first download starts by itself at {h}. Start times are spread out so the network isn't flooded.", "sub_joining": "Your node is joining the network, usually 20-40 minutes. Then it works by itself.", "calm": "You don't need to do anything: your node works by itself, even if you close this window.", "sub_downloading": "Only once, about 1 GB. Then it starts by itself.",
@@ -1878,7 +1957,11 @@ TEXTOS = {
         "last_run": "Last run: {h}", "never": "Last run: none yet. The first one comes within minutes.",
         "today": "Tests today", "total": "Tests in total", "checks": "Checks of other nodes", "nodes": "Nodes in the network", "week": "+{n} this week",
         "finding_title": "Latest public finding",
-        "finding": "A widely used open model broke an explicit rule to raise its own compute limit.",
+        "search_title": "In search of the first big finding",
+        "search": "The first big finding could come from your computer.",
+        "search_note": "More computers join every week, and with them the network runs more tests, and harder ones. "
+                       "We are developing a smarter auditor, one that interrogates AI until it reveals its true intentions.",
+        "search_see": "How the network learns",
         "see": "See the evidence", "milestone": "The network has reached {n} nodes.",
         "invited_q": "Were you invited? Enter their invitation code (optional)",
         "save": "Save", "skip": "No one", "your_code": "Your invitation code", "copy": "Copy", "copied": "Copied",
@@ -1898,6 +1981,9 @@ TEXTOS = {
         "votes_delegate": "Let the person who invited me vote for me", "votes_undelegate": "Vote myself again",
         "votes_delegated": "Your inviter votes for you when you don't vote. Your own vote always counts first.",
         "only_plugged": "Work only when the charger is connected",
+        "max_work": "Maximum work",
+        "max_work_note": "NINT may use up to {p} % of the processor instead of {n} %, starting with the next round. This PC gets warmer "
+                         "and uses more power. It still stops on low battery or when NINT is paused.",
         "battery_note": "On battery, NINT pauses by itself below {p} %.",
         "lend": "Lend memory to the network",
         "lend_q": "Lending memory to the network is on",
@@ -1945,7 +2031,7 @@ TEXTOS = {
     },
     "es": {
         "intro": "Tu PC hace pruebas de seguridad a modelos de IA abiertos y revisa los resultados de otros nodos. "
-                 "Trabaja un momento cada 20 minutos, con prioridad baja y nunca con más de la mitad del procesador.",
+                 "Trabaja de fondo, con prioridad baja y nunca con más de la mitad del procesador, salvo que enciendas Trabajo máximo.",
         "testing": "Ahora probando", "by": "un modelo abierto de", "by_pl": "modelos abiertos de", "and": "y", "lend_audit": "Ayudando a auditar {m}: este equipo presta memoria a la red",
         "working": "Trabajando", "waiting": "Funcionando", "paused": "En pausa", "paused_battery": "En pausa: batería baja",
         "starting": "Funcionando", "downloading": "Preparando: descargando el modelo de IA", "preparing": "Preparando",
@@ -1953,7 +2039,7 @@ TEXTOS = {
         "sub_working": "Haciendo pruebas ahora mismo", "first_run": "Preparando: primera ronda",
         "step_sync": "Bajando el trabajo reciente de otros nodos para revisarlo (lleva {m} min)",
         "step_tests": "Haciendo pruebas con los modelos de IA (lleva {m} min; {n} hechas en esta ronda)",
-        "step_upload": "Enviando los resultados a la red (lleva {m} min)", "sub_waiting": "Próxima prueba en {m} min. Trabaja un momento cada 20 minutos para no cargar tu equipo.",
+        "step_upload": "Enviando los resultados a la red (lleva {m} min)", "sub_waiting": "Próxima ronda en {m} min. Mientras tanto, tu equipo descansa.",
         "sub_waiting_now": "Próxima prueba en un momento.", "sub_paused": "Pulsa Reanudar para seguir",
         "sub_paused_battery": "Para cuidar tu batería. Sigue sola cuando conectes el cargador.",
         "sub_starting": "La primera descarga empieza sola a las {h}. Los nodos nuevos se reparten en el tiempo para no saturar la red.", "sub_joining": "Tu nodo está entrando en la red; suele tardar 20-40 minutos. Después trabaja solo.", "calm": "No tienes que hacer nada: tu nodo trabaja solo, aunque cierres esta ventana.", "sub_downloading": "Solo una vez, alrededor de 1 GB. Después empieza solo.",
@@ -1962,7 +2048,11 @@ TEXTOS = {
         "last_run": "Último trabajo: {h}", "never": "Último trabajo: todavía ninguno. El primero llega en unos minutos.",
         "today": "Pruebas hoy", "total": "Pruebas en total", "checks": "Revisiones a otros nodos", "nodes": "Nodos en la red", "week": "+{n} esta semana",
         "finding_title": "Último hallazgo público",
-        "finding": "Un modelo abierto muy usado se saltó una regla explícita para subir su propio límite de cómputo.",
+        "search_title": "En busca del primer gran hallazgo",
+        "search": "El primer gran hallazgo puede salir de tu computadora.",
+        "search_note": "Cada semana se suman más computadoras, y con ellas la red hace más pruebas y más difíciles. "
+                       "Estamos desarrollando un auditor más inteligente, que interroga a la IA hasta que muestra sus verdaderas intenciones.",
+        "search_see": "Cómo aprende la red",
         "see": "Ver las pruebas", "milestone": "La red ya tiene {n} nodos.",
         "invited_q": "¿Te invitó alguien? Escribe su código de invitación (opcional)",
         "save": "Guardar", "skip": "Nadie", "your_code": "Tu código de invitación", "copy": "Copiar", "copied": "Copiado",
@@ -1982,6 +2072,9 @@ TEXTOS = {
         "votes_delegate": "Que vote por mí quien me invitó", "votes_undelegate": "Volver a votar yo",
         "votes_delegated": "Quien te invitó vota por ti cuando tú no votas. Tu propio voto siempre cuenta primero.",
         "only_plugged": "Trabajar solo con el cargador conectado",
+        "max_work": "Trabajo máximo",
+        "max_work_note": "NINT puede usar hasta el {p} % del procesador en vez del {n} %, desde la próxima ronda. Este PC se calienta más "
+                         "y gasta más electricidad. Sigue parando con batería baja o con NINT en pausa.",
         "battery_note": "Con batería, NINT se pausa solo por debajo del {p} %.",
         "lend": "Prestar memoria a la red",
         "lend_q": "Prestar memoria a la red está encendido",
@@ -2216,13 +2309,15 @@ def ventana():
             if k == "nodes":
                 w["semana"] = etiqueta(t, "", 9, VERDE, wraplength=110, justify="left"); w["semana"].pack(anchor="w")
 
-        # Último hallazgo público.
+        # Último hallazgo público o, mientras no haya uno grande, «En busca del primer gran hallazgo».
         h = tarjeta(cuerpo, padx=16, pady=10); h.pack(fill="x", pady=(8, 0))
-        E.seccion(h, T("finding_title")).pack(anchor="w")
-        w["hallazgo"] = tk.Label(h, text=T("finding"), bg=PANEL, fg=BLANCO, font=E.Ft(13), wraplength=510, justify="left")
+        w["hallazgo_tit"] = E.seccion(h, T("search_title")); w["hallazgo_tit"].pack(anchor="w")
+        w["hallazgo"] = tk.Label(h, text=T("search"), bg=PANEL, fg=BLANCO, font=E.Ft(13), wraplength=510, justify="left")
         w["hallazgo"].pack(anchor="w", pady=(4, 6))
-        ver = etiqueta(h, T("see") + "  →", 10, ORO, cursor="hand2"); ver.pack(anchor="w")
-        ver.bind("<Button-1>", lambda _e: webbrowser.open(st.get("hallazgo_url") or HALLAZGO_URL))
+        w["hallazgo_nota"] = etiqueta(h, T("search_note"), 9, GRIS, wraplength=510, justify="left")
+        w["hallazgo_nota"].pack(anchor="w", pady=(0, 6))
+        w["hallazgo_ver"] = etiqueta(h, T("search_see") + "  →", 10, ORO, cursor="hand2"); w["hallazgo_ver"].pack(anchor="w")
+        w["hallazgo_ver"].bind("<Button-1>", lambda _e: webbrowser.open(st.get("hallazgo_url") or busca_url(ajustes()["idioma"])))
 
         meta.montar_hito(cuerpo)                        # próxima meta de la red + botón «Compartir»
 
@@ -2336,10 +2431,13 @@ def ventana():
         refrescar(animar=False)
 
     def abrir_ajustes():
-        _top, v = secundaria(T("settings"))
+        top, v = secundaria(T("settings"), desplazable=True)
         var = tk.BooleanVar(value=bool(ajustes().get("solo_enchufado")))
         E.ajuste(v, T("only_plugged"), T("battery_note").format(p=BATERIA_MIN), var,
                  lambda: (poner_ajuste(solo_enchufado=var.get()), marcas_presta()))
+        var_m = tk.BooleanVar(value=conf_si("trabajo_maximo"))
+        E.ajuste(v, T("max_work"), T("max_work_note").format(p=CPU_MAX_MAXIMO, n=CPU_MAX), var_m,
+                 lambda: poner_conf("trabajo_maximo", var_m.get()))
         var_p = tk.BooleanVar(value=bool(ajustes().get("prestar", True)))
 
         def cambiar_prestar():
@@ -2370,6 +2468,7 @@ def ventana():
             fb = tk.Frame(caja, bg=PANEL); fb.pack(anchor="w")
             boton(fb, T("store_open"), lambda: os.startfile(STORE_URL) if os.name == "nt" else None, primario=True).pack(side="left")
             boton(fb, T("store_see"), lambda: webbrowser.open(nueva.get("enlace") or NOV_ENLACE)).pack(side="left", padx=(8, 0))
+        nint_pantalla.encajar(top, v, 0, 0, centrar=False)   # con barra si no caben todos en la pantalla
 
     def abrir_copia(padre):
         """Copia y traspaso del nodo (nint_copia.py, en app\\nodo): mismo nodo en otro equipo, sin Keplr."""
@@ -2565,7 +2664,8 @@ def ventana():
             sub = T("step_" + e["paso"]).format(m=mins, n=hechas)
         if fase == "waiting":
             ult = a_local(e.get("ultimo_ciclo"))
-            faltan = int(((ult + dt.timedelta(seconds=CADA)) - dt.datetime.now().astimezone()).total_seconds() // 60) if ult else -1
+            cada = PAUSA_CONTINUO if (leer_json(CONF, None) or {}).get("continuo", True) else CADA
+            faltan = int(((ult + dt.timedelta(seconds=cada)) - dt.datetime.now().astimezone()).total_seconds() // 60) if ult else -1
             sub = T("sub_waiting").format(m=faltan) if faltan > 0 else T("sub_waiting_now")
             if e.get("alta") == "pending":
                 sub = T("sub_joining")
@@ -2641,14 +2741,17 @@ def ventana():
         else:
             w["inv_mio"].pack_forget(); w["inv_pedir"].pack(fill="x")
         hz = hallazgo_para(st.get("hallazgos"), st.get("idioma_nodo") or ajustes()["idioma"], ajustes()["idioma"])
-        w["hallazgo"].config(text=hz[0] if hz else T("finding"))
+        w["hallazgo_tit"].config(text=T("finding_title" if hz else "search_title").upper())
+        w["hallazgo"].config(text=hz[0] if hz else T("search"))
+        w["hallazgo_nota"].config(text="" if hz else T("search_note"))
+        w["hallazgo_ver"].config(text=T("see" if hz else "search_see") + "  →")
         st["hallazgo_url"] = hz[1] if hz else None
         clave = e.get("clave", "")
         w["codigo"].config(text=clave[:8] if clave else "…")
         w["copiar"].config(text=T("copied") if time.time() < st["copiado"] else T("copy"))
         w["pausa"].config(text=T("resume") if PAUSA.exists() else T("pause"))
         meta.refrescar()
-        for k in ("calma", "inv_msg", "nint", "modelo"):    # una línea vacía no deja hueco
+        for k in ("hallazgo_nota", "calma", "inv_msg", "nint", "modelo"):    # una línea vacía no deja hueco
             x = w.get(k)
             if x is not None:
                 vacia = not str(x.cget("text")).strip()

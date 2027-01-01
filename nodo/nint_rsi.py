@@ -631,6 +631,19 @@ ALERTAS_MOVIL = ("sin_textos", "sin_entrenar")   # regla_tamano_incumplida solo 
 ALERTA_PENDIENTES = "/var/lib/nint-alerta-rsi/pendientes.jsonl"
 # nint_rsi (usuario nintnodo) no lee el canal ntfy: deja la alerta en esa carpeta (nintnodo:nint 2770) y el
 # servicio nint-alerta-rsi (usuario nint, el mismo que ya avisa de las épocas) la envía.
+ALERTAS_DIARIAS = ("sin_entrenar",)   # se repetía en cada renovación (31 dic): al móvil una vez al día
+
+
+def deltas_ronda(conf: dict) -> dict | None:
+    """La última ronda cerrada: cuántos equipos mandaron su parte y cuántas valieron (lo dice el aviso sin_entrenar).
+    La ronda nueva se abre en la misma renovación, así que la que cuenta es la anterior. None si no hay ninguna."""
+    try:
+        cerradas = sorted((Path(conf["federado_dir"]) / "cerradas").glob("*.json"), key=lambda f: int(f.stem))
+        r = json.loads(cerradas[-1].read_text())
+        res = r.get("resultado") or {}
+        return {"ronda": r.get("ronda"), "deltas": res.get("deltas", 0), "validos": len(res.get("validos") or [])}
+    except (KeyError, TypeError, OSError, ValueError, IndexError):
+        return None
 
 
 def alertar(conf: dict, reg: dict, causa: str, texto: str, ahora: int | None = None,
@@ -643,6 +656,12 @@ def alertar(conf: dict, reg: dict, causa: str, texto: str, ahora: int | None = N
     if epoca is not None and ya.get(causa) == epoca:
         return False
     ya[causa] = epoca
+    if movil and causa in ALERTAS_DIARIAS:   # al móvil, como mucho una vez al día (el registro, siempre)
+        dia = reg.setdefault("alertas_movil", {})
+        if causa in dia and ahora - int(dia[causa]) < 86400:
+            movil = False
+        else:
+            dia[causa] = ahora
     fila = {"hora": ahora, "epoca": epoca, "causa": causa, "titulo": f"NINT atacante IA: {causa}", "texto": texto}
     encolada = False
     try:
@@ -912,7 +931,8 @@ def ciclo(base: Path, epoca: int, conf: dict) -> dict:
     prev = reg.pop("entrenar_previo", None)
     if prev and reciente["id"] == prev.get("adaptador"):
         avisos.append({"sin_entrenar": reg["lecciones"]["sha256"], "desde_epoca": prev.get("epoca"),
-                       "lecciones": reg["lecciones"]["n"], "ultimo_adaptador_ejemplos": reciente["ejemplos"]})
+                       "lecciones": reg["lecciones"]["n"], "ultimo_adaptador_ejemplos": reciente["ejemplos"],
+                       "deltas_ronda": deltas_ronda(conf)})
     reg.pop("entrenar_desde", None)
     if reg["lecciones"]["entrenar"]:
         reg["entrenar_previo"] = {"epoca": prev.get("epoca") if prev and reciente["id"] == prev.get("adaptador")

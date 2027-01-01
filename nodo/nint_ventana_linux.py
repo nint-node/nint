@@ -295,7 +295,8 @@ def leer_estado() -> dict:
     elif en_bat and (SOLO_ENCHUFADO.exists() or (pct is not None and pct < BATERIA_MIN)):
         fase = "paused_battery"
     elif _ciclo_en_marcha():
-        fase = "downloading" if any("pulling" in l or "descargando el modelo" in l for l in cola[-3:]) else "working"
+        # «Descargando» solo si no puede trabajar hasta que llegue (nint_nodo.marcar_bajada); si trabaja a la vez, «Trabajando»
+        fase = "downloading" if leer_json(DATOS / "bajando.json", {}).get("espera") is True else "working"
     elif any("sin conexión con el buzón" in l for l in cola[-6:]) and e.get("alta") == "offline":
         fase, e["error"] = "error", "network"
     else:

@@ -83,8 +83,19 @@ class Buzon(unittest.TestCase):
         self.res[1]["credits"] = {self.pub[3]: 500, self.pub[1]: 9}   # el invitado 3 (entró antes) trabajó en la época 2
         self.escribir_export()
         inv = self.b.invitados(self.pub[0])[1]
-        self.assertEqual([e["trabajando"] for e in inv["entradas"]], [False, True])   # el 2 entró a las 11, el 3 a las 10
+        # 24 dic: cobrar (trabajo viejo revisado tarde) no es «trabajando»; lo es subir trabajo en las últimas 3 h
+        self.assertEqual([e["trabajando"] for e in inv["entradas"]], [False, False])
         self.assertTrue(inv["entradas"][1]["ultima_vez"].endswith(":00:00Z"))
+        self.assertIsNone(inv["entradas"][1]["ultima_subida"])
+        sub = self.d / "datos" / "publico" / self.pub[3][:16]
+        sub.mkdir(parents=True, exist_ok=True)
+        (sub / "2026-12-24.jsonl").write_text("{}\n")
+        inv = self.b.invitados(self.pub[0])[1]
+        self.assertEqual([e["trabajando"] for e in inv["entradas"]], [False, True])   # el 2 entró a las 11, el 3 a las 10
+        self.assertTrue(inv["entradas"][1]["ultima_subida"].endswith(":00:00Z"))
+        import os
+        os.utime(sub / "2026-12-24.jsonl", (0, time.time() - 4 * 3600))
+        self.assertFalse(self.b.invitados(self.pub[0])[1]["entradas"][1]["trabajando"])   # 4 h sin subir: ya no
         self.assertNotIn(self.pub[3], json.dumps(inv))   # nunca se dan claves
         ids = [e["id"] for e in inv["entradas"]]
         self.assertEqual(len(set(ids)), 2)
@@ -142,10 +153,6 @@ class Buzon(unittest.TestCase):
         self.assertEqual((g["mi_voto"], g["via_delegado"], g["si_pct"], g["no_pct"]), (False, False, 20.0, 40.0))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class Comite(unittest.TestCase):
     def test_cambio_de_comite_una_vez(self):
         cu = {"committee": ["a" * 64, "b" * 64, "c" * 64], "threshold": 2}
@@ -165,3 +172,7 @@ class Saldo(unittest.TestCase):
         # NodeAccount("ab"*32) calculada con la cadena Go
         self.assertEqual(B.cuenta_de_nodo("ab" * 32), "nint1k27wch73vlv5rpynmy3akwz2prhsckc7sxdzxn")
         self.assertEqual(B.bech32("nint", B.bech32_bytes(CUENTA)), CUENTA)
+
+
+if __name__ == "__main__":
+    unittest.main()
