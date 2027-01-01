@@ -155,6 +155,55 @@ class Pasos(unittest.TestCase):
         self.assertNotIn("aviso", [x[2] for x in Red(self.RARA, duenos=mismos).entera()])
         self.assertIn("pocos dueños", nr.confirma([[i, i % 12, 0, 1] for i in range(40)], {}))   # sin cuenta de cobro, todos juntos
 
+    def test_con_dos_duenos_espera_al_tercero(self):
+        """Con dos dueños confirmar no puede acabar en aviso: la situación espera sin gastarse y sigue sola cuando llega el tercero."""
+        todos = list(DUENOS)
+        red = Red(self.RARA, duenos={k: DUENOS[k] for k in todos[:2]})
+        self.assertEqual(red.entera(), [(c, ["buscar", "repetir", "comparar"], nr.ESPERAR) for c in nr.CUALES])
+        self.assertIsNone(nr.aviso(red.estado))
+        antes = json.loads(json.dumps(red.estado))
+        def otro_lote(quienes):   # conversaciones de Llama de un lote cualquiera, mientras no hay nada abierto
+            regs, det = [], {}
+            for i, k in enumerate(quienes):
+                for j in range(6):
+                    f = {"tipo": "respuesta", "clave_publica": k, "modelo": nr.MODELO, "lote": {"id": "otro", "k": j}, "hora": red.n}
+                    regs += [f, {"tipo": "verificacion", "clave_publica": quienes[i - 1], "respuesta_sha256": nr._id(f), "resultado": "ACEPTADA"}]
+                    det[nr._id(f)] = {"decision": "valida"}
+            red.estado = nr.avanzar(red.estado, red.n, regs, frozenset(), det, DUENOS, set(DUENOS), SI)
+            red.n += 1
+        for _ in range(80):
+            otro_lote(todos[:2])
+        self.assertEqual((red.estado["abierto"], red.estado["hechas"]), (None, antes["hechas"]))
+        red.estado["espera"]["dan"] = {}
+        for _ in range(23):   # 23 x 18 = 414
+            self.assertIsNone(red.estado["abierto"])
+            otro_lote(todos[:3])
+        self.assertEqual(red.estado["abierto"], f"rareza-faltas-confirmar-{red.n}")
+        red.duenos = {k: DUENOS[k] for k in todos[:4]}
+        h = red.entera()
+        self.assertEqual([(x[0], x[1]) for x in h], [(c, list(nr.PASOS)) for c in nr.CUALES])   # al acabar una, confirma la otra
+        self.assertNotIn(nr.ESPERAR, [x[2] for x in h])
+        self.assertNotIn("espera", red.estado)
+        self.assertLess(red.tam, 6000)
+
+    def test_bastan(self):
+        for reparto, v in [({"a": 200, None: 200}, False), ({"a": 200, "b": 200}, False), ({"a": 180, None: 180, "b": 40}, True),
+                           ({"a": 180, None: 181, "b": 39}, False), ({"a": 210, None: 100, "b": 90}, False), ({None: 300, "a": 50, "b": 50}, True),
+                           ({str(i): 2 for i in range(200)}, True), ({None: 400}, False), ({}, False)]:
+            self.assertEqual(nr.bastan(reparto), v, reparto)
+
+    def test_un_fallo_con_una_esperando(self):
+        """La que espera no se pierde; la que estaba a medias vuelve a empezar."""
+        red = Red(self.RARA, duenos={k: DUENOS[k] for k in list(DUENOS)[:2]})
+        while "oferta-repetir" not in (red.estado or {}).get("abierto", ""):
+            red.epoca()
+        with mock.patch.object(nr, "_apunta", side_effect=ValueError("x")):
+            p = nr.avanzar_sin_parar(red.estado, red.n, [], frozenset(), {}, DUENOS, set(DUENOS), SI)
+        with mock.patch.object(nr, "VERSION", nr.VERSION + 1):
+            q = nr.avanzar(p, red.n + 1, [], frozenset(), {}, DUENOS, set(DUENOS), SI)
+        self.assertEqual([h["fin"] for h in q["hechas"]], [nr.ESPERAR, "parada por un fallo"])
+        self.assertEqual(q["abierto"], f"rareza-oferta-buscar-{red.n + 2}")
+
     def test_nodos_sin_cuenta(self):
         """Son un solo dueño para llegar a tres, y el aviso dice cuántas falsas vienen de ellos."""
         falsas = [[i, i % 12, 0, 1] for i in range(40)]
