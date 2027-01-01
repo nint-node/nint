@@ -1,0 +1,25 @@
+name: prueba-oneshot (temporal)
+on: push
+jobs:
+  oneshot:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Servicio oneshot de usuario que lanza un hijo, con y sin --scope
+        run: |
+          set -x
+          sudo loginctl enable-linger "$USER"
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          for i in $(seq 30); do [ -S "$XDG_RUNTIME_DIR/bus" ] && break; sleep 1; done
+          systemctl --user show-environment >/dev/null
+          mkdir -p ~/.config/systemd/user
+          printf '%s\n' '#!/bin/bash' 'python3 -c "import subprocess,sys; subprocess.Popen(sys.argv[1:], start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)" $MODO sleep 300' 'echo "ronda acabada INVOCATION_ID=$INVOCATION_ID"' > ~/ronda.sh
+          chmod +x ~/ronda.sh
+          printf '[Service]\nType=oneshot\nNice=10\nExecStart=/bin/bash %s/ronda.sh\n' "$HOME" > ~/.config/systemd/user/prueba-sin.service
+          printf '[Service]\nType=oneshot\nNice=10\nEnvironment="MODO=systemd-run --user --scope --quiet --collect"\nExecStart=/bin/bash %s/ronda.sh\n' "$HOME" > ~/.config/systemd/user/prueba-con.service
+          systemctl --user daemon-reload
+          systemctl --user start prueba-sin.service; sleep 3
+          echo "== SIN --scope, vivos tras acabar la ronda:"; pgrep -af "sleep 300" || echo NINGUNO
+          pkill -f "sleep 300" || true
+          systemctl --user start prueba-con.service; sleep 3
+          echo "== CON --scope, vivos tras acabar la ronda:"; pgrep -af "sleep 300" || echo NINGUNO
+          journalctl --user -u prueba-sin -u prueba-con --no-pager | tail -20
