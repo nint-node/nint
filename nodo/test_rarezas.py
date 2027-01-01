@@ -198,7 +198,9 @@ class Pasos(unittest.TestCase):
         red.epoca()
         antes = red.estado
         con = lambda e: nr.avanzar_sin_parar(e, red.n, [], frozenset(), {}, DUENOS, set(DUENOS), SI)
-        with mock.patch.object(nr, "FRENO", True):
+        with mock.patch.object(nr, "FRENO_DESDE", red.n + 1):
+            self.assertEqual(con(antes), nr.avanzar(antes, red.n, [], frozenset(), {}, DUENOS, set(DUENOS), SI))   # la que ya está propuesta no cambia
+        with mock.patch.object(nr, "FRENO_DESDE", red.n):
             p = con(antes)
             self.assertIsNone(con(None))
         self.assertEqual((p["abierto"], p["recientes"], p["parado"]), (None, antes["recientes"], nr.VERSION))
@@ -213,7 +215,7 @@ class Pasos(unittest.TestCase):
               for x in nr._puestos(l, k, red.n)[:2]]
         x = (red.n, fs, frozenset(), {nr._id(f): {"decision": "valida"} for f in fs}, DUENOS, set(DUENOS), SI)
         bien = nr.avanzar_sin_parar(red.estado, *x)
-        with mock.patch.object(nr, "FRENO", True):
+        with mock.patch.object(nr, "FRENO_DESDE", red.n):
             p = nr.avanzar_sin_parar(red.estado, *x)
         with mock.patch.object(nr, "_cuenta", side_effect=ValueError):
             self.assertEqual(nr.avanzar_sin_parar(red.estado, *x), p)
