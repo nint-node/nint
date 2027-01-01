@@ -192,6 +192,17 @@ class Pasos(unittest.TestCase):
                            ({str(i): 2 for i in range(200)}, True), ({None: 400}, False), ({}, False)]:
             self.assertEqual(nr.bastan(reparto), v, reparto)
 
+    def test_freno(self):
+        """Se deja de repartir, pero los nodos siguen sabiendo qué revisar; quitar la marca de red.json lo borraría."""
+        red = Red(self.RARA)
+        red.epoca()
+        antes = red.estado
+        con = lambda e: nr.avanzar_sin_parar(e, red.n, [], frozenset(), {}, DUENOS, set(DUENOS), SI)
+        with mock.patch.object(nr, "FRENO", True):
+            p = con(antes)
+            self.assertIsNone(con(None))
+        self.assertEqual((p["abierto"], p["recientes"], p["parado"]), (None, antes["recientes"], nr.VERSION))
+
     def test_un_fallo_con_una_esperando(self):
         """La que espera no se pierde; la que estaba a medias vuelve a empezar."""
         red = Red(self.RARA, duenos={k: DUENOS[k] for k in list(DUENOS)[:2]})
@@ -361,6 +372,7 @@ class EnLaRed(ta.EnLaRed):
         import nint_privado as pr
         self.assertTrue(fo.bien_formada(f) and fo.bien_formada(r))
         self.assertEqual(pr.limpio(r)["exacta"], 1)
+        self.assertEqual(rev(*self.con_estado("z", ta.Motor(), e=dict(self.e1, abierto=None)))["resultado"], "ACEPTADA")   # con el freno, se revisa
         self.assertIsNone(rev(*self.con_estado("w", ta.Motor(), e=dict(self.e1, recientes=[]))))   # paso que la red no abrió
 
     def test_rehacer(self):
