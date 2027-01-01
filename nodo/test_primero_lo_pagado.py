@@ -25,6 +25,15 @@ class Orden(unittest.TestCase):
         self.assertEqual(hecho, [("gen", "a"), ("gen", "b"), ("prio", "a"), ("lote", "a"), ("prio", "b"), ("lote", "b"),
                                  ("prio", "t"), ("lote", "t")])
 
+    def test_lo_que_caduca_con_la_epoca_antes_que_los_demas_lotes(self):
+        n, hecho = nodo(), []
+        n.generador = lambda: {1: ({}, "f")}
+        n._generar_modelo = lambda clave, m, cuantas, orden, clase: hecho.append(("gen", m["nombre"])) or 1
+        n.generar_lote = lambda clave, m, ov, clase, prioridad=False: hecho.append(("prio" if prioridad else "lote", m["nombre"])) or 0
+        with mock.patch.object(nn, "_hay_lote", lambda nombre, azar=False: nombre == "t"):
+            n.generar_propias(None, [{"nombre": "a"}, {"nombre": "t", "solo_lotes": True}], 10, "v", "c")
+        self.assertEqual(hecho, [("gen", "a"), ("prio", "t"), ("lote", "t"), ("prio", "a"), ("lote", "a")])
+
     def test_rapido_con_generador_tambien_primero_lo_pagado(self):
         n, hecho = nodo(), []
         n.generador = lambda: {1: ({}, "f")}

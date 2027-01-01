@@ -267,6 +267,22 @@ class EnLaEpoca(unittest.TestCase):
         _, ids2 = ne.lotes_de_la_epoca(filas, nodos, abiertas=frozenset(nn.sha(nn.canon(f)) for f in filas[:8]))
         self.assertEqual(len(ids2), 8)   # las pendientes de antes siempre siguen
 
+    def test_con_solo_nuevas_las_pendientes_no_ocupan_el_tope(self):
+        import nint_epoca as ne
+        clave, filas = self.filas_de("a")
+        regs = [f for f in filas if f["lote"]["id"] == PAGADO["id"]]
+        nodos = {nn.publica(clave): {"ram_gb": 16}}
+        antes = ne.lotes_de_la_epoca(regs, nodos)[1]
+        self.assertEqual(ne.lotes_de_la_epoca(regs, nodos, antes)[1], antes)
+        n = len(ne.lotes_de_la_epoca(regs, nodos, antes, solo_nuevas=True)[1])
+        self.assertEqual(n, min(len(regs), 2 * ne.LOTE_POR_EPOCA))
+        self.assertGreater(n, len(antes))
+        with mock.patch.object(ne, "LOTE_POR_EPOCA", 2):   # y nunca más de 3 veces el tope sin contestar
+            ab = frozenset()
+            for _ in range(5):
+                ab = ne.lotes_de_la_epoca(regs, nodos, ab, solo_nuevas=True)[1]
+            self.assertEqual(len(ab), 6)
+
     def test_epoca_paga_verificada_y_no_multa(self):
         import nint_epoca as ne
         mods = json.loads((Path(__file__).parent / "modelos.json").read_text())
@@ -289,6 +305,22 @@ class EnLaEpoca(unittest.TestCase):
         solo = {"modelos": [dict(m, solo_lotes=True) if m["nombre"] == a["modelo"] else m for m in mods["modelos"]]}
         _, _, liq1 = ne.construir("prueba", None, regs, nodos, solo, None, pago_lotes=True)
         self.assertEqual(list(liq1["resumen"]["credits"]), [nn.publica(clave)])
+
+    def test_con_confianza_un_lote_nuevo_no_es_de_antes(self):
+        import nint_epoca as ne
+        mods = json.loads((Path(__file__).parent / "modelos.json").read_text())
+        clave, filas = self.filas_de("a", por_ciclo=1)
+        a = next(f for f in filas if f["lote"]["id"] == PAGADO["id"])
+        nn.crear_clave(self.d / "v.pem")
+        vk = nn.cargar_clave(self.d / "v.pem")
+        ver = nn.firmar(vk, {"tipo": "verificacion", "clave_publica": nn.publica(vk), "clase_hw": "cpu", "medida_dialogos": 1,
+                             "respuesta_sha256": nn.sha(nn.canon(a)), "resultado": "ACEPTADA"})
+        nodos = {nn.publica(k): {"ram_gb": 16} for k in (clave, vk)}
+        rid = nn.sha(nn.canon(a))
+        abrir = lambda regs, forzadas: ne.construir("prueba", None, regs, nodos, mods, None, forzadas, pago_lotes=True, confianza=True)[2]
+        self.assertEqual(abrir([a], frozenset())["confianza"]["abiertas"][rid][:2], [1, 2])   # nuevo: abierto como lote
+        self.assertNotIn(rid, abrir([a], frozenset([rid]))["confianza"]["abiertas"])          # de antes y sin revisor: espera fuera
+        self.assertEqual(abrir([a, ver], frozenset([rid]))["detalle"][rid]["decision"], "valida")   # de antes: basta lo de siempre
 
     def test_solo_lotes_fuera_de_lote_no_cuenta(self):
         import nint_epoca as ne

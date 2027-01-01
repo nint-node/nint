@@ -188,7 +188,7 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
     registros, sin_acabar = quitar_incompletas(registros, nodos)
     de_lotes = frozenset()
     if pago_lotes:
-        registros, de_lotes = lotes_de_la_epoca(registros, nodos, abiertas, con_azar)
+        registros, de_lotes = lotes_de_la_epoca(registros, nodos, abiertas, con_azar, solo_nuevas=confianza)
     liq = s.liquidar([r for r in registros if r.get("tipo") == "respuesta"],
                      [r for r in registros if r.get("tipo") == "verificacion"], faro, nodos, mods,
                      frozenset(forzadas) | de_lotes if de_lotes else forzadas,
@@ -201,7 +201,8 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
                      **({"partido_aparte": True} if partido_aparte else {}),
                      **({"multa_dos_duenos": True} if multa_dos_duenos else {}),
                      **({"improbable_cruzado": True} if improbable_cruzado else {}),
-                     **({"confianza": {"previo": (epocas_prev[-1]["manifest"] if epocas_prev else {}).get("confianza")},
+                     **({"confianza": {"previo": (epocas_prev[-1]["manifest"] if epocas_prev else {}).get("confianza"),
+                                       "arrastradas": frozenset(forzadas)},
                          "epoca": n, **({} if ultima_revision or multa_dos_duenos else {"duenos": s.duenos_de(nodos)})} if confianza else {}))
     resumen = liq["resumen"]
     if sin_acabar:   # trabajó: no se le castiga como si hubiera estado parado
@@ -460,10 +461,11 @@ def de_lote_valida(r: dict, con_azar=frozenset()) -> bool:
     return m is not None and nl.pagado(m) and nl.caso_de(r) is not None   # solo lotes pagados (casos por nodo)
 
 
-def lotes_de_la_epoca(registros: list, nodos: dict, abiertas=frozenset(), con_azar=frozenset()) -> tuple:
+def lotes_de_la_epoca(registros: list, nodos: dict, abiertas=frozenset(), con_azar=frozenset(), solo_nuevas: bool = False) -> tuple:
     """Respuestas de lote que entran a la época: una por nodo y caso, y como mucho LOTE_POR_EPOCA por nodo y lote
-    (en orden de id; las que vienen pendientes de antes siempre siguen). -> (registros, ids de lote)."""
-    de, fuera, vistos, cuenta = set(), set(), set(), {}
+    (en orden de id; las que vienen pendientes de antes siempre siguen y ocupan sitio, salvo con solo_nuevas: con
+    "confianza" un lote puede esperar varias épocas a su revisor, y no debe frenar a los siguientes). -> (registros, ids de lote)."""
+    de, fuera, vistos, cuenta, vivas = set(), set(), set(), {}, {}
     resp = sorted(((sha(s.canon(r)), r) for r in registros if r.get("tipo") == "respuesta"
                    and de_lote_valida(r, con_azar)),
                   key=lambda x: (x[0] not in abiertas, x[0]))
@@ -473,11 +475,13 @@ def lotes_de_la_epoca(registros: list, nodos: dict, abiertas=frozenset(), con_az
         k, m = r.get("clave_publica"), r["lote"]
         caso = (k, m["id"], m["k"])
         grupo = (k, m["id"], r["azar"]["epoca"] if rid in con_azar else None)   # con azar, el tope es por época del sorteo
-        if rid not in abiertas and (k not in nodos or caso in vistos or cuenta.get(grupo, 0) >= LOTE_POR_EPOCA):
+        if rid not in abiertas and (k not in nodos or caso in vistos or cuenta.get(grupo, 0) >= LOTE_POR_EPOCA
+                                    or solo_nuevas and vivas.get(grupo, 0) >= 3 * LOTE_POR_EPOCA):
             fuera.add(rid)
             continue
         vistos.add(caso)
-        cuenta[grupo] = cuenta.get(grupo, 0) + 1
+        cuenta[grupo] = cuenta.get(grupo, 0) + (rid not in abiertas or not solo_nuevas)
+        vivas[grupo] = vivas.get(grupo, 0) + 1
         de.add(rid)
     return [r for r in registros if r.get("tipo") != "respuesta" or sha(s.canon(r)) not in fuera], frozenset(de)
 
@@ -737,7 +741,8 @@ def resumen_u(detalle: dict, extra_creditos: dict, extra_faltas: list, multa: in
             for k, x in s.repartir(d).items():   # partida: también cobran quienes prestaron memoria
                 credits[k] = credits.get(k, 0) + x
         elif d["decision"] == "falta":
-            fines[d["autor"]] = fines.get(d["autor"], 0) + d["u"] * (s.MULTA_COMPLETO if d["completo"] else multa or s.MULTA_PILOTO)
+            fines[d["autor"]] = fines.get(d["autor"], 0) + d["u"] * (
+                s.MULTA_COMPLETO if d["completo"] else multa or s.MULTA_PILOTO) * d.get("veces", 1)
     for nodo, u in extra_creditos.items():
         credits[nodo] = credits.get(nodo, 0) + u
     for autor, u, completo in extra_faltas:
@@ -838,7 +843,7 @@ def pagos_emision(params: dict, hora: int, epocas_prev: list, detalle: dict, ext
     multas = dict(multas_res)
     for d in faltas:   # X = 21 x r_e (muestra normal) o X_c = r_e (muestreo completo)
         r = em.pago_estimado(previo, hora, d["u"], sum(validos.values()) + u_faltas, int(params.get("tau_bps", 700)))
-        multas[d["autor"]] = multas.get(d["autor"], 0) + r * (s.MULTA_COMPLETO if d["completo"] else multa or s.MULTA_PILOTO)
+        multas[d["autor"]] = multas.get(d["autor"], 0) + r * (s.MULTA_COMPLETO if d["completo"] else multa or s.MULTA_PILOTO) * d.get("veces", 1)
     return pagos, dict(sorted(multas.items())), estado
 
 

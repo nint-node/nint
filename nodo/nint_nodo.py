@@ -16,6 +16,7 @@ Uso: python3 nint_nodo.py --config nodo.json ciclo | clave | estado
 import argparse
 import datetime as dt
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -23,6 +24,7 @@ import platform
 import re
 import sys
 import time
+import urllib.error
 import urllib.request
 
 from cryptography.hazmat.primitives import serialization
@@ -64,6 +66,24 @@ def leer_jsonl(path: Path):
             except json.JSONDecodeError:
                 pass   # línea a medio escribir de otro proceso: se ignora
     return filas
+
+
+def leer_estado(path: Path) -> dict:
+    """Un fichero de estado que se quedó a medias (el equipo se apagó mientras se escribía) no puede parar el nodo para
+    siempre: se empieza uno nuevo."""
+    try:
+        d = json.loads(path.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def escribir_estado(path: Path, texto: str):
+    """Entero o nada, aunque se vaya la luz a mitad."""
+    tmp = path.with_suffix(".tmp")
+    with tmp.open("w", encoding="utf-8") as f:
+        f.write(texto); f.flush(); os.fsync(f.fileno())
+    tmp.replace(path)
 
 
 def anexar(path: Path, fila: dict):
@@ -166,11 +186,11 @@ def min_ram_de(m: dict):
     return m.get("min_ram_gb")
 
 
-def _hay_lote(modelo: str) -> bool:
-    """Hay un lote dirigido abierto para ese modelo (nint_lotes)."""
+def _hay_lote(modelo: str, azar: bool = False) -> bool:
+    """Hay un lote dirigido abierto para ese modelo (nint_lotes); con azar=True, uno que se responde con el azar de la red."""
     try:
         import nint_lotes as nl
-        return any(l["modelo"] == modelo and nl.activo(l) for l in nl.LOTES)
+        return any(l["modelo"] == modelo and nl.activo(l) and (not azar or nl.con_azar(l)) for l in nl.LOTES)
     except Exception:
         return False
 
@@ -322,6 +342,7 @@ MARGEN_LIGERO_GB = 1.0     # lo que se le deja al dueño si está usando el equi
 MARGEN_AUSENTE_GB = 0.6    # y si nadie toca teclado ni ratón desde hace AUSENTE_S
 AUSENTE_S = 10 * 60
 CORTE_MIN_GB = 0.4         # por debajo de esto la ronda se corta siempre
+INTENTOS_PENDIENTE = 3     # veces que se intenta revisar una respuesta pendiente que se queda sin veredicto
 ESPERA_MEMORIA = 30 * 60   # s sin volver a intentar lo pesado tras soltarlo por memoria
 MARCA_MEMORIA = "memoria-justa"
 
@@ -512,6 +533,22 @@ def _ram_total():
         return None
     return None
 
+def fallo_de_red(exc: Exception) -> tuple:
+    """(¿se cortó la red u Ollama?, texto del fallo). Ollama cuenta sus cortes como un error 500 con el motivo en el
+    cuerpo. Lo que no se reconoce como corte cuenta como error de verdad (sin disco, modelo que no existe...)."""
+    texto = str(exc)
+    if not isinstance(exc, urllib.error.HTTPError):
+        return isinstance(exc, (OSError, http.client.HTTPException)), texto   # Ollama no contesta o se paró
+    try:
+        texto = str(json.loads(exc.read())["error"])
+    except Exception:
+        pass
+    if exc.code < 500 or re.search(r"no space|disk|quota", texto, re.I):
+        return False, texto
+    return bool(re.search(r"dial tcp|lookup |connection|connect:|network|timeout|deadline|\bEOF\b|handshake|max retries|stalled"
+                          r"|manifest: (429|5\d\d)", texto, re.I)), texto
+
+
 class Ollama:
     def __init__(self, url: str):
         self.url = url.rstrip("/")
@@ -641,7 +678,13 @@ def _a_tiempo(plazo):
 
 MAX_PIEZAS_TOKEN = 8   # un token guardado no puede costar más de 8 consultas al motor (que no agote el plazo)
 SEGUIR_TOKENS = 8      # sin candidatas: se deja al modelo escribir hasta 8 tokens y se mira si sale lo mismo
+MAX_TOKEN = 32         # bytes de un token guardado sin medir (el más largo visto en las épocas 1-193 no llega a 24)
 FIN_TOLERADO = 2       # veces por respuesta que se acepta seguir donde este equipo acabaría el turno (casi empate)
+
+
+def _un_token(b: bytes) -> bool:
+    """b puede ser un solo token del modelo: corto y de una palabra (dos si el motor retuvo un « <»)."""
+    return len(b) <= MAX_TOKEN and len(b.split()) <= 2
 
 
 def _faltan_utf8(b: bytes) -> int:
@@ -683,6 +726,24 @@ def _fin_pensamiento(tokens: list) -> int:
         if "</think>" in texto[n:]:
             fin, n = i + 1, texto.rfind("</think>") + 1
     return fin
+
+
+def _es_borrador(tokens: list, distancias: list, abierto: bool) -> list:
+    """Por cada token, si es borrador privado y puede medirse con tolerancia. abierto: la plantilla ya abre el «<think>», así que
+    lo es todo hasta el último «</think>». Si no, solo lo que va entre un «<think>» y su «</think>» (lo mismo que quita
+    nint_lotes.visible). El token que cierra el borrador no puede ser uno que el modelo no
+    escribiría (99), y lo que no cabe en un token se mide como lo visible."""
+    texto = "".join(tokens)
+    if abierto:
+        f = texto.rfind("</think>")
+        tramos = [(0, f + len("</think>"))] if f >= 0 else []
+    else:
+        tramos = [m.span() for m in re.finditer(r"<think>.*?</think>", texto, re.S)]
+    out, i = [], 0
+    for t, d in zip(tokens, distancias):
+        out.append(_un_token(t.encode()) and any(a <= i and i + len(t) <= b - (d >= 99.0) for a, b in tramos))
+        i += len(t)
+    return out
 
 
 def verificar_tokens(ollama: Ollama, modelo: str, plantilla: str, prompt: str, tokens: list, plazo=None,
@@ -731,7 +792,7 @@ def verificar_tokens(ollama: Ollama, modelo: str, plantilla: str, prompt: str, t
                 if propio and propio.encode().startswith(resto):
                     hecho, resto = hecho + resto, b""
                     break
-                if fin and not propio and fines < FIN_TOLERADO:
+                if fin and not propio and fines < FIN_TOLERADO and _un_token(resto):
                     fines += 1
                     hecho, resto = hecho + resto, b""
                     break
@@ -761,9 +822,9 @@ def verificar_tokens(ollama: Ollama, modelo: str, plantilla: str, prompt: str, t
     if umbral is not None:   # medida por partes (diálogos): borrador tolerante, lo visible estricto
         cortes = por_token + [len(gaps)]
         tg = [max(gaps[cortes[i]:cortes[i + 1]] or [0.0]) for i in range(len(tokens))]
-        k = _fin_pensamiento(tokens)
-        pens, vis = tg[:k], tg[k:]
-        out.update({"pasos_pensamiento": k, "max_gap_visible": round(max(vis or [0.0]), 4),
+        borrador = _es_borrador(tokens, tg, base.rstrip().endswith(b"<think>"))
+        pens, vis = [x for x, b in zip(tg, borrador) if b], [x for x, b in zip(tg, borrador) if not b]
+        out.update({"pasos_pensamiento": len(pens), "max_gap_visible": round(max(vis or [0.0]), 4),
                     "fuera": sum(1 for x in pens if x >= 99.0), "sobre": sum(1 for x in pens if umbral < x < 99.0)})
     return out
 
@@ -871,7 +932,7 @@ class Nodo:
             self.cfg["modelos"] = self.cfg["modelos"] + [dict(m, laboratorio=True) for m in lab
                                                          if m.get("pesos_sha256") not in fijados]
         self.estado_path = self.dir / "estado.json"
-        self.estado = json.loads(self.estado_path.read_text()) if self.estado_path.exists() else {}
+        self.estado = leer_estado(self.estado_path)
         # Equipos donde Ollama no funciona (p. ej. Mac Intel con macOS 13): llama.cpp local, el mismo
         # binario oficial que ya usa nint_motor, con los GGUF fijados por sha256.
         self.motor_local = None
@@ -917,9 +978,7 @@ class Nodo:
             self.registrar(f"Ollama propio no disponible, sigue el del sistema: {exc}")
 
     def guardar_estado(self):
-        tmp = self.estado_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.estado, indent=1, ensure_ascii=False))
-        tmp.replace(self.estado_path)
+        escribir_estado(self.estado_path, json.dumps(self.estado, indent=1, ensure_ascii=False))
 
     def registrar(self, texto: str):
         anexar(self.dir / "registro.jsonl", {"hora": ahora(), "nodo": self.nombre, "mensaje": texto})
@@ -977,7 +1036,7 @@ class Nodo:
 
     def modelos_listos(self) -> list:
         listos = []
-        self.ronda, self.sin_memoria = listos, None
+        self.ronda, self.sin_memoria, self.por_bajar = listos, None, []
         self.soltar_modelos()    # antes de medir: lo que NINT dejó cargado no es memoria ocupada por el dueño
         ram = ram_gb()
         holgura = holgura_gb()   # None salvo en equipos justos (Windows/Linux de menos de 12 GB)
@@ -1000,23 +1059,16 @@ class Nodo:
                 continue   # equipo justo y el dueño está usando la memoria: esta ronda no (o solo los pequeños)
             if m.get("laboratorio") and (self.motor_local or not self.preparar_laboratorio(m)):
                 continue
-            if self.motor_local:
-                try:
-                    self.bajar_gguf(m)
-                except Exception as exc:
-                    self.registrar(f"no se pudo descargar {m['nombre']}: {exc}")
-                    continue
+            if self.motor_local and not (self.dir_pesos() / f"sha256-{m['pesos_sha256']}").exists():
+                self.por_bajar.append(m)
+                continue
             try:
                 h = self.ollama.huella(m["nombre"])
             except Exception as exc:
-                if self.motor_local or not self.bajar_ollama(m):
-                    self.registrar(f"modelo {m['nombre']} no disponible: {exc}")
-                    continue
-                try:
-                    h = self.ollama.huella(m["nombre"])
-                except Exception as exc2:
-                    self.registrar(f"modelo {m['nombre']} no disponible: {exc2}")
-                    continue
+                self.registrar(f"modelo {m['nombre']} no disponible: {exc}")
+                if not self.motor_local:
+                    self.por_bajar.append(m)
+                continue
             esperado = {k: m[k] for k in ("pesos_sha256", "plantilla_sha256", "sistema_sha256") if k in m}
             distinto = {k: h[k] for k, v in esperado.items() if h[k] != v}
             if distinto:
@@ -1027,14 +1079,80 @@ class Nodo:
             self.sin_memoria = {"libre_gb": round(libre, 1), "necesita_gb": round(min(faltan), 1)}
         return listos
 
+    def con_modelos(self) -> list:
+        """Los modelos listos, sin esperar a los que faltan (31 dic): un nodo que estuvo días apagado se encontraba dos
+        modelos nuevos en la lista y los bajaba antes de su primera prueba, horas sin ganar. Ahora los nuevos se bajan en
+        un hilo aparte mientras se trabaja con los que hay. Solo si no hay ninguno se espera al primero."""
+        self.marcar_bajada(None)   # la marca de un ciclo que se cortó
+        listos = self.modelos_listos()
+        faltan, self.bajada = getattr(self, "por_bajar", []), None
+        while not listos and faltan:
+            m = faltan.pop(0)
+            self.marcar_bajada(m, espera=True)
+            try:
+                if self.bajar_modelo(m):
+                    listos = self.modelos_listos()
+                    faltan = [x for x in self.por_bajar if x["nombre"] != m["nombre"]]
+            finally:
+                self.marcar_bajada(None)
+        if listos and faltan:
+            import threading
+
+            def bajar():
+                for m in faltan:
+                    self.marcar_bajada(m, espera=False)
+                    self.bajar_modelo(m)
+                self.marcar_bajada(None)
+            self.bajada = threading.Thread(target=bajar, daemon=True)   # daemon: si el ciclo acaba, se corta; sigue donde iba
+            self.bajada.start()
+        return listos
+
+    def bajar_modelo(self, m: dict) -> bool:
+        if not self.motor_local:
+            return self.bajar_ollama(m)
+        try:
+            self.bajar_gguf(m)
+            return True
+        except Exception as exc:
+            self.registrar(f"no se pudo descargar {m['nombre']}: {exc}")
+            return False
+
+    def marcar_bajada(self, m: dict | None, espera: bool = False):
+        """Para la ventana: qué modelo se baja y si el trabajo está esperando a que llegue."""
+        f = self.dir / "bajando.json"
+        try:
+            if m is None:
+                f.unlink(missing_ok=True)
+            else:
+                escribir_estado(f, json.dumps({"modelo": m["nombre"], "espera": espera, "pid": os.getpid()}))
+        except OSError:
+            pass
+
+    def rematar_bajada(self):
+        """Al acabar el trabajo: si queda tiempo de este ciclo, la descarga lo aprovecha. Lo que falte sigue en el siguiente.
+        Con llama.cpp local la descarga no sabe seguir donde iba: ahí se espera a que acabe, como antes."""
+        b = getattr(self, "bajada", None)
+        if b is not None and b.is_alive():
+            x = leer_estado(self.dir / "bajando.json")
+            if x.get("modelo"):
+                self.marcar_bajada({"nombre": x["modelo"]}, espera=True)
+            b.join(None if self.motor_local else max(0, (self.hasta or time.time() + segundos_ciclo(self.cfg)) - time.time()))
+        self.marcar_bajada(None)
+
     def bajar_ollama(self, m: dict) -> bool:
         """Con Ollama, un modelo de la lista que falta se baja solo (antes solo tenía el nodo lo que puso el
-        instalador: un equipo de 31 GB se quedaba sin el 4B). Como mucho un intento cada 6 h por modelo, y solo con
+        instalador: un equipo de 31 GB se quedaba sin el 4B). Tras un fallo espera 6 h (20 min si fue la red), y solo con
         disco de sobra (el doble de lo que ocupa + 5 GB). La huella se comprueba después, como siempre."""
-        intentos = self.estado.setdefault("bajadas_ollama", {})
-        if time.time() - intentos.get(m["nombre"], 0) < 6 * 3600:
+        # Los intentos van en su fichero (esto corre en un hilo) y solo cuentan los que fallan: la descarga que se corta porque
+        # acabó el ciclo o se apagó el equipo sigue donde iba en el ciclo siguiente (Ollama guarda lo bajado).
+        f = self.dir / "bajadas-fallidas.json"
+        fallos = leer_estado(f)
+        if time.time() - fallos.get(m["nombre"], 0) < 6 * 3600:
             return False
-        intentos[m["nombre"]] = time.time()
+
+        def fallo(espera=6 * 3600):
+            fallos[m["nombre"]] = time.time() - (6 * 3600 - espera)   # la hora, corrida para que falte solo «espera»
+            escribir_estado(f, json.dumps(fallos))
         try:
             import shutil
             libre = shutil.disk_usage(str(Path.home())).free / 1e9
@@ -1042,13 +1160,16 @@ class Nodo:
             libre = None
         if libre is not None and libre < 2 * memoria_modelo_gb(m) + 5:
             self.registrar(f"no bajo {m['nombre']}: solo quedan {libre:.0f} GB de disco")
+            fallo()
             return False
         try:
             self.registrar(f"descargando {m['nombre']} (falta en este equipo)")
             self.ollama.llamar("/api/pull", {"model": m["nombre"], "stream": False}, timeout=7200)
             return True
         except Exception as exc:
-            self.registrar(f"no se pudo descargar {m['nombre']}: {exc}")
+            red, texto = fallo_de_red(exc)
+            self.registrar(f"no se pudo descargar {m['nombre']}: {texto}")
+            fallo(20 * 60 if red else 6 * 3600)
             return False
 
     def preparar_laboratorio(self, m: dict) -> bool:
@@ -1198,7 +1319,8 @@ class Nodo:
         for m in modelos:
             if not m.get("solo_lotes"):   # modelo que solo entra en la red para lotes dirigidos (sin pruebas de época)
                 hechas += self._generar_modelo(clave, m, cuantas, orden, clase)
-        for m in modelos:
+        # 29 dic: antes los modelos con un lote con azar abierto: sus casos solo valen en su época; los demás lotes pueden esperar
+        for m in sorted(modelos, key=lambda m: not _hay_lote(m["nombre"], azar=True)):
             if con_gen:
                 hechas += self.generar_lote(clave, m, ov, clase, prioridad=True)
             hechas += self.generar_lote(clave, m, ov, clase)
@@ -1529,6 +1651,13 @@ class Nodo:
         except (OSError, ValueError, AttributeError):
             return set()
 
+    reintentada, saltadas_ciclo = False, frozenset()   # los pone ciclo(); fuera de él no hay nada que recordar
+
+    def con_veredicto(self) -> set:
+        """Respuestas de las que este nodo ya firmó una revisión, según sus propios ficheros de verificaciones."""
+        return {v["respuesta_sha256"] for f in sorted((self.dir / "verificaciones").glob("*.jsonl")) for v in leer_jsonl(f)
+                if isinstance(v, dict) and isinstance(v.get("respuesta_sha256"), str)}
+
     def con_sorteo(self) -> bool:
         """La red sortea quién revisa cada respuesta (red.json "confianza"): lo que no le tocó a este nodo no decide nada."""
         try:
@@ -1542,7 +1671,11 @@ class Nodo:
         # 23 dic: una respuesta pendiente se puede volver a revisar UNA vez con el código de ahora (p. ej. tras el arreglo
         # del comprobador, PR 126): en la liquidación cuenta la última revisión de cada nodo.
         revis_set = set(self.estado.setdefault("reverificadas", []))
-        hechas = 0
+        # 1 ene: una pendiente que se quedó sin veredicto (pasó de su tiempo, o el modelo no estaba listo) se vuelve a intentar,
+        # hasta INTENTOS_PENDIENTE veces: con pocos equipos que corran un modelo, nadie más la revisaba y no se cobraba nunca.
+        # Huella -> intentos sin veredicto; 0 = ya la firmó.
+        saltos = self.estado.setdefault("sin_veredicto", {})
+        hechas = sin_opinar = 0
         umbral = float(self.cfg.get("umbral", 1.2))
         pares = dict(self.cfg.get("pares", {}))
         if self.cfg.get("pares_archivo"):   # lista de nodos aprobados que mantiene nint_enlace.py
@@ -1563,14 +1696,14 @@ class Nodo:
 
         # Primero las pendientes de la red (las de mi misma clase de equipo delante: su veredicto es el que decide);
         # después, como siempre, todo lo demás en orden.
-        primero = []
+        primero, saltadas = [], []
         if pend:
             vistas = set()
             for pub, fila in filas():
                 huella = sha(canon(fila))
-                if huella in pend and huella not in revis_set and huella not in vistas and fila.get("clave_publica") != mia:
+                if huella in pend and huella not in vistas and fila.get("clave_publica") != mia:
                     vistas.add(huella)
-                    primero.append((fila.get("clase_hw") != clase, pub, fila, huella))
+                    (saltadas if huella in revis_set else primero).append((fila.get("clase_hw") != clase, pub, fila, huella))
             # 25 dic: entre las pendientes, antes las de lotes con "prioridad" (las que deciden un hallazgo) y, dentro, las
             # caídas (VIOLATION): son pocas y cada una necesita que otro equipo la compruebe.
             # Un lote con "revisar_antes": true (nint_lotes) va delante de todos.
@@ -1581,18 +1714,38 @@ class Nodo:
                 return (lt.get("id") not in antes, lt.get("id") not in prio, f.get("veredicto") != "VIOLATION", x[0], x[3])
             primero.sort(key=peso)
 
+        def otra_vez():
+            """Las pendientes que este nodo se saltó, detrás de las nuevas: una por ciclo, la menos intentada primero. Solo si el
+            modelo está listo ahora; las apuntadas antes de este cambio cuentan como un intento si no hay revisión firmada."""
+            cand = []
+            for x in saltadas if not self.reintentada else ():
+                m = por_nombre.get(x[2].get("modelo"))
+                if (0 < saltos.get(x[3], 1) < INTENTOS_PENDIENTE and x[3] not in self.saltadas_ciclo   # la recién saltada, al ciclo siguiente
+                        and m and all(m.get(k) == x[2].get(k) for k in ("pesos_sha256", "plantilla_sha256"))):
+                    cand.append((saltos.get(x[3], 1), peso(x), *x[1:]))
+            firmadas = self.con_veredicto() if cand else set()
+            for _, _, pub, fila, huella in sorted(cand, key=lambda c: c[:2]):
+                if self.reintentada:
+                    return
+                if huella in firmadas:
+                    saltos[huella] = 0
+                else:
+                    yield pub, fila, huella
+
         def orden():
             for _, pub, fila, huella in primero:
-                yield pub, fila, huella, True
+                yield pub, fila, huella, True, False
+            for pub, fila, huella in otra_vez():
+                yield pub, fila, huella, True, True
             if solo_pendientes:
                 return
             for pub, fila in filas():
-                yield pub, fila, sha(canon(fila)), False
+                yield pub, fila, sha(canon(fila)), False, False
 
-        for pub, fila, huella, es_pend in orden():
+        for pub, fila, huella, es_pend, repite in orden():
             if hechas >= cuantas or self.memoria_corta() or self.sin_tiempo():
-                return hechas
-            if (huella in revis_set) if es_pend else (huella in hechas_set):
+                break
+            if not repite and ((huella in revis_set) if es_pend else (huella in hechas_set)):
                 continue
             if es_dialogo(fila.get("prompt")) and not le_tocan_dialogos(self.generador(), fila, mia):
                 continue   # sin apuntarla: si este nodo pasa a ser rápido, la verifica
@@ -1603,9 +1756,12 @@ class Nodo:
             tarea = f"revisar|{fila.get('modelo')}|{lt.get('id') if isinstance(lt, dict) else ''}"[:200]
             if not self.cabe(tarea):
                 continue   # sin apuntarla: la revisa en el ciclo siguiente
+            if repite:
+                self.reintentada = True
             t0 = time.time()
             try:
                 salida = self.revisar(fila, clave, pub, por_nombre, umbral, ov, clase)
+                sin_opinar += es_pend and salida is None
             except FueraDePlazo:   # se salta (la revisa otro nodo) y cuenta como una de esta ronda
                 self.registrar(f"revisión de {fila.get('nodo')} ({fila.get('modelo')}) saltada: pasó de su tope de tiempo")
                 salida = None
@@ -1618,8 +1774,15 @@ class Nodo:
             if es_pend:
                 revis_set.add(huella)
                 self.estado["reverificadas"] = sorted(revis_set & pend)   # solo las que siguen pendientes
+                if salida is None:
+                    self.saltadas_ciclo = self.saltadas_ciclo | {huella}
+                saltos[huella] = 0 if salida is not None else saltos.get(huella, 1 if repite else 0) + 1
+                for x in [x for x in saltos if x not in pend]:
+                    del saltos[x]
             self.estado["verificadas"] = sorted(hechas_set)
             self.guardar_estado()
+        if sin_opinar:
+            self.registrar(f"{sin_opinar} pendientes sin veredicto: el modelo no estaba listo o este nodo no las puede comprobar")
         return hechas
 
     def votar_escaladas(self, clave, modelos, ov: str, clase: str, cuantas: int = 2) -> int:
@@ -1798,6 +1961,7 @@ class Nodo:
         resumen = {"hora": ahora()}
         try:
             clave = cargar_clave(self.dir / "clave.pem")
+            self.reintentada, self.saltadas_ciclo = False, set()    # verificar_ajenas: una pendiente saltada por ciclo
             self.usar_ollama_propio(resumen)
             try:
                 ov = self.ollama.version()
@@ -1808,7 +1972,7 @@ class Nodo:
             if self.motor_nombre:
                 ov = self.motor_nombre
             clase = clase_hardware(self.motor_nombre, self.cfg.get("acelerador"))
-            modelos = self.modelos_listos()
+            modelos = self.con_modelos()
             resumen["modelos"] = [m["nombre"] for m in modelos]
             resumen["votos_escalada"] = self.votar_escaladas(clave, modelos, ov, clase)
             # Trabajo continuo (19 dic): las pruebas no se paran en un número fijo; el ciclo sigue hasta acabar las de la
@@ -1853,6 +2017,7 @@ class Nodo:
             if continuo and not self.sin_tiempo():   # quedó tiempo: más verificaciones ajenas; con sorteo, solo las suyas que no cupieron
                 resumen["verificadas"] += self.verificar_ajenas(clave, modelos, 10**6, ov, clase, *([True] if sorteo else []))
             self.evolucionar_motor(clave, resumen)
+            self.rematar_bajada()
             if self.sin_memoria and not resumen["verificadas"] and not resumen["generadas"]:
                 resumen["sin_memoria"] = self.sin_memoria   # la app lo dice en la ventana (antes seguía en «Trabajando»)
         except Exception as exc:

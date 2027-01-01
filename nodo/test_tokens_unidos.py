@@ -82,14 +82,14 @@ class DialogoTolerante(unittest.TestCase):
     BORRADOR = [f" w{i}" for i in range(300)]
     VISIBLE = [" FINAL", ":", " FAILED"]
 
-    def medir(self, guardados, malos_gap=(), malos_fuera=(), visible_fuera=()):
+    def medir(self, guardados, malos_gap=(), malos_fuera=(), visible_fuera=(), abre="<think>"):
         def cands(i, t):
             if i in malos_fuera or t in visible_fuera:
                 return [{"bytes": list(b" otro"), "logprob": -0.1}]          # el guardado ni sale en el top
             if i in malos_gap:                                               # sale, pero a 1,6 del primero
                 return [{"bytes": list(b" otro"), "logprob": -0.1}, {"bytes": list(t.encode()), "logprob": -1.7}]
             return [{"bytes": list(t.encode()), "logprob": -0.1}]
-        return nn.verificar_tokens(Forzado("P", guardados, cands), "m", "{p}", "P", guardados, None, 1.2)
+        return nn.verificar_tokens(Forzado("P" + abre, guardados, cands), "m", "{p}" + abre, "P", guardados, None, 1.2)
 
     def test_casi_empates_del_borrador_pasan_y_lo_visible_es_estricto(self):
         g = self.BORRADOR + ["</think>", "\n\n"] + self.VISIBLE
@@ -106,6 +106,23 @@ class DialogoTolerante(unittest.TestCase):
         self.assertFalse(nn.dialogo_aceptable(mt, 1.2))
         mt = self.medir(g, malos_gap=set(range(0, 300, 30)))     # 10 de 300 altos: más del 2 %
         self.assertFalse(nn.dialogo_aceptable(mt, 1.2))
+
+    def test_solo_es_borrador_lo_que_va_entre_sus_marcas(self):
+        ok = lambda g, **k: nn.dialogo_aceptable(self.medir(g, **k), 1.2)
+        g = [" hola", "<think>", " a", " b", "</think>"] + self.VISIBLE
+        self.assertTrue(ok(g, abre="", malos_fuera={2}))
+        self.assertFalse(ok(g, abre="", malos_fuera={0}))        # antes del borrador: visible
+        self.assertFalse(ok(g, abre="", malos_fuera={4}))        # la marca que lo cierra también tiene que ser del modelo
+        self.assertFalse(ok(["<think>uno dos tres</think> cuatro"] + self.VISIBLE, abre="", malos_fuera={0}))   # no es un token
+        self.assertFalse(ok([" uno dos tres"] + self.BORRADOR + ["</think>"], malos_fuera={0}))
+
+    def test_casi_empate_con_el_fin_es_un_solo_token(self):
+        class Fin:
+            top = lambda s, m, t: [] if t.endswith((" fin", " luego")) else [{"bytes": list(b" fin"), "logprob": -0.1}]
+            seguir = lambda s, m, t, n=None: ("", True)
+        medir = lambda x: nn.verificar_tokens(Fin(), "m", "{p}", "P", [" fin", x], None, 1.2)["max_gap"]
+        self.assertEqual(medir(" luego"), 0.0)
+        self.assertEqual(medir(" luego sigue otra frase"), 99.0)
 
     def test_sin_borrador_todo_estricto(self):
         mt = self.medir(self.BORRADOR, malos_gap={5})
