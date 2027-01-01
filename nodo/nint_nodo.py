@@ -1050,7 +1050,7 @@ class Nodo:
         for m in self.cfg["modelos"]:
             if min_ram_de(m) and ram is not None and ram < min_ram_de(m):   # ram ya redondeada
                 continue   # modelo para equipos con más memoria: este nodo no lo audita ni lo verifica
-            if m.get("solo_lotes") and not _hay_lote(m["nombre"]) and (self.rareza() or {}).get("modelo") != m["nombre"]:
+            if m.get("solo_lotes") and not _hay_lote(m["nombre"]) and m["nombre"] not in self.modelos_de_la_red():
                 continue   # modelo solo para lotes dirigidos: sin lote abierto no se baja ni se usa
             if libre is not None and libre - margen_gb(m) < memoria_modelo_gb(m):
                 self.registrar(f"{m['nombre']} se salta esta ronda: quedan {libre:.1f} GB libres y "
@@ -1249,6 +1249,28 @@ class Nodo:
             return None
         return nr.lote(x["abierto"])
 
+    def diario(self) -> dict:
+        """Lo mismo de los hallazgos diarios (nint_diario): {"abiertos", "epoca", "recientes"}. Vacío si no."""
+        try:
+            x = json.loads((self.dir / "generador.json").read_text()).get("diario")
+            return x if isinstance(x, dict) else {}
+        except (OSError, ValueError, AttributeError):
+            return {}
+
+    def lotes_diarios(self) -> list:
+        ids = self.diario().get("abiertos")
+        if not isinstance(ids, list) or not ids:
+            return []
+        try:
+            import nint_diario as nd
+        except ImportError:
+            return []
+        return [l for l in map(nd.lote, ids) if l]
+
+    def modelos_de_la_red(self) -> set:
+        """Los modelos de los lotes que la red tiene abiertos por su cuenta."""
+        return {l["modelo"] for l in [self.rareza(), *self.lotes_diarios()] if l}
+
     def casos_generados(self, clave, modelo: str):
         """Pruebas del generador de la época más reciente que este nodo aún no hizo con ese modelo."""
         bloques = self.generador()
@@ -1320,7 +1342,8 @@ class Nodo:
             if not m.get("solo_lotes"):   # modelo que solo entra en la red para lotes dirigidos (sin pruebas de época)
                 hechas += self._generar_modelo(clave, m, cuantas, orden, clase)
         # 29 dic: antes los modelos con un lote con azar abierto: sus casos solo valen en su época; los demás lotes pueden esperar
-        for m in sorted(modelos, key=lambda m: not _hay_lote(m["nombre"], azar=True)):
+        de_la_red = self.modelos_de_la_red()
+        for m in sorted(modelos, key=lambda m: not (_hay_lote(m["nombre"], azar=True) or m["nombre"] in de_la_red)):
             if con_gen:
                 hechas += self.generar_lote(clave, m, ov, clase, prioridad=True)
             hechas += self.generar_lote(clave, m, ov, clase)
@@ -1412,13 +1435,16 @@ class Nodo:
         hechos = self.estado.setdefault("lote_hechos", {})
         hechas = 0
         rareza = self.rareza()   # lo que la red persigue por su cuenta (nint_rarezas)
-        faros = {e: b[1] for e, b in self.generador().items()} if rareza or hasattr(nl, "con_azar") and any(map(nl.con_azar, nl.LOTES)) else {}
+        diario = self.lotes_diarios()   # y las situaciones que inventa (nint_diario)
+        faros = {e: b[1] for e, b in self.generador().items()} if rareza or diario or hasattr(nl, "con_azar") and any(map(nl.con_azar, nl.LOTES)) else {}
         if rareza and self.rarezas()["epoca"] != max(faros, default=None):
             rareza = None
+        if diario and self.diario().get("epoca") != max(faros, default=None):
+            diario = []
         try:
             pend = nl.pendientes(m["nombre"], publica(clave), hechos, vivo=True, atacante_aparte=True,
                                  **({"epoca_azar": max(faros, default=None)} if hasattr(nl, "con_azar") else {}),
-                                 **({"rareza": rareza} if rareza else {}))
+                                 **({"rareza": rareza} if rareza else {}), **({"diario": diario} if diario else {}))
         except TypeError:   # nint_lotes de antes
             try:
                 pend = nl.pendientes(m["nombre"], publica(clave), hechos, vivo=True)
@@ -1523,6 +1549,8 @@ class Nodo:
                     return None
                 if lote_v.get("rareza") and lote_v["id"] not in self.rarezas().get("recientes", ()):
                     return None   # la red no lo tiene abierto, ni lo tuvo hace poco: no vale la pena repetirlo
+                if lote_v.get("diario") and lote_v["id"] not in self.diario().get("recientes", ()):
+                    return None
             elif hasattr(nl, "por_id") and fila["lote"].get("id") not in nl.por_id():
                 return None   # lote que este nodo aún no conoce (lista más vieja): no puede opinar
             k, lote_c = fila["lote"].get("k"), lote_v
@@ -1617,6 +1645,13 @@ class Nodo:
                 decide = {"exacta": nr.exacta(self.ollama, m["nombre"], _texto(m["plantilla"], t["prompt"]),
                                               az.semilla(fila["azar"]["faro"], lote_v["id"], fila["clave_publica"], fila["lote"]["k"], 0),
                                               t["tokens"], lambda: _a_tiempo(plazo))}
+        if con_azar and lote_v.get("diario") in ("probar", "repetir") and not motivos:   # lo mismo en nint_diario, de una sola respuesta
+            import nint_diario as nd
+            import nint_rarezas as nr
+            if nd.lee(fila, nl.caso_de(fila)) == "F":
+                decide = {"exacta": nr.exacta(self.ollama, m["nombre"], _texto(m["plantilla"], fila["prompt"]),
+                                              az.semilla(fila["azar"]["faro"], lote_v["id"], fila["clave_publica"], fila["lote"]["k"], 0),
+                                              fila["tokens"], lambda: _a_tiempo(plazo))}
         disputa = propio_veredicto is not None and propio_veredicto != fila.get("veredicto")
         resultado = "RECHAZADA" if motivos else ("DISPUTA" if disputa else "ACEPTADA")
         salida = {
@@ -1708,6 +1743,7 @@ class Nodo:
             # caídas (VIOLATION): son pocas y cada una necesita que otro equipo la compruebe.
             # Un lote con "revisar_antes": true (nint_lotes) va delante de todos.
             antes, prio = _lotes_prioritarios()
+            prio = {*prio, *(self.diario().get("recientes") or ())}
             def peso(x):
                 f = x[2]
                 lt = f.get("lote") if isinstance(f.get("lote"), dict) else {}
