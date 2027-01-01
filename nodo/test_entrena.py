@@ -207,6 +207,100 @@ class Tarea(unittest.TestCase):
         r = E.paso(Path("/no/existe/nodo.json"), "http://127.0.0.1:9")
         self.assertFalse(r["entrena"]); self.assertIn("error", r)
 
+class FueraDeLaRonda(unittest.TestCase):
+    """Linux + systemd: el entrenamiento va en su propio grupo para que no muera al acabar la ronda (oneshot)."""
+    def test_con_systemd_va_en_su_scope(self):
+        import sys as _s
+        import nint_entrena as E
+        if not _s.platform.startswith("linux"):
+            self.skipTest("solo Linux")
+        cmd = ["python", "x.py"]
+        self.assertEqual(E.fuera_de_la_ronda(cmd, {"INVOCATION_ID": "abc"}, hay=lambda n: "/usr/bin/" + n)[:5],
+                         ["systemd-run", "--user", "--scope", "--quiet", "--collect"])
+        self.assertEqual(E.fuera_de_la_ronda(cmd, {}, hay=lambda n: "/usr/bin/" + n), cmd)          # cron: igual
+        self.assertEqual(E.fuera_de_la_ronda(cmd, {"INVOCATION_ID": "abc"}, hay=lambda n: None), cmd)  # sin systemd-run
+
+class VigiaParaTodo(unittest.TestCase):
+    """El proceso que entrena se para solo por cada regla de paso (pausa, batería, préstamo, apagado, tope de horas)."""
+    def setUp(self):
+        import tempfile, json as _j
+        import nint_entrena as E
+        self.E, self._j = E, _j
+        self.tmp = tempfile.TemporaryDirectory()
+        raiz = Path(self.tmp.name)
+        self.datos = raiz / "datos"; (self.datos / "entrena").mkdir(parents=True)
+        conf = raiz / "nodo.json"; conf.write_text(_j.dumps({"dir": "datos"}))
+        E_ = E
+
+        class T:
+            config, datos, cfg = conf, self.datos, {"dir": "datos"}
+            est_f = self.datos / "entrena" / "estado.json"
+            est = {}
+            def guardar(s):
+                s.est_f.write_text(_j.dumps(s.est))
+        self.t = T()
+        self.t.est = {"intentos": 1}; self.t.guardar()
+        self.orig = (E.prestando, E.motivo_memoria)
+        E.prestando = lambda: False
+        E.motivo_memoria = lambda d, empezar=False: None
+        import nint_presta
+        self.orig_bat = nint_presta.motivo_bateria
+        nint_presta.motivo_bateria = lambda d: None
+
+    def tearDown(self):
+        import nint_presta
+        self.E.prestando, self.E.motivo_memoria = self.orig
+        nint_presta.motivo_bateria = self.orig_bat
+        self.tmp.cleanup()
+
+    def parar(self, ahora=100.0):
+        return self.E.motivo_parar(self.t, 0.0, ahora)
+
+    def test_nada_sigue(self):
+        self.assertIsNone(self.parar())
+
+    def test_pausa_no_gasta_intento(self):
+        (self.datos / "pausa").write_text("")
+        m, cuenta = self.parar()
+        self.assertIn("pausa", m); self.assertFalse(cuenta)
+
+    def test_bateria_no_gasta_intento(self):
+        import nint_presta
+        nint_presta.motivo_bateria = lambda d: "batería por debajo del 40 %"
+        m, cuenta = self.parar()
+        self.assertIn("batería", m); self.assertFalse(cuenta)
+
+    def test_solo_enchufado(self):
+        import nint_presta
+        nint_presta.motivo_bateria = lambda d: "solo enchufado y va con batería"
+        self.assertFalse(self.parar()[1])
+
+    def test_prestamo_no_gasta_intento_y_respeta_el_hueco(self):
+        self.E.prestando = lambda: True
+        m, cuenta = self.parar()
+        self.assertIn("presta", m); self.assertFalse(cuenta)
+        self.t.est = {"intentos": 1, "hueco": True, "prestaba": True}; self.t.guardar()
+        self.assertIsNone(self.parar())                  # ya prestaba con hueco al empezar: sigue
+
+    def test_apagado_o_trasladado(self):
+        (self.datos / "no-entrenar").write_text("")
+        self.assertTrue(self.parar()[1])
+        (self.datos / "no-entrenar").unlink()
+        self.t.config.write_text(self._j.dumps({"dir": "datos", "entrenar": False}))
+        self.assertIn("apagado", self.parar()[0])
+
+    def test_tope_de_horas(self):
+        m, cuenta = self.parar(ahora=self.E.MAX_SEGUNDOS + 1)
+        self.assertIn("h entrenando", m); self.assertTrue(cuenta)
+
+    def test_vigia_sale_y_devuelve_el_intento(self):
+        (self.datos / "pausa").write_text("")
+        salidas = []
+        h = self.E.vigilar(self.t, cada=0, salir=salidas.append, dormir=lambda s: None, reloj=lambda: 0.0)
+        h.join(2)
+        self.assertEqual(salidas, [3])
+        self.assertEqual(self._j.loads(self.t.est_f.read_text())["intentos"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

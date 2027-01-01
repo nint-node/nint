@@ -11,7 +11,7 @@ No hace nada si: no hay numpy, el equipo tiene menos de 8 GB, el nodo está tras
 ENCENDIDO por defecto (decisión de Sebastian, 16 dic), con aviso en las novedades de la app. Sigue las reglas del nodo:
 en pausa, con batería por debajo del 40 % (o con batería y «solo enchufado») o prestando memoria no empieza,
 y si ya entrenaba lo para (lo retoma en el siguiente ciclo)."""
-import argparse, base64, datetime as dt, hashlib, importlib.util, json, os, ssl, subprocess, sys, time, urllib.error, urllib.request
+import argparse, base64, datetime as dt, hashlib, importlib.util, json, os, shutil, ssl, subprocess, sys, time, urllib.error, urllib.request
 from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
@@ -88,6 +88,16 @@ def prestando() -> bool:
         return any(n in out for n in ("rpc-server", "llama-server"))
     except Exception:
         return False
+
+
+def fuera_de_la_ronda(cmd: list, entorno=None, hay=shutil.which) -> list:
+    """En Linux con systemd la ronda del nodo es un servicio «oneshot»: al acabar, systemd mata todo lo que quede en su
+    grupo, también el entrenamiento que se lanzó aparte. Con «systemd-run --user --scope» va en su propio grupo y
+    sigue hasta terminar. Con cron, Mac o Windows no hace falta y el mandato queda igual."""
+    entorno = os.environ if entorno is None else entorno
+    if sys.platform.startswith("linux") and entorno.get("INVOCATION_ID") and hay("systemd-run"):
+        return ["systemd-run", "--user", "--scope", "--quiet", "--collect", *cmd]
+    return cmd
 
 
 def motivo_equipo(datos: Path, presta: bool = True) -> str | None:
@@ -212,8 +222,9 @@ class Tarea:
         else:
             kw["start_new_session"] = True
             kw["preexec_fn"] = lambda: os.nice(19)
-        p = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--config", str(self.config),
-                              "--url", self.url, "trabajar", "--ronda", str(rdir / "ronda.json")], **kw)
+        cmd = [sys.executable, str(Path(__file__).resolve()), "--config", str(self.config),
+               "--url", self.url, "trabajar", "--ronda", str(rdir / "ronda.json")]
+        p = subprocess.Popen(fuera_de_la_ronda(cmd), **kw)
         self.est = {"ronda": ronda["ronda"], "pid": p.pid, "desde": time.time(), "subido": False, "intentos": intentos,
                     "hueco": ronda.get("hueco") is True, "prestaba": prestando()}
         self.guardar()
@@ -276,7 +287,7 @@ class Tarea:
     def trabajar(self, ronda_f: Path):
         import nint_rsi_numpy as N
         import nint_rsi_federado as F
-        vigilar_memoria(self.datos)
+        vigilar(self)
         rd = json.loads(ronda_f.read_text())
         gguf = self.modelo(rd["gguf"])
         crudo = pedir(self.url + f"/v1/entrenar/tokens/{rd['tokens_sha256']}", self.ctx, timeout=300)
@@ -300,19 +311,63 @@ class Tarea:
         out.with_suffix(".tmp").replace(out)
 
 
-def vigilar_memoria(datos: Path, cada: float = 10):
-    """En el proceso que entrena: cada 10 s mira si el dueño necesita la memoria y, si es así, sale enseguida
-    (el ciclo del nodo solo pasa cada 20 min, demasiado tarde para una laptop que ya va lenta)."""
+def motivo_parar(t: "Tarea", desde: float, ahora: float | None = None) -> tuple[str, bool] | None:
+    """Lo que para el entrenamiento ya empezado, mirado cada 10 s desde el propio proceso que entrena: (motivo, cuenta)
+    o None. Con «systemd-run --scope» (y ya con cron) el proceso sigue aunque la ronda del nodo se salte «paso» por
+    pausa o batería, así que aquí van TODAS las reglas de paso: apagado por el dueño o nodo trasladado, pausa, batería,
+    «solo enchufado», préstamo (con la misma excepción de «hueco»/«prestaba»), memoria y el tope de MAX_SEGUNDOS.
+    cuenta=False: pausa, batería y préstamo no gastan intento (la ronda se retoma luego)."""
+    ahora = time.time() if ahora is None else ahora
+    try:
+        t.cfg = json.loads(t.config.read_text(encoding="utf-8"))      # el dueño puede apagarlo mientras entrena
+    except (OSError, ValueError):
+        pass
+    if t.cfg.get("entrenar", ENCENDIDO_POR_DEFECTO) is False or t.cfg.get("no_entrenar") \
+            or (t.datos / "no-entrenar").exists() or (t.datos / "trasladado.json").exists():
+        return "apagado por el dueño o nodo trasladado", True
+    try:
+        est = json.loads(t.est_f.read_text())
+    except (OSError, ValueError):
+        est = t.est
+    m = motivo_equipo(t.datos, presta=not (est.get("hueco") and est.get("prestaba")))
+    if m:
+        return m, m == motivo_memoria(t.datos)          # la memoria del dueño cuenta como antes; lo demás, no
+    if ahora - desde >= MAX_SEGUNDOS:
+        return f"más de {MAX_SEGUNDOS // 3600} h entrenando", True
+    return None
+
+
+def no_cuenta_intento(t: "Tarea"):
+    """Devuelve el intento gastado (como hace paso al parar por pausa, batería o préstamo)."""
+    try:
+        est = json.loads(t.est_f.read_text())
+    except (OSError, ValueError):
+        return
+    est["intentos"] = max(0, int(est.get("intentos", 1)) - 1)
+    t.est = est
+    t.guardar()
+
+
+def vigilar(t: "Tarea", cada: float = 10, salir=os._exit, dormir=time.sleep, reloj=time.time):
+    """En el proceso que entrena: cada 10 s mira motivo_parar() y, si toca, sale enseguida (el ciclo del nodo solo
+    pasa cada 20 min, demasiado tarde para una laptop que ya va lenta o un dueño que pulsó pausa)."""
     import threading
+    desde = reloj()
 
     def vigia():
         while True:
-            time.sleep(cada)
-            m = motivo_memoria(datos)
-            if m:
-                print(f"entrenamiento parado: {m}", flush=True)
-                os._exit(3)
-    threading.Thread(target=vigia, daemon=True).start()
+            dormir(cada)
+            r = motivo_parar(t, desde, reloj())
+            if r:
+                motivo, cuenta = r
+                if not cuenta:
+                    no_cuenta_intento(t)
+                print(f"entrenamiento parado: {motivo}", flush=True)
+                salir(3)
+                return
+    h = threading.Thread(target=vigia, daemon=True)
+    h.start()
+    return h
 
 
 def paso(config: Path, url: str) -> dict:
