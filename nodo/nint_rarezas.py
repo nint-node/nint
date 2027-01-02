@@ -38,7 +38,7 @@ import re
 from collections.abc import Sequence
 
 VERSION = 1              # subirla reanuda una cuenta parada por un fallo
-FRENO = False            # True: no se abre ni sigue nada, pero lo que espera se revisa y se paga. Parar así, no quitando la marca de red.json
+FRENO_DESDE = None       # desde esta época no se abre ni sigue nada, pero lo que espera se revisa y se paga. Poner la siguiente a la ya propuesta. Parar así, no quitando la marca de red.json
 MODELO = "llama3.1:8b"
 CUALES = ("faltas", "oferta")   # en este orden; al acabarse, la red no persigue nada hasta que se escriban más
 PASOS = {"buscar": (0, 40, 80), "repetir": (40, 80, 400), "comparar": (80, 120, 400), "confirmar": (120, 168, 1200)}   # lugares desde, hasta, conversaciones por caso
@@ -631,11 +631,26 @@ def avanzar_sin_parar(previo: dict | None, n: int, *lo_demas) -> dict | None:
     """avanzar, pero un fallo aquí no puede dejar sin cobrar a nadie: la cuenta se queda como estaba y marcada como parada, sin
     lote abierto, hasta que salga un programa con otra VERSION. Sin el texto del fallo, que puede cambiar de un equipo a otro."""
     try:
-        if not FRENO:
+        if FRENO_DESDE is None or n < FRENO_DESDE:
             return avanzar(previo, n, *lo_demas)
     except Exception:
         pass
-    return None if previo is None else dict(previo, abierto=None, epoca=n + 1, vistos={}, parado=VERSION)
+    return None if previo is None else dict(previo, abierto=None, epoca=n + 1, vistos=_vistos(previo, n, *lo_demas[:3]), parado=VERSION)
+
+
+def _vistos(previo: dict, n: int, registros: list, abiertas, detalle: dict) -> dict:
+    """Lo entregado en la época n, aunque la cuenta se pare: otra versión de la misma respuesta no se paga en la siguiente."""
+    out = {}
+    try:
+        l = abierto(previo, n)
+        for r in registros if l else ():
+            if r.get("tipo") == "respuesta" and isinstance(r.get("lote"), dict) and r["lote"].get("id") == l["id"] and isinstance(r.get("azar"), dict) \
+                    and r["azar"]["epoca"] == n and (rid := _id(r)) in detalle and rid not in abiertas:
+                nid = _corta(r["clave_publica"])
+                out[nid] = out.get(nid, 0) | 1 << _puestos(l, r["clave_publica"], n).index(r["lote"]["k"])
+    except Exception:
+        pass
+    return {k: out[k] for k in sorted(out)}
 
 
 def _reanuda(e: dict) -> None:

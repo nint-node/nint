@@ -198,10 +198,29 @@ class Pasos(unittest.TestCase):
         red.epoca()
         antes = red.estado
         con = lambda e: nr.avanzar_sin_parar(e, red.n, [], frozenset(), {}, DUENOS, set(DUENOS), SI)
-        with mock.patch.object(nr, "FRENO", True):
+        with mock.patch.object(nr, "FRENO_DESDE", red.n + 1):
+            self.assertEqual(con(antes), nr.avanzar(antes, red.n, [], frozenset(), {}, DUENOS, set(DUENOS), SI))   # la que ya está propuesta no cambia
+        with mock.patch.object(nr, "FRENO_DESDE", red.n):
             p = con(antes)
             self.assertIsNone(con(None))
         self.assertEqual((p["abierto"], p["recientes"], p["parado"]), (None, antes["recientes"], nr.VERSION))
+
+    def test_al_frenar_no_se_paga_dos_veces(self):
+        red = Red(self.RARA)
+        for _ in range(3):
+            red.epoca()
+        l, k = nr.lote(red.estado["abierto"]), list(DUENOS)[0]
+        cs = nr.Casos(l, k)
+        fs = [{"tipo": "respuesta", "clave_publica": k, "lote": {"id": l["id"], "k": x, "v": 1}, "azar": {"epoca": red.n, "faro": "f"}, "respuesta": "x"}
+              for x in nr._puestos(l, k, red.n)[:2]]
+        x = (red.n, fs, frozenset(), {nr._id(f): {"decision": "valida"} for f in fs}, DUENOS, set(DUENOS), SI)
+        bien = nr.avanzar_sin_parar(red.estado, *x)
+        with mock.patch.object(nr, "FRENO_DESDE", red.n):
+            p = nr.avanzar_sin_parar(red.estado, *x)
+        with mock.patch.object(nr, "_cuenta", side_effect=ValueError):
+            self.assertEqual(nr.avanzar_sin_parar(red.estado, *x), p)
+        self.assertEqual(p["vistos"], bien["vistos"])
+        self.assertTrue(all(nr.repetida(p, dict(f, hora="otra")) for f in fs))
 
     def test_un_fallo_con_una_esperando(self):
         """La que espera no se pierde; la que estaba a medias vuelve a empezar."""
