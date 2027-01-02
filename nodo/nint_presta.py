@@ -510,15 +510,60 @@ def memoria_apretada(pids=()) -> bool:
     return False
 
 
+LIBRE_DUENO_GB = 1.0         # memoria libre de verdad (sin contar la nuestra como libre) que siempre le queda al dueño
+MIRAR_MEMORIA_CADA = 50      # s entre dos lecturas de memoria (los bucles pasan cada minuto; la carga, cada 3 s)
+MARCA_PRESTAMO = "memoria-prestamo"   # en la carpeta presta: cuándo se soltó por memoria un préstamo (no frena las pruebas)
+
+
+def sin_aire() -> bool:
+    """¿El equipo está lleno de verdad, sea de quien sea la memoria? Windows y Linux: menos de LIBRE_DUENO_GB libre.
+    Mac: la presión de memoria que mide el propio macOS está en crítica (4; 1 es normal y 2, aviso)."""
+    try:
+        if sys.platform == "darwin":
+            return int(subprocess.run(["sysctl", "-n", "kern.memorystatus_vm_pressure_level"], capture_output=True,
+                                      text=True, timeout=10).stdout.strip()) >= 4
+        import nint_nodo as nn
+        libre = nn.libre_real_gb()
+        return libre is not None and libre < LIBRE_DUENO_GB
+    except Exception:
+        return False
+
+
+class FrenoMemoria:
+    """Con el préstamo en marcha o cargando: ¿hay que soltarlo? Sí si el dueño usa su memoria (memoria_apretada, sin
+    contar la nuestra) o si el equipo está lleno de verdad en dos lecturas seguidas (un pico suelto no lo corta)."""
+    def __init__(self):
+        self.ultima, self.lleno = 0.0, False
+
+    def soltar(self, pids) -> bool:
+        if ahora() - self.ultima < MIRAR_MEMORIA_CADA:
+            return False
+        self.ultima = ahora()
+        antes, self.lleno = self.lleno, sin_aire()
+        return memoria_apretada(pids) or (antes and self.lleno)
+
+
 def _marcar_memoria(config: Path, quien: str):
-    """Soltado por memoria: durante nint_nodo.ESPERA_MEMORIA no se vuelve a prestar, dirigir ni entrenar
-    (cargar y soltar en bucle también frena el equipo)."""
+    """Soltado por memoria: durante nint_nodo.ESPERA_MEMORIA no se vuelve a prestar ni a dirigir (cargar y soltar en
+    bucle también frena el equipo). En un equipo justo, tampoco a entrenar ni a hacer pruebas pesadas."""
     try:
         import nint_nodo as nn
         if nn.equipo_justo():
             nn.marcar_memoria_justa(_dir(config), quien)
+        else:
+            (_d(config) / MARCA_PRESTAMO).write_text(json.dumps({"desde": ahora(), "motivo": quien}))
     except Exception:
         pass
+
+
+def espera_prestamo(d: Path) -> int:
+    """Segundos que faltan para volver a prestar tras soltar por memoria en un equipo que no es justo (0: ya se puede)."""
+    try:
+        import nint_nodo as nn
+        pasado = ahora() - float(json.loads((d / "presta" / MARCA_PRESTAMO).read_text())["desde"])
+        return int(nn.ESPERA_MEMORIA - pasado) if 0 <= pasado < nn.ESPERA_MEMORIA else 0
+    except Exception:
+        return 0
 
 
 def _pids(procs: dict) -> list:
@@ -530,7 +575,7 @@ def motivo_memoria(d: Path) -> str | None:
     si el dueño está usando su memoria."""
     try:
         import nint_nodo as nn
-        falta = nn.espera_memoria(d) if nn.equipo_justo() else 0
+        falta = nn.espera_memoria(d) if nn.equipo_justo() else espera_prestamo(d)
         if falta:
             return f"hace poco el dueño necesitó la memoria (se retoma en {falta // 60 + 1} min)"
     except Exception:
@@ -574,8 +619,10 @@ def huella_codigo() -> str:
     return h.hexdigest()
 
 
-def puede_prestar(config: Path, o: dict, orden: dict) -> str | None:
-    """None si puede; si no, el motivo (en palabras simples, va al registro)."""
+def puede_prestar(config: Path, o: dict, orden: dict, vivo: bool = False) -> str | None:
+    """None si puede; si no, el motivo (en palabras simples, va al registro).
+    vivo: ya está prestando. Entonces la memoria la mira su propio proceso cada minuto, que descuenta la suya; mirarla
+    aquí contaba lo prestado como uso del dueño y apagaba el préstamo él solo (2 ene, Windows de 16 GB)."""
     d = _dir(config)
     cfg = json.loads(config.read_text())
     if cfg.get("sin_descargar_motores") and not cfg.get("rpc_exe"):
@@ -602,10 +649,10 @@ def puede_prestar(config: Path, o: dict, orden: dict) -> str | None:
     b = motivo_bateria(d)
     if b:
         return b
-    return motivo_memoria(d)
+    return None if vivo else motivo_memoria(d)
 
 
-def puede_coordinar(config: Path, o: dict, orden: dict) -> str | None:
+def puede_coordinar(config: Path, o: dict, orden: dict, vivo: bool = False) -> str | None:
     """Como puede_prestar, pero lo que cuenta es el disco: el modelo entero + 4 GB libres (lo que ya
     está bajado a medias cuenta como espacio ganado)."""
     d = _dir(config)
@@ -638,7 +685,7 @@ def puede_coordinar(config: Path, o: dict, orden: dict) -> str | None:
     b = motivo_bateria(d)
     if b:
         return b
-    return motivo_memoria(d)
+    return None if vivo else motivo_memoria(d)
 
 
 # ---------- piezas: binario, clave SSH ----------
@@ -976,7 +1023,7 @@ def revisar(config: Path, url_ordenes: str = URL_ORDENES):
             if vivo:
                 parar(config, "la red no pide memoria a este equipo ahora")
             return
-        motivo = puede_coordinar(config, o, orden) if papel == "coordinar" else puede_prestar(config, o, orden)
+        motivo = (puede_coordinar if papel == "coordinar" else puede_prestar)(config, o, orden, vivo)
         if motivo:
             if vivo:
                 parar(config, motivo)
@@ -1163,8 +1210,12 @@ def servir(config: Path, url_ordenes: str = URL_ORDENES):
         adelantar(orden)
         poner_estado(d, prestando=True, desde=int(ahora()), puerto=int(orden["puerto"]), motivo="")
         mantener_despierto(d, os.getpid())
+        freno = FrenoMemoria()
         while not fin["ya"]:
             if procs["rpc"] is None or procs["rpc"].poll() is not None:
+                b = motivo_memoria(_dir(config))   # justo antes de lanzarlo: la bajada pudo durar horas
+                if b:
+                    registrar(d, f"no se lanza el trozo: {b}"); break
                 if procs["rpc"] is not None:
                     registrar(d, f"el trozo se cerró (código {procs['rpc'].returncode}); se relanza")
                     fallos += 1
@@ -1206,7 +1257,7 @@ def servir(config: Path, url_ordenes: str = URL_ORDENES):
                     break
                 time.sleep(2)
             b = motivo_parar(config)
-            if memoria_apretada(_pids(procs)) or b:
+            if b or freno.soltar(_pids(procs)):
                 if not b:
                     _marcar_memoria(config, "préstamo")
                 registrar(d, f"el dueño necesita el equipo ({b or 'memoria'}): préstamo apagado"); break
@@ -1775,12 +1826,16 @@ def coordinar(config: Path, url_ordenes: str = URL_ORDENES, orden_fija: dict | N
             args = [str(llama), "-m", str(gguf), "--host", "127.0.0.1", "--port", str(puerto),
                     "-c", str(int(orden.get("contexto", 4096))), "-np", "1", "--no-webui", *SIN_GUARDAR, *hilos_dirigir(),
                     "-ngl", "999", "--rpc", ",".join(rpc), "-dev", ",".join(nombres), "-ts", ",".join(f"{x:g}" for x in partes)]
+        b = motivo_memoria(_dir(config))   # justo antes de lanzarlo: la bajada pudo durar horas
+        if b:
+            raise RuntimeError(f"no se carga el modelo: {b}")
         registrar(d, "llama-server partido: " + " ".join(args[3:]))
         procs["llama"] = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=open(d / "coordinador.log", "ab"),
                                           stderr=subprocess.STDOUT, cwd=str(d))
         url = f"http://127.0.0.1:{puerto}"
         t0 = ahora()
         poner_estado(d, motivo="cargando el modelo en los trozos", url=url, dispositivos=nombres, reparto=partes)
+        freno = FrenoMemoria()
         limite = ahora() + float(orden.get("carga_max_s", 4 * 3600))   # las capas viajan por internet
         while not fin["ya"]:
             if procs["llama"].poll() is not None:
@@ -1792,6 +1847,9 @@ def coordinar(config: Path, url_ordenes: str = URL_ORDENES, orden_fija: dict | N
             except Exception:
                 pass
             b = motivo_parar(config)
+            if not b and freno.soltar(_pids(procs)):   # también mientras carga: revisar() ya no la mira con esto en marcha
+                _marcar_memoria(config, "coordinador")
+                b = "el dueño necesita la memoria: se deja de cargar"
             if b:
                 raise RuntimeError(b)
             if ahora() > limite:
@@ -1821,7 +1879,7 @@ def coordinar(config: Path, url_ordenes: str = URL_ORDENES, orden_fija: dict | N
             if caidos:
                 registrar(d, f"se cayó {', '.join(caidos)}: el coordinador se apaga y vuelve a arrancar en el próximo ciclo"); break
             b = motivo_parar(config)
-            if b or memoria_apretada(_pids(procs)):
+            if b or freno.soltar(_pids(procs)):
                 if not b:
                     _marcar_memoria(config, "coordinador")
                 registrar(d, f"el dueño necesita el equipo ({b or 'memoria'}): coordinador apagado"); break

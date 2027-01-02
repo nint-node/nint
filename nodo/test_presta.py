@@ -202,7 +202,7 @@ class Revisar(unittest.TestCase):
         self.lanzados = []
         self._lanzar, self._puede = P.lanzar_fondo, P.puede_prestar
         P.lanzar_fondo = lambda config, d, url, papel="servir": self.lanzados.append(papel)
-        P.puede_prestar = lambda config, o, orden: None   # (la RAM y la batería de este Mac no cuentan aquí)
+        P.puede_prestar = lambda config, o, orden, vivo=False: None   # (la RAM y la batería de este Mac no cuentan aquí)
 
     def tearDown(self):
         P.lanzar_fondo, P.puede_prestar = self._lanzar, self._puede
@@ -252,6 +252,36 @@ class Revisar(unittest.TestCase):
         s = self._servir({"puerto": 50101, "hasta": time.time() + 60}, pub)
         P.revisar(conf, s.url + "/presta.json")
         self.assertEqual(self.lanzados, ["servir"])
+
+    def test_la_memoria_prestada_no_apaga_el_prestamo(self):
+        """Con el préstamo en marcha y el equipo lleno por lo que presta, revisar() no lo apaga; parado, no empieza."""
+        conf, pub = nodo_falso(self.tmp)
+        s = self._servir({"puerto": 50101, "hasta": time.time() + 60}, pub)
+        nombres = ("memoria_apretada", "motivo_bateria", "ram_total_gb", "_vivo", "parar", "puede_prestar", "mantener_despierto")
+        antes = {n: getattr(P, n) for n in nombres}
+        parados, vivo = [], [True]
+        P.memoria_apretada = lambda pids=(): not pids      # lleno si no se descuenta lo nuestro
+        P.motivo_bateria = lambda d: None
+        P.ram_total_gb = lambda: 16.0
+        P._vivo = lambda pid: vivo[0]
+        P.parar = lambda config, motivo="": parados.append(motivo)
+        P.puede_prestar = self._puede                      # la de verdad
+        P.mantener_despierto = lambda d, pid: None
+        try:
+            P.revisar(conf, s.url + "/presta.json")
+            self.assertEqual((parados, self.lanzados), ([], []))
+            (conf.parent / "datos" / "no-prestar").parent.mkdir(exist_ok=True)
+            (conf.parent / "datos" / "no-prestar").write_text("")   # lo que decide el dueño sigue apagándolo
+            P.revisar(conf, s.url + "/presta.json")
+            self.assertEqual(len(parados), 1)
+            (conf.parent / "datos" / "no-prestar").unlink()
+            vivo[0] = False
+            P.revisar(conf, s.url + "/presta.json")
+            self.assertEqual(self.lanzados, [])
+            self.assertIn("memoria", self._estado(conf)["motivo"])
+        finally:
+            for n, v in antes.items():
+                setattr(P, n, v)
 
     def test_coordinador_sin_disco(self):
         conf, pub = nodo_falso(self.tmp)
@@ -436,7 +466,7 @@ class ElDuenoPara(unittest.TestCase):
             (self.t / f).write_text(""); self.assertTrue(P.motivo_dueno(self.cfg), f); (self.t / f).unlink()
         self.cfg.write_text('{"dir": "datos", "no_prestar": true}'); self.assertTrue(P.motivo_dueno(self.cfg))
 
-    def _bucle(self, papel, al_dormir):
+    def _bucle(self, papel, al_dormir, **mas):
         """Corre servir() o coordinar() con programas de mentira; al_dormir(n) se llama en cada espera de 2 s del bucle."""
         import types
         from unittest import mock
@@ -463,6 +493,7 @@ class ElDuenoPara(unittest.TestCase):
                        buscar_rpc=lambda *a: "rpc", buscar_llama=lambda *a: "llama", bajar_modelo=lambda *a, **k: self.t / "m.gguf", encerrar=lambda c, *a: c,
                        vivo_rpc=lambda p: True, dispositivos=lambda *a: [("MTL0", 1)], reparto_capas=lambda *a: (["MTL0"], [1]),
                        memoria_apretada=lambda *a: False, motivo_bateria=lambda *a: None, mantener_despierto=lambda *a: None, REVISAR_CADA=0)
+        cambios.update({"sin_aire": lambda: False, **mas})
         with mock.patch.multiple(P, **cambios), mock.patch.object(P.subprocess, "Popen", popen), mock.patch.object(P.signal, "signal"):
             (P.servir if papel == "servir" else P.coordinar)(self.cfg)
         self.assertTrue(vivos); self.assertTrue(all(p.poll() is not None for p in vivos))
@@ -475,6 +506,52 @@ class ElDuenoPara(unittest.TestCase):
                 with self.subTest(papel=papel, para=nombre):
                     vueltas, reg = self._bucle(papel, lambda n: n > 40 and (self.t / f).write_text(""))
                     self.assertGreater(vueltas, 40); self.assertIn(P.motivo_dueno(self.cfg), reg); (self.t / f).unlink()
+
+    def test_lleno_de_verdad(self):
+        """Lleno por lo nuestro pero con aire, sigue; un pico, sigue; sin aire dos veces seguidas, suelta y espera 30 min."""
+        for papel in ("servir", "coordinar"):
+            casos = {"con aire": [False], "picos": [False, True], "lleno": [False, True, True]}
+            for nombre, lecturas in casos.items():
+                with self.subTest(papel=papel, caso=nombre):
+                    n, marca = [0], []
+
+                    def aire():
+                        n[0] += 1
+                        return lecturas[(n[0] - 1) % len(lecturas)]
+
+                    def al_dormir(v):
+                        if n[0] >= 8:
+                            (self.t / "pausa").write_text("")
+                    real = P._marcar_memoria
+                    vueltas, reg = self._bucle(papel, al_dormir, sin_aire=aire, MIRAR_MEMORIA_CADA=0,
+                                               _marcar_memoria=lambda c, q: (real(c, q), marca.append(P.motivo_memoria(P._dir(c)))))
+                    (self.t / "pausa").unlink(missing_ok=True)
+                    if nombre == "lleno":
+                        self.assertEqual(n[0], 3); self.assertEqual(len(marca), 1)
+                        self.assertIn("hace poco", marca[0]); self.assertFalse(list(self.t.rglob("memoria-justa")))
+                    else:
+                        self.assertGreaterEqual(n[0], 8); self.assertEqual(marca, [])
+
+    def test_no_se_lanza_sin_memoria(self):
+        """Si al acabar la bajada no hay memoria, no se lanza ningún programa."""
+        from unittest import mock
+        for papel in ("servir", "coordinar"):
+            with self.subTest(papel=papel), mock.patch.object(self, "assertTrue", lambda *a: None):
+                vueltas, reg = self._bucle(papel, lambda n: None, motivo_memoria=lambda d: "el equipo está usando su memoria")
+            self.assertEqual(vueltas, 0); self.assertIn("no se ", reg); self.assertNotIn("llama-server partido", reg)
+
+    def test_freno_memoria(self):
+        """Dos lecturas separadas por lo menos MIRAR_MEMORIA_CADA; la espera de 30 min caduca sola."""
+        from unittest import mock
+        reloj = [1000.0]
+        with mock.patch.multiple(P, ahora=lambda: reloj[0], sin_aire=lambda: True, memoria_apretada=lambda p=(): False):
+            f = P.FrenoMemoria()
+            self.assertFalse(f.soltar([1])); reloj[0] += 3
+            self.assertFalse(f.soltar([1])); reloj[0] += 60
+            self.assertTrue(f.soltar([1]))
+            P._marcar_memoria(self.cfg, "préstamo"); d = P._dir(self.cfg)
+            self.assertIn("hace poco", P.motivo_memoria(d)); reloj[0] += 30 * 60
+            self.assertIsNone(P.motivo_memoria(d))
 
     def test_programa_nuevo(self):
         from unittest import mock
