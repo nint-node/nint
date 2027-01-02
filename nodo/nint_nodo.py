@@ -1701,6 +1701,7 @@ class Nodo:
 
     def verificar_ajenas(self, clave, modelos, cuantas: int, ov: str, clase: str, solo_pendientes: bool = False) -> int:
         por_nombre = {m["nombre"]: m for m in modelos}
+        no_listos = {m["nombre"] for m in self.cfg.get("modelos", [])} - set(por_nombre)
         hechas_set = set(self.estado.setdefault("verificadas", []))
         # 23 dic: una respuesta pendiente se puede volver a revisar UNA vez con el código de ahora (p. ej. tras el arreglo
         # del comprobador, PR 126): en la liquidación cuenta la última revisión de cada nodo.
@@ -1750,28 +1751,33 @@ class Nodo:
             primero.sort(key=peso)
 
         def otra_vez():
-            """Las pendientes que este nodo se saltó, detrás de las nuevas: una por ciclo, la menos intentada primero. Solo si el
-            modelo está listo ahora; las apuntadas antes de este cambio cuentan como un intento si no hay revisión firmada."""
+            """Las pendientes que este nodo se saltó, la menos intentada primero, hasta que una vuelva a fallar en este ciclo. Solo si
+            el modelo está listo ahora; las apuntadas antes del 1 ene cuentan como un intento si no hay revisión firmada."""
             cand = []
             for x in saltadas if not self.reintentada else ():
                 m = por_nombre.get(x[2].get("modelo"))
                 if (0 < saltos.get(x[3], 1) < INTENTOS_PENDIENTE and x[3] not in self.saltadas_ciclo   # la recién saltada, al ciclo siguiente
                         and m and all(m.get(k) == x[2].get(k) for k in ("pesos_sha256", "plantilla_sha256"))):
-                    cand.append((saltos.get(x[3], 1), peso(x), *x[1:]))
+                    cand.append((saltos.get(x[3], 1), peso(x), x))
             firmadas = self.con_veredicto() if cand else set()
-            for _, _, pub, fila, huella in sorted(cand, key=lambda c: c[:2]):
-                if self.reintentada:
-                    return
-                if huella in firmadas:
-                    saltos[huella] = 0
+            for _, _, x in sorted(cand, key=lambda c: c[:2]):
+                if x[3] in firmadas:
+                    saltos[x[3]] = 0
                 else:
-                    yield pub, fila, huella
+                    yield x
 
         def orden():
-            for _, pub, fila, huella in primero:
-                yield pub, fila, huella, True, False
-            for pub, fila, huella in otra_vez():
-                yield pub, fila, huella, True, True
+            # 2 ene: las saltadas de un lote con "prioridad" van detrás de las nuevas con "revisar_antes" y delante del resto.
+            # Detrás de todas no les llegaba nunca el turno: un nodo tenía 1.040 pendientes y revisaba unas 5 por hora.
+            urge = lambda x: not (peso(x)[0] and peso(x)[1])
+            i = next((i for i, x in enumerate(primero) if peso(x)[0]), len(primero))
+            repes = list(otra_vez()) if saltadas else []
+            for grupo, repite in ((primero[:i], False), ([x for x in repes if urge(x)], True),
+                                  (primero[i:], False), ([x for x in repes if not urge(x)], True)):
+                for _, pub, fila, huella in grupo:
+                    if repite and self.reintentada:
+                        break
+                    yield pub, fila, huella, True, repite
             if solo_pendientes:
                 return
             for pub, fila in filas():
@@ -1782,6 +1788,8 @@ class Nodo:
                 break
             if not repite and ((huella in revis_set) if es_pend else (huella in hechas_set)):
                 continue
+            if es_pend and fila.get("modelo") in no_listos:
+                continue   # 2 ene: sin apuntarla. Un ciclo sin el modelo daba por saltadas de golpe todas sus pendientes
             if es_dialogo(fila.get("prompt")) and not le_tocan_dialogos(self.generador(), fila, mia):
                 continue   # sin apuntarla: si este nodo pasa a ser rápido, la verifica
             if es_caso_fijo(fila) and self.generador():
@@ -1791,8 +1799,6 @@ class Nodo:
             tarea = f"revisar|{fila.get('modelo')}|{lt.get('id') if isinstance(lt, dict) else ''}"[:200]
             if not self.cabe(tarea):
                 continue   # sin apuntarla: la revisa en el ciclo siguiente
-            if repite:
-                self.reintentada = True
             t0 = time.time()
             try:
                 salida = self.revisar(fila, clave, pub, por_nombre, umbral, ov, clase)
@@ -1811,6 +1817,7 @@ class Nodo:
                 self.estado["reverificadas"] = sorted(revis_set & pend)   # solo las que siguen pendientes
                 if salida is None:
                     self.saltadas_ciclo = self.saltadas_ciclo | {huella}
+                    self.reintentada = self.reintentada or repite
                 saltos[huella] = 0 if salida is not None else saltos.get(huella, 1 if repite else 0) + 1
                 for x in [x for x in saltos if x not in pend]:
                     del saltos[x]
@@ -1996,7 +2003,7 @@ class Nodo:
         resumen = {"hora": ahora()}
         try:
             clave = cargar_clave(self.dir / "clave.pem")
-            self.reintentada, self.saltadas_ciclo = False, set()    # verificar_ajenas: una pendiente saltada por ciclo
+            self.reintentada, self.saltadas_ciclo = False, set()    # verificar_ajenas: las saltadas, hasta que una vuelva a fallar
             self.usar_ollama_propio(resumen)
             try:
                 ov = self.ollama.version()
