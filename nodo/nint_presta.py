@@ -574,8 +574,10 @@ def huella_codigo() -> str:
     return h.hexdigest()
 
 
-def puede_prestar(config: Path, o: dict, orden: dict) -> str | None:
-    """None si puede; si no, el motivo (en palabras simples, va al registro)."""
+def puede_prestar(config: Path, o: dict, orden: dict, vivo: bool = False) -> str | None:
+    """None si puede; si no, el motivo (en palabras simples, va al registro).
+    vivo: ya está prestando. Entonces la memoria la mira su propio proceso cada minuto, que descuenta la suya; mirarla
+    aquí contaba lo prestado como uso del dueño y apagaba el préstamo él solo (2 ene, Windows de 16 GB)."""
     d = _dir(config)
     cfg = json.loads(config.read_text())
     if cfg.get("sin_descargar_motores") and not cfg.get("rpc_exe"):
@@ -602,10 +604,10 @@ def puede_prestar(config: Path, o: dict, orden: dict) -> str | None:
     b = motivo_bateria(d)
     if b:
         return b
-    return motivo_memoria(d)
+    return None if vivo else motivo_memoria(d)
 
 
-def puede_coordinar(config: Path, o: dict, orden: dict) -> str | None:
+def puede_coordinar(config: Path, o: dict, orden: dict, vivo: bool = False) -> str | None:
     """Como puede_prestar, pero lo que cuenta es el disco: el modelo entero + 4 GB libres (lo que ya
     está bajado a medias cuenta como espacio ganado)."""
     d = _dir(config)
@@ -638,7 +640,7 @@ def puede_coordinar(config: Path, o: dict, orden: dict) -> str | None:
     b = motivo_bateria(d)
     if b:
         return b
-    return motivo_memoria(d)
+    return None if vivo else motivo_memoria(d)
 
 
 # ---------- piezas: binario, clave SSH ----------
@@ -976,7 +978,7 @@ def revisar(config: Path, url_ordenes: str = URL_ORDENES):
             if vivo:
                 parar(config, "la red no pide memoria a este equipo ahora")
             return
-        motivo = puede_coordinar(config, o, orden) if papel == "coordinar" else puede_prestar(config, o, orden)
+        motivo = (puede_coordinar if papel == "coordinar" else puede_prestar)(config, o, orden, vivo)
         if motivo:
             if vivo:
                 parar(config, motivo)
@@ -1792,6 +1794,9 @@ def coordinar(config: Path, url_ordenes: str = URL_ORDENES, orden_fija: dict | N
             except Exception:
                 pass
             b = motivo_parar(config)
+            if not b and memoria_apretada(_pids(procs)):   # también mientras carga: revisar() ya no la mira con esto en marcha
+                _marcar_memoria(config, "coordinador")
+                b = "el dueño necesita la memoria: se deja de cargar"
             if b:
                 raise RuntimeError(b)
             if ahora() > limite:

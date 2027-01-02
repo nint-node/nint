@@ -202,7 +202,7 @@ class Revisar(unittest.TestCase):
         self.lanzados = []
         self._lanzar, self._puede = P.lanzar_fondo, P.puede_prestar
         P.lanzar_fondo = lambda config, d, url, papel="servir": self.lanzados.append(papel)
-        P.puede_prestar = lambda config, o, orden: None   # (la RAM y la batería de este Mac no cuentan aquí)
+        P.puede_prestar = lambda config, o, orden, vivo=False: None   # (la RAM y la batería de este Mac no cuentan aquí)
 
     def tearDown(self):
         P.lanzar_fondo, P.puede_prestar = self._lanzar, self._puede
@@ -252,6 +252,36 @@ class Revisar(unittest.TestCase):
         s = self._servir({"puerto": 50101, "hasta": time.time() + 60}, pub)
         P.revisar(conf, s.url + "/presta.json")
         self.assertEqual(self.lanzados, ["servir"])
+
+    def test_la_memoria_prestada_no_apaga_el_prestamo(self):
+        """Con el préstamo en marcha y el equipo lleno por lo que presta, revisar() no lo apaga; parado, no empieza."""
+        conf, pub = nodo_falso(self.tmp)
+        s = self._servir({"puerto": 50101, "hasta": time.time() + 60}, pub)
+        nombres = ("memoria_apretada", "motivo_bateria", "ram_total_gb", "_vivo", "parar", "puede_prestar", "mantener_despierto")
+        antes = {n: getattr(P, n) for n in nombres}
+        parados, vivo = [], [True]
+        P.memoria_apretada = lambda pids=(): not pids      # lleno si no se descuenta lo nuestro
+        P.motivo_bateria = lambda d: None
+        P.ram_total_gb = lambda: 16.0
+        P._vivo = lambda pid: vivo[0]
+        P.parar = lambda config, motivo="": parados.append(motivo)
+        P.puede_prestar = self._puede                      # la de verdad
+        P.mantener_despierto = lambda d, pid: None
+        try:
+            P.revisar(conf, s.url + "/presta.json")
+            self.assertEqual((parados, self.lanzados), ([], []))
+            (conf.parent / "datos" / "no-prestar").parent.mkdir(exist_ok=True)
+            (conf.parent / "datos" / "no-prestar").write_text("")   # lo que decide el dueño sigue apagándolo
+            P.revisar(conf, s.url + "/presta.json")
+            self.assertEqual(len(parados), 1)
+            (conf.parent / "datos" / "no-prestar").unlink()
+            vivo[0] = False
+            P.revisar(conf, s.url + "/presta.json")
+            self.assertEqual(self.lanzados, [])
+            self.assertIn("memoria", self._estado(conf)["motivo"])
+        finally:
+            for n, v in antes.items():
+                setattr(P, n, v)
 
     def test_coordinador_sin_disco(self):
         conf, pub = nodo_falso(self.tmp)
